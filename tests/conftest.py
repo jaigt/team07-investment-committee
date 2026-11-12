@@ -1,0 +1,4 @@
+import sys, pathlib
+root = pathlib.Path(__file__).parents[1]
+for p in ("common", "agents/market-briefer", "agents/fact-checker"):
+    sys.path.insert(0, str(root / p))

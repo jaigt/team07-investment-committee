@@ -1,0 +1,17 @@
+{
+  "as_of": "2026-11-12",
+  "prices": {
+    "AAPL": [226.10, 227.00, 225.40, 227.35, 228.45],
+    "MSFT": [441.20, 440.10, 443.80, 446.00, 449.60],
+    "NVDA": [138.90, 141.50, 139.20, 137.80, 135.60],
+    "SPY":  [598.10, 599.40, 600.20, 601.50, 603.90],
+    "QQQ":  [512.30, 513.80, 514.10, 516.20, 518.00]
+  },
+  "rates": {"DGS10": [4.31, 4.33, 4.36, 4.34, 4.39]},
+  "filings_8k": [
+    {"ticker": "NVDA", "date": "2026-11-11", "headline": "Announces new export license arrangement"},
+    {"ticker": "AAPL", "date": "2026-11-10", "headline": "Files shelf registration for debt securities"},
+    {"ticker": "MSFT", "date": "2026-11-09", "headline": "Appoints new chief accounting officer"}
+  ],
+  "earnings": {"AAPL": "2026-11-20", "MSFT": "2027-01-27", "NVDA": "2026-11-19"}
+}

@@ -30,3 +30,8 @@ def test_rounding_at_claimed_precision():
 
 def test_bare_integers_and_years_ignored():
     assert not fc.check("Six agents reviewed 3 filings in 2026.", LOG).dropped
+
+
+def test_sign_ignored():
+    log = [{"id": 1, "tool": "t", "args": {}, "output": {"x": -1.6}, "ts": ""}]
+    assert not fc.check("It fell 1.6%.", log).dropped
