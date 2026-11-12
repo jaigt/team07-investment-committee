@@ -22,3 +22,9 @@ evaluation/
 ```
 
 All folders are intentionally empty placeholders so the team can define implementation details.
+
+## Quick start (mock data, no API keys needed)
+```
+python3 demo.py                 # briefer -> draft -> fact checker, stdlib only
+pip install pytest && python3 -m pytest tests
+```

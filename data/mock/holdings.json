@@ -1,0 +1,5 @@
+{"portfolio": "demo", "holdings": [
+  {"ticker": "AAPL", "shares": 100},
+  {"ticker": "MSFT", "shares": 40},
+  {"ticker": "NVDA", "shares": 150}
+]}

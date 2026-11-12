@@ -25,6 +25,7 @@ to SQLite only means replacing `load_log()` with a query returning the same dict
 - A sentence with any unmatched number is dropped from the clean answer.
 
 ## Not done yet
+Direction (up vs down) is not verified, only magnitude.
 Derived numbers (e.g. a ratio computed from two logged values), ranges, and
 logging which sentences were dropped.
 

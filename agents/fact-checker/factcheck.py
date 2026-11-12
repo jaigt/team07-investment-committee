@@ -10,6 +10,7 @@ Rules:
 - A claim matches if some number in some logged output equals it at the
   precision the claim was written with (so "$3.45 trillion" matches 3.45e12,
   "18.4%" matches 0.184 or 18.4).
+- Signs are ignored (direction words are not verified).
 - A sentence containing any unmatched checkable number is dropped.
 """
 from __future__ import annotations
@@ -85,6 +86,7 @@ def _round(x: float, decimals: int) -> Decimal:
 def _matches(claim: Claim, logged: list[float]) -> bool:
     target = _round(claim.value, claim.decimals)
     for v in logged:
+        v = abs(v)  # magnitude only: "fell 1.6%" matches a logged -1.6 (direction is not checked)
         candidates = [v / claim.scale]
         if claim.percent:
             candidates += [v * 100 / claim.scale]  # logged as a fraction
