@@ -1,8 +1,11 @@
 [
-  {"id": 1, "tool": "value_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:00Z",
+  {"id": 1, "run_id": "run-1", "tool": "value_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:00Z",
+   "source": "EDGAR", "as_of_date": "2026-11-12", "status": "ok", "derived": true,
    "output": {"ticker": "AAPL", "price": 228.45, "pe_ratio": 31.2, "market_cap": 3450000000000, "revenue_growth": 0.062, "peer_median_pe": 27.8}},
-  {"id": 2, "tool": "technical_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:02Z",
+  {"id": 2, "run_id": "run-1", "tool": "technical_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:02Z",
+   "source": "yfinance", "as_of_date": "2026-11-12", "status": "ok", "derived": true,
    "output": {"ticker": "AAPL", "sma_50": 221.9, "sma_200": 209.4, "rsi_14": 58.3, "trend": "up"}},
-  {"id": 3, "tool": "portfolio_report", "args": {"portfolio": "demo"}, "ts": "2026-11-12T14:00:05Z",
+  {"id": 3, "run_id": "run-1", "tool": "portfolio_report", "args": {"portfolio": "demo"}, "ts": "2026-11-12T14:00:05Z",
+   "source": "yfinance", "as_of_date": "2026-11-12", "status": "ok", "derived": true,
    "output": {"volatility": 0.184, "var_95": 0.027, "beta": 1.12}}
 ]

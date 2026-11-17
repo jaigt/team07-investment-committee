@@ -21,17 +21,19 @@ def _pct(new: float, old: float) -> float:
     return round((new - old) / old * 100, 2)
 
 
-def market_brief(market: dict, log: ToolLog) -> dict:
+def market_brief(market: dict, log: ToolLog, run_id: str) -> dict:
     idx = {t: {"close": p[-1], "day_pct": _pct(p[-1], p[-2]), "week_pct": _pct(p[-1], p[0])}
            for t, p in market["prices"].items() if t in ("SPY", "QQQ")}
     y = market["rates"]["DGS10"]
     out = {"as_of": market["as_of"], "indices": idx,
            "ten_year_yield": y[-1], "ten_year_change_bp": round((y[-1] - y[-2]) * 100)}
-    log.record("market_brief", {"as_of": market["as_of"]}, out)
+    log.record("market_brief", {"as_of": market["as_of"]}, out, run_id=run_id,
+               source="mock", as_of_date=market["as_of"], derived=True)
     return out
 
 
-def portfolio_brief(market: dict, holdings: dict, log: ToolLog, earnings_window_days: int = 14) -> dict:
+def portfolio_brief(market: dict, holdings: dict, log: ToolLog, run_id: str,
+                    earnings_window_days: int = 14) -> dict:
     as_of = date.fromisoformat(market["as_of"])
     rows, total = [], 0.0
     for h in holdings["holdings"]:
@@ -50,7 +52,8 @@ def portfolio_brief(market: dict, holdings: dict, log: ToolLog, earnings_window_
            "biggest_mover": max(rows, key=lambda r: abs(r["day_pct"]))["ticker"],
            "upcoming_earnings": upcoming,
            "filings_8k": [f for f in market["filings_8k"] if f["ticker"] in held]}
-    log.record("portfolio_brief", {"portfolio": holdings["portfolio"], "as_of": market["as_of"]}, out)
+    log.record("portfolio_brief", {"portfolio": holdings["portfolio"], "as_of": market["as_of"]}, out,
+               run_id=run_id, source="mock", as_of_date=market["as_of"], derived=True)
     return out
 
 

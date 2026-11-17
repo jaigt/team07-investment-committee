@@ -9,7 +9,7 @@ H = briefer.load_json(D / "holdings.json")
 
 def run():
     log = ToolLog()
-    return log, briefer.market_brief(M, log), briefer.portfolio_brief(M, H, log)
+    return log, briefer.market_brief(M, log, "r1"), briefer.portfolio_brief(M, H, log, "r1")
 
 
 def test_numbers_computed_and_logged():
@@ -29,11 +29,11 @@ def test_earnings_window_and_filings_filtered_to_holdings():
 
 def test_rendered_brief_passes_fact_checker():
     log, mkt, pf = run()
-    r = factcheck.check(briefer.render_text(mkt, pf), log.entries)
+    r = factcheck.check(briefer.render_text(mkt, pf), log.entries, "r1")
     assert not r.dropped, [c.text for c in r.dropped]
 
 
 def test_tampered_number_is_dropped():
     log, mkt, pf = run()
     text = briefer.render_text(mkt, pf).replace("0.4%", "4.0%")
-    assert factcheck.check(text, log.entries).dropped
+    assert factcheck.check(text, log.entries, "r1").dropped
