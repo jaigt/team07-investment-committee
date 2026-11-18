@@ -1,0 +1,71 @@
+"""get_prices: daily prices from yfinance. Every call is logged."""
+from __future__ import annotations
+import os
+from datetime import date
+
+import pandas as pd
+import yfinance as yf
+
+from common.sqlite_log import SqliteToolLog
+
+CACHE_DIR = os.path.join("data", "cache")
+
+
+class DataUnavailable(Exception):
+    """A source returned no usable data. The failure is logged before this is raised."""
+
+
+def _download(ticker: str, period: str, cache_dir: str) -> pd.DataFrame:
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, f"prices_{ticker}_{period}_{date.today():%Y%m%d}.csv")
+    if os.path.exists(path):
+        return pd.read_csv(path, index_col=0, parse_dates=True)
+    df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
+    if df is not None and not df.empty:
+        df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+        df.index = df.index.tz_localize(None).normalize()
+        df.index.name = "Date"
+        df.to_csv(path)
+    return df
+
+
+def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,
+               cache_dir: str = CACHE_DIR) -> pd.DataFrame:
+    """Return daily OHLCV. Logs raw figures (derived=False) and the period
+    return (derived=True) under the current run_id."""
+    log = log or SqliteToolLog()
+    args = {"ticker": ticker, "period": period}
+
+    try:
+        df = _download(ticker, period, cache_dir)
+    except Exception as e:
+        log.record("get_prices", args, None, source="yfinance", status="error",
+                   error=f"{type(e).__name__}: {e}")
+        raise DataUnavailable(f"Could not fetch {ticker}: {e}") from e
+
+    if df is None or df.empty:
+        log.record("get_prices", args, None, source="yfinance", status="error",
+                   error=f"No data returned for ticker {ticker}")
+        raise DataUnavailable(f"No data returned for ticker {ticker}")
+
+    close = df["Close"].dropna()
+    first, last = float(close.iloc[0]), float(close.iloc[-1])
+    end_date = close.index[-1].strftime("%Y-%m-%d")
+
+    log.record("get_prices", args, {
+        "ticker": ticker,
+        "n_days": int(len(close)),
+        "start_date": close.index[0].strftime("%Y-%m-%d"),
+        "end_date": end_date,
+        "first_close": first,
+        "last_close": last,
+        "period_high": float(close.max()),
+        "period_low": float(close.min()),
+    }, source="yfinance", as_of_date=end_date)
+
+    log.record("price_return", args, {
+        "ticker": ticker,
+        "period_return": last / first - 1,   # fraction, e.g. 0.1834
+    }, source="agent", as_of_date=end_date, derived=True)
+
+    return df
