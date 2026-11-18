@@ -10,8 +10,10 @@ Rules:
   suffixes (K/M/B/T, thousand..trillion), decimals, or comma-grouped numbers.
   Bare integers ("6 agents", years) are ignored.
 - A claim matches if some number in some logged output equals it at the
-  precision the claim was written with (so "$3.45 trillion" matches 3.45e12,
-  "18.4%" matches 0.184 or 18.4).
+  precision the claim was written with ("$3.45 trillion" matches 3.45e12).
+- Percent claims match FRACTIONS only ("18.4%" matches 0.184, never a raw 18.4),
+  following the log's units rule. This stops counts like n_days=5 from
+  verifying "5.0%". Keys that look like counts (n_*, *_count) never verify claims.
 - Signs are ignored (direction words are not verified).
 - Derived numbers are OFF by default, because a row with many values makes
   chance matches easy: "7.2%" can equal some a/b by luck, so an invented number
@@ -110,11 +112,16 @@ def _eq(claim: Claim, value: float) -> bool:
     return _round(value / claim.scale, claim.decimals) == _round(claim.value, claim.decimals)
 
 
+_COUNT_KEY = re.compile(r"(^|\.)(n_[a-z_]*|[a-z_]*_count)(\[\d+\])?$")
+
+
 def _direct(claim: Claim, rows: list[dict]) -> str | None:
     for e in rows:
         for path, v in _items(e.get("output")):
-            v = abs(v)  # magnitude only: "fell 1.6%" matches a logged -1.6
-            if _eq(claim, v) or (claim.percent and _eq(claim, v * 100)):
+            if _COUNT_KEY.search(path):
+                continue
+            v = abs(v)  # magnitude only: "fell 1.6%" matches a logged -0.016
+            if _eq(claim, v * 100) if claim.percent else _eq(claim, v):
                 return f"#{e.get('id')} {e.get('tool')}: {path}"
     return None
 
@@ -133,7 +140,7 @@ def _derived(claim: Claim, rows: list[dict]) -> str | None:
                     cands[f"{pa} / {pb}"] = abs(a / b)
                     cands[f"({pa} - {pb}) / {pb}"] = abs((a - b) / b)
                 for how, val in cands.items():
-                    ok = _eq(claim, val) or (claim.percent and _eq(claim, val * 100))
+                    ok = _eq(claim, val * 100) if claim.percent else _eq(claim, val)
                     if ok:
                         return f"derived from #{e.get('id')} {e.get('tool')}: {how}"
     return None

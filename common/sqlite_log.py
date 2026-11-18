@@ -1,5 +1,5 @@
-"""SQLite-backed tool log. Same entry shape as common/toollog.py plus
-run_id, source, as_of_date, derived, status, error."""
+"""SQLite-backed tool log. Entry shape: id, run_id, tool, args, output, ts,
+source, as_of_date, derived, status, error."""
 from __future__ import annotations
 import json, os, sqlite3, uuid
 from contextvars import ContextVar

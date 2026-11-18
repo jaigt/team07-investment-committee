@@ -33,7 +33,7 @@ def test_bare_integers_and_years_ignored():
 
 
 def test_sign_ignored():
-    log = [{"id": 1, "tool": "t", "args": {}, "output": {"x": -1.6}, "ts": ""}]
+    log = [{"id": 1, "tool": "t", "args": {}, "output": {"x": -0.016}, "ts": ""}]
     assert not fc.check("It fell 1.6%.", log).dropped
 
 
@@ -53,9 +53,9 @@ def test_error_rows_do_not_verify():
 
 
 def test_sqlite_roundtrip(tmp_path):
-    from toollog import ToolLog
+    from common.sqlite_log import SqliteToolLog
     db = str(tmp_path / "t.db")
-    log = ToolLog(db)
+    log = SqliteToolLog(db)
     log.record("get_prices", {"ticker": "AAPL"}, {"ret_1d": -0.0312}, run_id="r", source="yfinance",
                as_of_date="2026-11-12")
     rows = fc.load_log_sqlite(db, "r")
@@ -87,3 +87,11 @@ def test_report_and_dropped_sentences():
     r = fc.check("The price is $228.45. It rose 9.9%.", LOG)
     assert r.dropped_sentences == ["It rose 9.9%."]
     assert "OK   $228.45" in r.report() and "DROP 9.9%" in r.report()
+
+
+def test_percent_claim_does_not_match_raw_numbers_or_counts():
+    log = [{"id": 1, "run_id": "r", "tool": "get_prices", "args": {}, "status": "ok",
+            "output": {"n_days": 5, "last_close": 228.45, "period_return": 0.0104}}]
+    assert fc.check("It returned 5.0%.", log, "r").dropped       # n_days must not verify
+    assert fc.check("It returned 228.45%.", log, "r").dropped    # raw price is not a percent
+    assert not fc.check("It returned 1.04%.", log, "r").dropped  # fraction 0.0104 does

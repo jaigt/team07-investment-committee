@@ -26,7 +26,7 @@ Rules for `output`:
 - Failed pulls are logged with `status = error`.
 
 The checker only trusts rows from the current `run_id` with `status = ok`.
-Reference implementation: `common/toollog.py`. Read the real table with
+Implementation: `common/sqlite_log.py` (`SqliteToolLog`) and `db/schema.sql`. Read the real table with
 `load_log_sqlite(db_path, run_id)`; mock rows are in `data/mock/tool_log.json`.
 
 ## Matching rules
