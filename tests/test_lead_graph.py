@@ -1,6 +1,7 @@
 import pytest
 
 import lead_graph
+from specialists import STUBS
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog
 
@@ -8,7 +9,8 @@ from common.sqlite_log import SqliteToolLog
 @pytest.fixture
 def ask(tmp_path):
     log = SqliteToolLog(str(tmp_path / "t.db"))
-    return lambda q, **kw: lead_graph.run(q, log=log, **kw)
+    stubs = lead_graph.build_graph(STUBS)     # fixed mock numbers, no network
+    return lambda q, graph=None, **kw: lead_graph.run(q, log=log, graph=graph or stubs, **kw)
 
 
 def test_routes_to_the_right_specialists(ask):
