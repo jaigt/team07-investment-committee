@@ -1,0 +1,28 @@
+# Market briefer (owner: Shubhankar)
+
+One call for the lead analyst:
+
+```python
+from interface import Request, brief          # agents/market-briefer on sys.path
+res = brief(Request(question="...", run_id=run_id, tickers=["AAPL"], portfolio=None, horizon="medium"))
+res["text"]      # draft answer; every number computed in Python and logged
+res["row_ids"]   # ids of the tool_log rows this call wrote
+res["kind"]      # "market" | "portfolio" | "ticker"
+```
+
+The lead decides which agents run. Inside `brief()` only the request decides the briefing:
+portfolio set -> portfolio briefing; else tickers -> one briefing per ticker; else market-wide.
+An unknown ticker logs an error row and answers "could not find data" with no numbers.
+
+Always pass `run_id` explicitly (new_run() from `common/sqlite_log.py`, once per user question).
+Then send the draft through the fact checker as the last step:
+
+```python
+rows = SqliteToolLog().for_run(run_id)
+result = factcheck.check(draft, rows, run_id)    # clean_text, dropped_sentences, report()
+```
+
+Log rules for every agent: raw floats in real units, returns and ratios as fractions,
+dates as ISO strings, derived numbers logged with derived=True. See `agents/fact-checker/README.md`.
+
+Currently runs on `data/mock/`; the live data layer plugs in through the same dict shape.
