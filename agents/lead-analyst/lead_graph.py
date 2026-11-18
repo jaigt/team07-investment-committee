@@ -1,18 +1,23 @@
 """Lead analyst: LangGraph supervisor graph.
 
-    route -> [chosen specialists, in parallel] -> resolve -> draft -> fact_check
+    route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check
 
 Skeleton: routing and drafting are deterministic stand-ins for the LLM steps
-(pass `router=` to swap one in), and `resolve` only detects a split. The four
-conflict rules go in `resolve`.
+(pass `router=` to swap one in).
+
+Conflict rules: rule 2 (untraceable claims dropped) is the fact checker, run on
+each finding before `resolve` and again on the final answer. Rules 1, 3 and 4
+go in `resolver=`, called as `resolver(findings, horizon)` and returning
+{"stance", "rule", "show_both_sides"}. The default only detects a split.
 
     result = run("Is AAPL cheap?")
-    result["answer"], result["plan"], result["findings"], result["log"]   # log = this run's tool_log rows
+    result["answer"], result["plan"], result["checked"], result["resolution"], result["log"]   # log = this run's tool_log rows
 """
 from __future__ import annotations
 
 import operator
 import re
+from dataclasses import replace
 from typing import Annotated, Callable, TypedDict
 
 from langchain_core.runnables import RunnableConfig
@@ -35,8 +40,9 @@ _NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "
 class State(TypedDict, total=False):
     request: Request
     plan: list[str]
-    findings: Annotated[list[Finding], operator.add]
-    split: bool
+    findings: Annotated[list[Finding], operator.add]   # as returned by the specialists
+    checked: list[Finding]                             # after the per-finding fact check
+    resolution: dict
     draft: str
     answer: str
     dropped: list[str]
@@ -58,54 +64,71 @@ def keyword_router(req: Request) -> list[str]:
     return plan
 
 
+def detect_split(findings: list[Finding], horizon: str | None) -> dict:
+    stances = {f.stance for f in findings} - {"neutral"}
+    return {"stance": stances.pop() if len(stances) == 1 else "neutral",
+            "rule": None, "show_both_sides": len(stances) > 1}
+
+
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
-                router: Callable[[Request], list[str]] = keyword_router):
+                router: Callable[[Request], list[str]] = keyword_router,
+                resolver: Callable[[list[Finding], str | None], dict] = detect_split):
     def route(state: State) -> dict:
         return {"plan": [a for a in router(state["request"]) if a in specialists]}
 
     def fan_out(state: State) -> list[str]:
-        return state["plan"] or ["resolve"]
+        return state["plan"] or ["check_findings"]
 
     def specialist_node(name: str):
         def node(state: State, config: RunnableConfig) -> dict:
             return {"findings": [specialists[name](state["request"], config["configurable"]["log"])]}
         return node
 
+    def check_findings(state: State, config: RunnableConfig) -> dict:
+        rows = config["configurable"]["log"].for_run(state["request"].run_id)
+        checked, dropped = [], []
+        for f in sorted(state.get("findings", []), key=lambda f: f.agent):
+            res = factcheck.check(f.summary, rows)
+            dropped += [c.text for c in res.dropped]
+            if res.clean_text:      # a finding with nothing traceable left gets no say in resolve
+                checked.append(replace(f, summary=res.clean_text))
+        return {"checked": checked, "dropped": dropped}
+
     def resolve(state: State) -> dict:
-        stances = {f.stance for f in state.get("findings", [])} - {"neutral"}
-        return {"split": len(stances) > 1}
+        return {"resolution": resolver(state["checked"], state["request"].horizon)}
 
     def draft(state: State) -> dict:
-        findings = sorted(state.get("findings", []), key=lambda f: f.agent)
-        if not findings:
+        if not state["plan"]:
             return {"draft": "I could not match this question to a specialist."}
-        parts = [f.summary for f in findings]
-        if state["split"]:
+        parts = [f.summary for f in state["checked"]]
+        if state["resolution"]["show_both_sides"]:
             parts.append("The specialists disagree, so both views are shown.")
         return {"draft": " ".join(parts)}
 
     def fact_check(state: State, config: RunnableConfig) -> dict:
         rows = config["configurable"]["log"].for_run(state["request"].run_id)
         res = factcheck.check(state["draft"], rows)
-        return {"answer": res.clean_text, "dropped": [c.text for c in res.dropped]}
+        return {"answer": res.clean_text, "dropped": state["dropped"] + [c.text for c in res.dropped]}
 
     g = StateGraph(State)
     g.add_node("route", route)
     for name in specialists:
         g.add_node(name, specialist_node(name))
-        g.add_edge(name, "resolve")
+        g.add_edge(name, "check_findings")
+    g.add_node("check_findings", check_findings)
     g.add_node("resolve", resolve)
     g.add_node("draft", draft)
     g.add_node("fact_check", fact_check)
     g.add_edge(START, "route")
-    g.add_conditional_edges("route", fan_out, [*specialists, "resolve"])
+    g.add_conditional_edges("route", fan_out, [*specialists, "check_findings"])
+    g.add_edge("check_findings", "resolve")
     g.add_edge("resolve", "draft")
     g.add_edge("draft", "fact_check")
     g.add_edge("fact_check", END)
     return g.compile()
 
 
-def run(question: str, *, horizon: str = "long", portfolio: str | None = None,
+def run(question: str, *, horizon: str | None = None, portfolio: str | None = None,
         graph=None, log: SqliteToolLog | None = None) -> dict:
     log = log or SqliteToolLog()
     req = Request(question=question, run_id=new_run(), tickers=extract_tickers(question),

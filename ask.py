@@ -9,8 +9,8 @@ r = lead_graph.run(" ".join(sys.argv[1:]) or "Is AAPL cheap, and how is the tren
 print("plan:    ", sorted(r["plan"]))
 for e in r["log"]:
     print(f"log #{e['id']} run={e['run_id']}: {e['tool']} {e['args']}")
-for f in sorted(r["findings"], key=lambda f: f.agent):
-    print(f"finding:  {f.agent} {f.stance} conf={f.confidence} evidence={f.evidence}" + (" BLOCKING" if f.blocking else ""))
-print("split:   ", r["split"])
+for f in sorted(r["checked"], key=lambda f: f.agent):
+    print(f"finding:  {f.agent} {f.stance} conf={f.confidence} evidence={f.evidence}" + (f" risk_flags={f.risk_flags}" if f.risk_flags else ""))
+print("resolved:", r["resolution"])
 print("dropped: ", r["dropped"])
 print("answer:  ", r["answer"])

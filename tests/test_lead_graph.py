@@ -33,15 +33,15 @@ def test_every_finding_cites_a_logged_entry_and_survives_fact_check(ask):
 
 def test_split_between_specialists_is_flagged(ask):
     r = ask("Is AAPL cheap, and how is the trend?")
-    assert r["split"] is True
+    assert r["resolution"] == {"stance": "neutral", "rule": None, "show_both_sides": True}
     assert "disagree" in r["answer"]
-    assert ask("Is AAPL cheap?")["split"] is False
+    assert ask("Is AAPL cheap?")["resolution"] == {"stance": "bearish", "rule": None, "show_both_sides": False}
 
 
 def test_invented_number_from_a_specialist_is_dropped(ask):
     def liar(req: Request, log) -> Finding:
         e = log.record("value_snapshot", {"ticker": "AAPL"}, {"pe_ratio": 31.2}, run_id=req.run_id)
-        return Finding("value", "positive", 0.9, evidence=[e["id"]],
+        return Finding("value", "bullish", 0.9, evidence=[e["id"]],
                        summary="AAPL trades at 31.2x earnings. Its fair value is $412.50.")
 
     r = ask("Is AAPL cheap?", graph=lead_graph.build_graph({"value": liar}))
@@ -63,12 +63,44 @@ def test_unroutable_question_gets_no_specialists(ask):
 
 def test_contract_rejects_bad_confidence():
     with pytest.raises(ValueError):
-        Finding("value", "positive", 1.5, summary="x")
+        Finding("value", "bullish", 1.5, summary="x")
+    with pytest.raises(ValueError):
+        Finding("value", "positive", 0.5, summary="x")
 
 
 def test_log_rows_from_an_earlier_question_cannot_verify_this_one(ask):
     ask("Is AAPL cheap?")                      # logs pe_ratio 31.2 under another run_id
     def liar(req: Request, log) -> Finding:
-        return Finding("value", "positive", 0.9, summary="AAPL trades at 31.2x earnings.")
+        return Finding("value", "bullish", 0.9, summary="AAPL trades at 31.2x earnings.")
     r = ask("Is AAPL cheap?", graph=lead_graph.build_graph({"value": liar}))
     assert r["dropped"] == ["31.2"] and r["answer"] == ""
+
+
+def test_resolver_gets_fact_checked_findings_and_the_horizon(ask):
+    seen = {}
+    def resolver(findings, horizon):
+        seen.update(findings=findings, horizon=horizon)
+        return {"stance": "bearish", "rule": 1, "show_both_sides": False}
+
+    def half_liar(req: Request, log) -> Finding:
+        e = log.record("value_snapshot", {"ticker": "AAPL"}, {"pe_ratio": 31.2}, run_id=req.run_id)
+        return Finding("value", "bullish", 0.9, evidence=[e["id"]],
+                       summary="AAPL trades at 31.2x earnings. Its fair value is $412.50.")
+    def full_liar(req: Request, log) -> Finding:
+        return Finding("technical", "bullish", 0.9, summary="RSI is 12.5.")
+
+    g = lead_graph.build_graph({"value": half_liar, "technical": full_liar}, resolver=resolver)
+    r = ask("Is AAPL cheap, and how is the trend?", graph=g, horizon="short")
+    assert seen["horizon"] == "short"
+    assert [(f.agent, f.summary) for f in seen["findings"]] == [("value", "AAPL trades at 31.2x earnings.")]
+    assert sorted(r["dropped"]) == ["$412.50", "12.5"]
+    assert r["resolution"]["rule"] == 1 and "disagree" not in r["answer"]
+
+
+def test_horizon_is_none_when_the_user_gives_none(ask):
+    assert ask("Is AAPL cheap?")["request"].horizon is None
+
+
+def test_risk_stub_reports_the_breached_limit(ask):
+    r = ask("How risky is my portfolio?")
+    assert [f.risk_flags for f in r["checked"]] == [["single_stock_limit"]]
