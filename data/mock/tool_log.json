@@ -1,8 +1,80 @@
 [
-  {"id": 1, "tool": "value_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:00Z",
-   "output": {"ticker": "AAPL", "price": 228.45, "pe_ratio": 31.2, "market_cap": 3450000000000, "revenue_growth": 0.062, "peer_median_pe": 27.8}},
-  {"id": 2, "tool": "technical_snapshot", "args": {"ticker": "AAPL"}, "ts": "2026-11-12T14:00:02Z",
-   "output": {"ticker": "AAPL", "sma_50": 221.9, "sma_200": 209.4, "rsi_14": 58.3, "trend": "up"}},
-  {"id": 3, "tool": "portfolio_report", "args": {"portfolio": "demo"}, "ts": "2026-11-12T14:00:05Z",
-   "output": {"volatility": 0.184, "var_95": 0.027, "beta": 1.12}}
+  {
+    "id": 1,
+    "run_id": "run_a",
+    "tool": "get_prices",
+    "args": { "ticker": "AAPL", "period": "1y" },
+    "ts": "2026-11-12T13:59:58Z",
+    "source": "yfinance",
+    "as_of_date": "2026-11-12",
+    "derived": false,
+    "status": "ok",
+    "error": null,
+    "output": { "ticker": "AAPL", "last_close": 228.45, "return_1y": 0.1834 }
+  },
+  {
+    "id": 2,
+    "run_id": "run_a",
+    "tool": "value_snapshot",
+    "args": { "ticker": "AAPL" },
+    "ts": "2026-11-12T14:00:00Z",
+    "source": "agent",
+    "as_of_date": "2026-11-12",
+    "derived": true,
+    "status": "ok",
+    "error": null,
+    "output": {
+      "ticker": "AAPL",
+      "price": 228.45,
+      "pe_ratio": 31.2,
+      "market_cap": 3450000000000,
+      "revenue_growth": 0.062,
+      "peer_median_pe": 27.8
+    }
+  },
+  {
+    "id": 3,
+    "run_id": "run_a",
+    "tool": "technical_snapshot",
+    "args": { "ticker": "AAPL" },
+    "ts": "2026-11-12T14:00:02Z",
+    "source": "agent",
+    "as_of_date": "2026-11-12",
+    "derived": true,
+    "status": "ok",
+    "error": null,
+    "output": {
+      "ticker": "AAPL",
+      "sma_50": 221.9,
+      "sma_200": 209.4,
+      "rsi_14": 58.3,
+      "trend": "up"
+    }
+  },
+  {
+    "id": 4,
+    "run_id": "run_b",
+    "tool": "portfolio_report",
+    "args": { "portfolio": "demo" },
+    "ts": "2026-11-12T14:00:05Z",
+    "source": "agent",
+    "as_of_date": "2026-11-12",
+    "derived": true,
+    "status": "ok",
+    "error": null,
+    "output": { "volatility": 0.184, "var_95": 0.027, "beta": 1.12 }
+  },
+  {
+    "id": 5,
+    "run_id": "run_b",
+    "tool": "get_prices",
+    "args": { "ticker": "ZZZZ", "period": "1y" },
+    "ts": "2026-11-12T14:00:07Z",
+    "source": "yfinance",
+    "as_of_date": null,
+    "derived": false,
+    "status": "error",
+    "error": "No data returned for ticker ZZZZ",
+    "output": null
+  }
 ]
