@@ -1,4 +1,4 @@
 import sys, pathlib
 root = pathlib.Path(__file__).parents[1]
-for p in ("common", "agents/market-briefer", "agents/fact-checker"):
+for p in ("common", "agents/market-briefer", "agents/fact-checker", "agents/conflict-rules"):
     sys.path.insert(0, str(root / p))
