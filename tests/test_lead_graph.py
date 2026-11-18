@@ -33,9 +33,25 @@ def test_every_finding_cites_a_logged_entry_and_survives_fact_check(ask):
 
 def test_split_between_specialists_is_flagged(ask):
     r = ask("Is AAPL cheap, and how is the trend?")
-    assert r["resolution"] == {"stance": "neutral", "rule": None, "show_both_sides": True}
-    assert "disagree" in r["answer"]
-    assert ask("Is AAPL cheap?")["resolution"] == {"stance": "bearish", "rule": None, "show_both_sides": False}
+    assert (r["resolution"]["rule"], r["resolution"]["show_both_sides"]) == (4, True)   # no horizon given
+    assert "disagree" in r["answer"] and "would change with" in r["answer"]
+    one = ask("Is AAPL cheap?")["resolution"]
+    assert (one["stance"], one["rule"], one["show_both_sides"]) == ("bearish", None, False)
+
+
+def test_horizon_decides_a_split(ask):
+    q = "Is AAPL cheap, and how is the trend?"
+    short, long = ask(q, horizon="short"), ask(q, horizon="long")
+    assert (short["resolution"]["rule"], short["resolution"]["stance"]) == (3, "bullish")   # trend leads
+    assert (long["resolution"]["rule"], long["resolution"]["stance"]) == (3, "bearish")     # value leads
+    assert "short-term horizon" in short["answer"]
+
+
+def test_risk_limit_overrides_a_bullish_view(ask):
+    r = ask("AAPL is in an uptrend, should I add to my portfolio?", horizon="short")
+    assert sorted(r["plan"]) == ["risk", "technical"]
+    assert (r["resolution"]["rule"], r["resolution"]["stance"]) == (1, "bearish")
+    assert "risk limit" in r["answer"]
 
 
 def test_invented_number_from_a_specialist_is_dropped(ask):
@@ -50,8 +66,9 @@ def test_invented_number_from_a_specialist_is_dropped(ask):
 
 
 def test_briefer_runs_through_the_graph(ask):
-    r = ask("What happened in my holdings this week?")
+    r = ask("What happened in my holdings this week?", portfolio="demo")
     assert [e["tool"] for e in r["log"]] == ["market_brief", "portfolio_brief"]
+    assert r["checked"][0].evidence == [e["id"] for e in r["log"]]
     assert r["dropped"] == [] and "SPY closed at $603.9" in r["answer"]
 
 

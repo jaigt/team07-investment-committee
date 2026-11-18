@@ -7,8 +7,8 @@ Skeleton: routing and drafting are deterministic stand-ins for the LLM steps
 
 Conflict rules: rule 2 (untraceable claims dropped) is the fact checker, run on
 each finding before `resolve` and again on the final answer. Rules 1, 3 and 4
-go in `resolver=`, called as `resolver(findings, horizon)` and returning
-{"stance", "rule", "show_both_sides"}. The default only detects a split.
+are `agents/conflict-rules/resolver.py`, called as `resolver(findings, horizon)`
+and returning {"stance", "rule", "show_both_sides", "trace"}.
 
     result = run("Is AAPL cheap?")
     result["answer"], result["plan"], result["checked"], result["resolution"], result["log"]   # log = this run's tool_log rows
@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 import factcheck
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run
+from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
 
 _KEYWORDS = {
@@ -64,15 +65,9 @@ def keyword_router(req: Request) -> list[str]:
     return plan
 
 
-def detect_split(findings: list[Finding], horizon: str | None) -> dict:
-    stances = {f.stance for f in findings} - {"neutral"}
-    return {"stance": stances.pop() if len(stances) == 1 else "neutral",
-            "rule": None, "show_both_sides": len(stances) > 1}
-
-
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 router: Callable[[Request], list[str]] = keyword_router,
-                resolver: Callable[[list[Finding], str | None], dict] = detect_split):
+                resolver: Callable[[list[Finding], str | None], dict] = resolve_conflicts):
     def route(state: State) -> dict:
         return {"plan": [a for a in router(state["request"]) if a in specialists]}
 
@@ -88,7 +83,7 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
         rows = config["configurable"]["log"].for_run(state["request"].run_id)
         checked, dropped = [], []
         for f in sorted(state.get("findings", []), key=lambda f: f.agent):
-            res = factcheck.check(f.summary, rows)
+            res = factcheck.check(f.summary, rows, state["request"].run_id)
             dropped += [c.text for c in res.dropped]
             if res.clean_text:      # a finding with nothing traceable left gets no say in resolve
                 checked.append(replace(f, summary=res.clean_text))
@@ -101,13 +96,21 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
         if not state["plan"]:
             return {"draft": "I could not match this question to a specialist."}
         parts = [f.summary for f in state["checked"]]
-        if state["resolution"]["show_both_sides"]:
+        res = state["resolution"]
+        if res["rule"] == 1:
+            parts.append("This breaks one of your risk limits, so the risk manager's objection stands.")
+        elif res["rule"] == 3:
+            parts.append(f"The specialists disagree; over a {state['request'].horizon}-term horizon "
+                         f"the {res['stance']} view carries more weight.")
+        elif res["show_both_sides"]:
             parts.append("The specialists disagree, so both views are shown.")
+            parts += [f"The {f.agent} view would change with: {f.would_change}"
+                      for f in state["checked"] if f.would_change and f.stance != "neutral"]
         return {"draft": " ".join(parts)}
 
     def fact_check(state: State, config: RunnableConfig) -> dict:
         rows = config["configurable"]["log"].for_run(state["request"].run_id)
-        res = factcheck.check(state["draft"], rows)
+        res = factcheck.check(state["draft"], rows, state["request"].run_id)
         return {"answer": res.clean_text, "dropped": state["dropped"] + [c.text for c in res.dropped]}
 
     g = StateGraph(State)

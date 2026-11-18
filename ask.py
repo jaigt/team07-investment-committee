@@ -1,7 +1,8 @@
 """Ask the committee one question. Run: python ask.py "Is AAPL cheap, and how is the trend?" """
 import sys, pathlib
 root = pathlib.Path(__file__).parent
-for p in ("common", "agents/market-briefer", "agents/fact-checker", "agents/lead-analyst"):
+sys.path.insert(0, str(root))
+for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules", "agents/lead-analyst"):
     sys.path.insert(0, str(root / p))
 import lead_graph
 

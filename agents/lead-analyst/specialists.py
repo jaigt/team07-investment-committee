@@ -2,29 +2,12 @@
 
 value, technical and risk are stubs that log fixed mock numbers; each owner
 replaces theirs with a real `(Request, log) -> Finding`. The briefer is real
-(on mock market data).
+(on mock market data), through its brief() interface.
 """
 from __future__ import annotations
 
-import pathlib
-
-import briefer
 from common.contract import Finding, Request
-
-_MOCK = pathlib.Path(__file__).parents[2] / "data/mock"
-
-
-class _RunBound:
-    """The briefer on main calls log.record() without a run_id. Remove once
-    it takes run_id itself (shubhankar/briefer-fact-checker)."""
-    def __init__(self, log, run_id: str):
-        self.log, self.run_id, self.ids = log, run_id, []
-
-    def record(self, tool, args, output):
-        e = self.log.record(tool, args, output, run_id=self.run_id, source="mock", derived=True)
-        self.ids.append(e["id"])
-        return e
-
+from interface import brief
 
 def value_stub(req: Request, log) -> Finding:
     t = req.tickers[0] if req.tickers else "AAPL"
@@ -61,13 +44,9 @@ def risk_stub(req: Request, log) -> Finding:
 
 
 def market_briefer(req: Request, log) -> Finding:
-    market = briefer.load_json(_MOCK / "market.json")
-    holdings = briefer.load_json(_MOCK / "holdings.json")
-    bound = _RunBound(log, req.run_id)
-    mkt = briefer.market_brief(market, bound)
-    pf = briefer.portfolio_brief(market, holdings, bound)
+    res = brief(req, log)
     return Finding(agent="briefer", stance="neutral", confidence=1.0,
-                   evidence=bound.ids, summary=briefer.render_text(mkt, pf))
+                   evidence=res["row_ids"], summary=res["text"])
 
 
 SPECIALISTS = {
