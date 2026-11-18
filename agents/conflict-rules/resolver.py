@@ -11,7 +11,10 @@ every finding before it gets here. Rules are tried in order:
      agent's vote is weight(horizon, agent) x confidence. If one side wins by a
      clear margin, that side wins.
   4. Otherwise show both sides: no horizon given, or the weighted vote is too
-     close to call.
+     close to call. The answer still reports a "lean": which side the
+     confidence-weighted vote favors (None if it is a dead heat). It is shown as
+     "on balance", never as the verdict, and both views are still presented.
+     With no horizon every agent weighs the same (weight 1 x confidence).
 
 Returns {"stance", "rule", "show_both_sides"} plus "trace" (why), which the tool
 trace can show. rule is None when the agents do not actually disagree.
@@ -31,7 +34,24 @@ WEIGHTS = {
 # between the two sides; closer than that is "too close to call".
 MARGIN = 0.20
 
-_SIGN = {"bullish": 1, "bearish": -1, "neutral": 0}
+# A lean needs at least this share of the vote; below it the vote is a dead heat.
+LEAN_MARGIN = 0.05
+
+
+def _votes(findings, weights=None):
+    """Weighted bullish and bearish totals. weights=None: every agent counts 1."""
+    def w(f):
+        return 1.0 if weights is None else weights.get(f.agent, 0.0)
+    up = sum(w(f) * f.confidence for f in findings if f.stance == "bullish")
+    down = sum(w(f) * f.confidence for f in findings if f.stance == "bearish")
+    return up, down
+
+
+def _lean(up, down):
+    total = up + down
+    if total <= 0 or abs(up - down) / total < LEAN_MARGIN:
+        return None
+    return "bullish" if up > down else "bearish"
 
 
 def _split(findings) -> bool:
@@ -66,12 +86,12 @@ def resolve(findings, horizon=None) -> dict:
                 "trace": "agents agree"}
 
     # Rule 3: the user's horizon sets weights. No horizon -> skip to rule 4.
+    w = None
     if horizon is not None:
         w = WEIGHTS.get(horizon)
         if w is None:
             raise ValueError(f"unknown horizon {horizon!r}")
-        up = sum(w.get(f.agent, 0.0) * f.confidence for f in findings if f.stance == "bullish")
-        down = sum(w.get(f.agent, 0.0) * f.confidence for f in findings if f.stance == "bearish")
+        up, down = _votes(findings, w)
         total = up + down
         if total > 0 and abs(up - down) / total >= MARGIN:
             stance = "bullish" if up > down else "bearish"
@@ -81,5 +101,8 @@ def resolve(findings, horizon=None) -> dict:
     else:
         trace = "no horizon given"
 
-    # Rule 4: still split, show both sides.
-    return {"stance": "neutral", "rule": 4, "show_both_sides": True, "trace": trace}
+    # Rule 4: still split, show both sides, but report which way the vote leans.
+    up, down = _votes(findings, w)
+    lean = _lean(up, down)
+    return {"stance": "neutral", "rule": 4, "show_both_sides": True, "lean": lean,
+            "votes": {"bullish": round(up, 3), "bearish": round(down, 3)}, "trace": trace}
