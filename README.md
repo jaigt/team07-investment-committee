@@ -19,7 +19,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 
 | Part | Location | State |
 |---|---|---|
-| Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. Routing and drafting are deterministic keyword stand-ins for the LLM steps. |
+| Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. |
 | Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
@@ -33,14 +33,30 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 
 ```
 pip install -r requirements.txt
-cp .env.example .env        # set FRED_API_KEY and SEC_USER_AGENT (your email)
+cp .env.example .env        # set OPENAI_API_KEY, FRED_API_KEY and SEC_USER_AGENT (your name and email)
 python db/init_db.py        # creates the SQLite database at DB_PATH
 ```
+
+## API keys
+
+Keys are read from environment variables only. Locally they live in `.env`, which is git-ignored; `.env.example` lists the names with placeholders. Never put a key in code, a test, a notebook or a commit.
+
+| Variable | Used for | Needed |
+|---|---|---|
+| `OPENAI_API_KEY` | LLM routing and answer wording (`common/llm.py`) | Optional. Without it the graph runs on keyword routing and a plain draft. Use the class-provided key. |
+| `OPENAI_MODEL` | Which OpenAI model to call | Optional, defaults to `gpt-5.4-mini`. |
+| `FRED_API_KEY` | Interest rates | For `get_rates`. |
+| `SEC_USER_AGENT` | EDGAR requests (the SEC requires a name and email) | For any SEC data. |
+
+Every agent that needs an LLM calls `common.llm` rather than creating its own client. The LLM plans and explains; Python computes every number, and the LLM's wording goes through the fact checker.
+
+When deployed (for example on GCP Cloud Run), the same variables come from the platform's secret store (GCP Secret Manager) instead of `.env`. The code does not change.
 
 ## Run
 
 ```
-python ask.py "Is COST cheap?"                                # full graph on live data: plan, log, findings, resolution, answer
+python ask.py "Is Costco cheap?"                              # full graph on live data: plan, log, findings, resolution, answer
+python ask.py --no-llm "Is COST cheap?"                       # same, but never calls OpenAI
 python ask.py --mock "Is AAPL cheap, and how is the trend?"   # same graph with stub specialists, no network
 python demo.py                                                # briefer -> draft -> fact checker on mock data, no keys needed
 python data_check.py                                          # checks each live data source is reachable
@@ -51,7 +67,7 @@ python -m pytest
 
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
-common/        Request/Finding contract, SqliteToolLog
+common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client)
 datalayer/     prices, earnings, edgar, rates, factors, holdings
 db/            schema.sql, init_db.py
 data/          mock/ fixtures, sample_holdings.csv, peer_groups.json

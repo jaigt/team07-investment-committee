@@ -5,3 +5,4 @@ requests>=2.31
 python-dotenv>=1.0
 pytest>=8.0
 langgraph>=1.2
+openai>=1.50

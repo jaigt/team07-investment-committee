@@ -2,8 +2,12 @@
 
     route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check
 
-Skeleton: routing and drafting are deterministic stand-ins for the LLM steps
-(pass `router=` to swap one in).
+With OPENAI_API_KEY set, an LLM plans the question (which specialists, which
+tickers) and words the final answer (llm_steps.py). Without a key, or if a call
+fails, the keyword router and the plain joined draft are used instead, so the
+graph always runs. The LLM never supplies a number: its answer goes through the
+fact checker like everything else. result["plan_source"] and
+result["draft_source"] say which path ran.
 
 Conflict rules: rule 2 (untraceable claims dropped) is the fact checker, run on
 each finding before `resolve` and again on the final answer. Rules 1, 3 and 4
@@ -24,6 +28,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 import factcheck
+import llm_steps
+from common import llm
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run
 from horizon import infer_horizon
@@ -41,11 +47,14 @@ _NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "
 
 class State(TypedDict, total=False):
     request: Request
+    planned: list[str] | None                          # the LLM's plan, when it made one
     plan: list[str]
     findings: Annotated[list[Finding], operator.add]   # as returned by the specialists
     checked: list[Finding]                             # after the per-finding fact check
     resolution: dict
     draft: str
+    draft_plain: str                                   # the non-LLM draft, kept as the fallback
+    draft_source: str
     answer: str
     dropped: list[str]
 
@@ -70,7 +79,9 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 router: Callable[[Request], list[str]] = keyword_router,
                 resolver: Callable[[list[Finding], str | None], dict] = resolve_conflicts):
     def route(state: State) -> dict:
-        return {"plan": [a for a in router(state["request"]) if a in specialists]}
+        planned = state.get("planned")
+        agents = planned if planned is not None else router(state["request"])
+        return {"plan": [a for a in agents if a in specialists]}
 
     def fan_out(state: State) -> list[str]:
         return state["plan"] or ["check_findings"]
@@ -93,10 +104,11 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
     def resolve(state: State) -> dict:
         return {"resolution": resolver(state["checked"], state["request"].horizon)}
 
-    def draft(state: State) -> dict:
+    def draft(state: State, config: RunnableConfig) -> dict:
         if not state["plan"]:
-            return {"draft": "I could not match this question to a specialist."}
-        parts = [f.summary for f in state["checked"]]
+            text = "I could not match this question to a specialist."
+            return {"draft": text, "draft_plain": text, "draft_source": "plain"}
+        summaries, parts = [f.summary for f in state["checked"]], []
         res = state["resolution"]
         if res["rule"] == 1:
             parts.append("This breaks one of your risk limits, so the risk manager's objection stands.")
@@ -109,12 +121,25 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 parts.append(f"On balance the weighted vote leans {res['lean']}, but that is not a verdict.")
             parts += [f"The {f.agent} view would change with: {f.would_change}"
                       for f in state["checked"] if f.would_change and f.stance != "neutral"]
-        return {"draft": " ".join(parts)}
+        plain = " ".join(summaries + parts)
+        out = {"draft": plain, "draft_plain": plain, "draft_source": "plain"}
+        if config["configurable"].get("use_llm") and state["checked"]:
+            try:
+                out["draft"] = llm_steps.word_answer(state["request"].question, state["checked"], " ".join(parts))
+                out["draft_source"] = "llm"
+            except llm.LLMError as e:
+                out["draft_source"] = f"plain (llm failed: {e})"
+        return out
 
     def fact_check(state: State, config: RunnableConfig) -> dict:
         rows = config["configurable"]["log"].for_run(state["request"].run_id)
         res = factcheck.check(state["draft"], rows, state["request"].run_id)
-        return {"answer": res.clean_text, "dropped": state["dropped"] + [c.text for c in res.dropped]}
+        dropped = state["dropped"] + [c.text for c in res.dropped]
+        answer = res.clean_text
+        if not answer and state["draft"] != state["draft_plain"]:   # the checker removed all of the LLM's wording
+            answer = factcheck.check(state["draft_plain"], rows, state["request"].run_id).clean_text
+            return {"answer": answer, "dropped": dropped, "draft_source": "plain (llm draft failed the fact check)"}
+        return {"answer": answer, "dropped": dropped}
 
     g = StateGraph(State)
     g.add_node("route", route)
@@ -135,10 +160,19 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
 
 
 def run(question: str, *, horizon: str | None = None, portfolio: str | None = None,
-        graph=None, log: SqliteToolLog | None = None) -> dict:
+        graph=None, log: SqliteToolLog | None = None, use_llm: bool | None = None) -> dict:
+    """use_llm: None = use the LLM when OPENAI_API_KEY is set; False = never."""
     log = log or SqliteToolLog()
-    req = Request(question=question, run_id=new_run(), tickers=extract_tickers(question),
+    use_llm = llm.available() if use_llm is None else use_llm
+    planned, tickers, plan_source = None, extract_tickers(question), "keyword"
+    if use_llm:
+        try:
+            p = llm_steps.plan(question)
+            planned, tickers, plan_source = p["agents"], p["tickers"] or tickers, "llm"
+        except llm.LLMError as e:
+            plan_source = f"keyword (llm failed: {e})"
+    req = Request(question=question, run_id=new_run(), tickers=tickers,
                   portfolio=portfolio, horizon=horizon or infer_horizon(question))
-    out = (graph or build_graph()).invoke({"request": req, "findings": []},
-                                          config={"configurable": {"log": log}})
-    return {**out, "log": log.for_run(req.run_id)}
+    out = (graph or build_graph()).invoke({"request": req, "findings": [], "planned": planned},
+                                          config={"configurable": {"log": log, "use_llm": use_llm}})
+    return {**out, "plan_source": plan_source, "log": log.for_run(req.run_id)}
