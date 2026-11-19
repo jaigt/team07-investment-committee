@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 import factcheck
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run
+from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
 
@@ -104,6 +105,8 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                          f"the {res['stance']} view carries more weight.")
         elif res["show_both_sides"]:
             parts.append("The specialists disagree, so both views are shown.")
+            if res.get("lean"):
+                parts.append(f"On balance the weighted vote leans {res['lean']}, but that is not a verdict.")
             parts += [f"The {f.agent} view would change with: {f.would_change}"
                       for f in state["checked"] if f.would_change and f.stance != "neutral"]
         return {"draft": " ".join(parts)}
@@ -135,7 +138,7 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
         graph=None, log: SqliteToolLog | None = None) -> dict:
     log = log or SqliteToolLog()
     req = Request(question=question, run_id=new_run(), tickers=extract_tickers(question),
-                  portfolio=portfolio, horizon=horizon)
+                  portfolio=portfolio, horizon=horizon or infer_horizon(question))
     out = (graph or build_graph()).invoke({"request": req, "findings": []},
                                           config={"configurable": {"log": log}})
     return {**out, "log": log.for_run(req.run_id)}

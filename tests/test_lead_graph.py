@@ -123,3 +123,10 @@ def test_horizon_is_none_when_the_user_gives_none(ask):
 def test_risk_stub_reports_the_breached_limit(ask):
     r = ask("How risky is my portfolio?")
     assert [f.risk_flags for f in r["checked"]] == [["single_stock_limit"]]
+
+
+def test_horizon_is_read_from_the_question_but_an_explicit_one_wins(ask):
+    q = "I want to trade AAPL over the next two weeks. Is it cheap, and how is the trend?"
+    assert ask(q)["resolution"]["rule"] == 3                      # "next two weeks" -> short -> rule 3
+    assert "short-term horizon" in ask(q)["answer"]
+    assert "long-term horizon" in ask(q, horizon="long")["answer"]   # explicit argument wins

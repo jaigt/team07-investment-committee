@@ -1,0 +1,112 @@
+import importlib.util, pathlib, sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import technical as tech
+from common.contract import Finding, Request
+from common.sqlite_log import SqliteToolLog
+
+_p = pathlib.Path(__file__).parents[1] / "agents/fact-checker/factcheck.py"
+_spec = importlib.util.spec_from_file_location("factcheck", _p)
+fc = importlib.util.module_from_spec(_spec); sys.modules["factcheck"] = fc; _spec.loader.exec_module(fc)
+
+
+def frame(closes) -> pd.DataFrame:
+    idx = pd.bdate_range("2025-01-01", periods=len(closes))
+    return pd.DataFrame({"Close": np.asarray(closes, dtype=float)}, index=idx)
+
+
+def rising(n=300, start=100.0, step=0.5):
+    return [start + step * i for i in range(n)]
+
+
+@pytest.fixture
+def log(tmp_path):
+    return SqliteToolLog(str(tmp_path / "t.db"))
+
+
+def req(horizon=None, run_id="r1"):
+    return Request(question="How is the trend?", run_id=run_id, tickers=["TEST"], horizon=horizon)
+
+
+def test_sma_and_returns_match_hand_computation():
+    close = frame(range(1, 301))["Close"]
+    assert tech.sma(close, 50) == pytest.approx(sum(range(251, 301)) / 50)
+    assert tech.sma(close[:40], 50) is None
+    assert tech.period_return(close, 5) == pytest.approx(300 / 295 - 1)
+    assert tech.period_return(close[:5], 5) is None
+
+
+def test_rsi_extremes():
+    assert tech.rsi(frame(rising())["Close"]) == 100.0
+    assert tech.rsi(frame([50.0] * 60)["Close"]) == 50.0
+    assert tech.rsi(frame(rising()[::-1])["Close"]) == pytest.approx(0.0, abs=1e-9)
+    assert tech.rsi(frame([1, 2, 3])["Close"]) is None
+
+
+def test_steady_uptrend_is_bullish_on_a_long_horizon(log):
+    f = tech.technical(req("long"), log, prices=frame(rising()))
+    assert isinstance(f, Finding) and f.agent == "technical"
+    assert f.stance == "bullish" and 0 < f.confidence <= 0.95
+
+
+def test_steady_downtrend_is_bearish_on_a_long_horizon(log):
+    f = tech.technical(req("long"), log, prices=frame(rising()[::-1]))
+    assert f.stance == "bearish"
+
+
+def test_horizon_changes_the_blend(log):
+    # long uptrend, then a sharp 5-day spike: momentum says up, reversion says it is stretched
+    closes = rising(295) + [rising(295)[-1] * m for m in (1.02, 1.04, 1.06, 1.08, 1.10)]
+    p = frame(closes)
+    snap = tech.technical_snapshot(p, "TEST")
+    long_ = tech.decide(snap, "long")
+    short = tech.decide(snap, "short")
+    assert long_["score"] > short["score"]
+    assert long_["momentum_score"] == short["momentum_score"] > 0
+    assert short["reversion_score"] < 0
+    assert tech.decide(snap, None)["horizon"] == "medium"
+
+
+def test_flat_prices_are_neutral(log):
+    assert tech.technical(req(), log, prices=frame([100.0] * 300)).stance == "neutral"
+
+
+def test_logs_one_derived_row_and_cites_it(log):
+    f = tech.technical(req("medium", run_id="run-a"), log, prices=frame(rising()))
+    rows = log.for_run("run-a")
+    assert len(rows) == 1 and f.evidence == [rows[0]["id"]]
+    row = rows[0]
+    assert row["tool"] == "technical_snapshot" and row["derived"] and row["status"] == "ok"
+    assert row["output"]["ticker"] == "TEST" and row["output"]["stance"] == f.stance
+
+
+def test_summary_survives_the_fact_checker(log):
+    closes = list(np.linspace(100, 160, 300) + np.sin(np.arange(300) / 5) * 3)
+    f = tech.technical(req("long", run_id="run-b"), log, prices=frame(closes))
+    result = fc.check(f.summary, log.for_run("run-b"), run_id="run-b")
+    assert result.dropped == [], result.report()
+    assert result.clean_text == f.summary
+
+
+def test_short_history_gives_a_low_confidence_neutral(log):
+    f = tech.technical(req(), log, prices=frame(rising(30)))
+    assert f.stance == "neutral" and f.confidence <= 0.1 and not f.evidence
+    assert log.for_run("r1") == []
+
+
+def test_missing_ticker_asks_for_one(log):
+    f = tech.technical(Request(question="trend?", run_id="r1"), log, prices=frame(rising()))
+    assert f.stance == "neutral" and "ticker" in f.summary
+
+
+def test_data_failure_is_reported_not_raised(log, monkeypatch):
+    from datalayer import prices as dp
+
+    def boom(*a, **k):
+        raise dp.DataUnavailable("no data")
+    monkeypatch.setattr(dp, "get_prices", boom)
+    f = tech.technical(req(), log)
+    assert f.stance == "neutral" and "could not get price data" in f.summary
