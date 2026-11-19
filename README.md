@@ -23,7 +23,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
-| Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Not yet wired into the lead graph, which still calls a stub. |
+| Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus growth figures, from SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
 | Risk manager | `agents/risk/` | Stub with fixed mock numbers. |
 | Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
@@ -56,8 +56,8 @@ When deployed (for example on GCP Cloud Run), the same variables come from the p
 
 ```
 python ask.py "Is Costco cheap?"                              # full graph on live data: plan, log, findings, resolution, answer
-python ask.py --no-llm "Is COST cheap?"                       # same, but never calls OpenAI
-python ask.py --mock "Is AAPL cheap, and how is the trend?"   # same graph with stub specialists, no network
+python ask.py --no-llm "Is COST cheap?"                       # live data, but never calls OpenAI
+python ask.py --mock "Is AAPL cheap, and how is the trend?"   # stub specialists, no network and no OpenAI call
 python demo.py                                                # briefer -> draft -> fact checker on mock data, no keys needed
 python data_check.py                                          # checks each live data source is reachable
 python -m pytest

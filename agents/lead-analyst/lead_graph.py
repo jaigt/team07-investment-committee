@@ -31,7 +31,7 @@ import factcheck
 import llm_steps
 from common import llm
 from common.contract import Finding, Request
-from common.sqlite_log import SqliteToolLog, new_run
+from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
@@ -88,6 +88,7 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
 
     def specialist_node(name: str):
         def node(state: State, config: RunnableConfig) -> dict:
+            use_run(state["request"].run_id)   # nodes run in worker threads; the data layer logs under the current run
             return {"findings": [specialists[name](state["request"], config["configurable"]["log"])]}
         return node
 

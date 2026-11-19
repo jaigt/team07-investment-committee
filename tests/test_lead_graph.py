@@ -1,6 +1,7 @@
 import pytest
 
 import lead_graph
+from specialists import STUBS
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog
 
@@ -8,7 +9,8 @@ from common.sqlite_log import SqliteToolLog
 @pytest.fixture
 def ask(tmp_path):
     log = SqliteToolLog(str(tmp_path / "t.db"))
-    return lambda q, **kw: lead_graph.run(q, log=log, **kw)
+    stubs = lead_graph.build_graph(STUBS)     # fixed mock numbers, no network
+    return lambda q, graph=None, **kw: lead_graph.run(q, log=log, graph=graph or stubs, **kw)
 
 
 def test_routes_to_the_right_specialists(ask):
@@ -128,3 +130,30 @@ def test_horizon_is_read_from_the_question_but_an_explicit_one_wins(ask):
     assert ask(q)["resolution"]["rule"] == 3                      # "next two weeks" -> short -> rule 3
     assert "short-term horizon" in ask(q)["answer"]
     assert "long-term horizon" in ask(q, horizon="long")["answer"]   # explicit argument wins
+
+
+def test_real_technical_analyst_runs_through_the_graph_under_one_run_id(tmp_path, monkeypatch):
+    import numpy as np, pandas as pd
+    from datalayer import prices
+    from technical import technical
+    days = pd.bdate_range("2025-01-02", periods=300)
+    monkeypatch.setattr(prices, "_download", lambda t, period, cache_dir: pd.DataFrame(
+        {"Close": np.linspace(100.0, 250.0, 300)}, index=days))
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    r = lead_graph.run("Is AAPL overextended?", log=log, graph=lead_graph.build_graph({"technical": technical}))
+    assert r["plan"] == ["technical"] and r["dropped"] == []
+    assert "AAPL closed at $250.00" in r["answer"]
+    # the data layer's own rows (logged without an explicit run_id) land in this run too
+    assert [e["tool"] for e in r["log"]] == ["get_prices", "price_return", "technical_snapshot"]
+
+
+def test_default_registry_uses_the_real_value_and_technical_analysts():
+    from specialists import SPECIALISTS, STUBS
+    assert SPECIALISTS["value"].__module__ == "value_analyst"
+    assert SPECIALISTS["technical"].__module__ == "technical"
+    assert set(SPECIALISTS) == set(STUBS) == set(llm_steps_agents())
+
+
+def llm_steps_agents():
+    import llm_steps
+    return llm_steps.AGENTS

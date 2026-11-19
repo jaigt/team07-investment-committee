@@ -1,0 +1,277 @@
+"""Value analyst: is it cheap against its own history and its peers?
+
+    value_analyst(req, log) -> Finding          # the specialist the lead calls
+    value_snapshot(ticker, log, run_id) -> dict # one ticker; logged as a derived row
+    compute_metrics(fin, closes) -> dict        # pure math, no I/O
+
+Python computes every number. Annual figures come from SEC filings
+(datalayer.edgar.get_financials), prices from yfinance (datalayer.prices).
+Everything in the Finding's summary is in the logged value_snapshot row.
+
+Known limits:
+- P/E uses the latest fiscal year's diluted EPS, not trailing twelve months.
+- Share count is estimated as net income / diluted EPS (no shares tag in the data layer).
+- Historical closes are dividend-adjusted, so past P/Es of dividend payers read slightly low.
+- Peers come from data/peer_groups.json, a hand-written list.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import statistics
+from decimal import ROUND_HALF_UP, Decimal
+
+import pandas as pd
+
+from common import sqlite_log
+from common.contract import Finding, Request
+from datalayer.edgar import get_financials
+from datalayer.prices import DataUnavailable, get_prices
+
+_PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
+BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
+MAX_PEERS = 4
+MAX_TICKERS = 2    # a question comparing companies gets at most this many snapshots
+
+
+def _div(a, b):
+    return a / b if a is not None and b else None
+
+
+def _clean(x):
+    return None if x is None or pd.isna(x) else float(x)
+
+
+def compute_metrics(fin: pd.DataFrame, closes: pd.Series) -> dict:
+    """fin: one row per fiscal year end, oldest first (get_financials). closes: daily closes."""
+    closes = closes.dropna().sort_index()
+    years = []
+    for end, row in fin.iterrows():
+        r = {k: _clean(v) for k, v in row.items()}
+        prev = years[-1] if years else {}
+        fcf = r["operating_cash_flow"] - r["capex"] if None not in (r["operating_cash_flow"], r["capex"]) else None
+        eps = r["eps_diluted"]
+        close = _clean(closes.asof(end)) if len(closes) and end >= closes.index[0] else None
+        years.append({
+            "fiscal_year_end": end.strftime("%Y-%m-%d"),
+            "revenue": r["revenue"], "net_income": r["net_income"], "eps_diluted": eps,
+            "free_cash_flow": fcf,
+            "net_margin": _div(r["net_income"], r["revenue"]),
+            "operating_margin": _div(r["operating_income"], r["revenue"]),
+            "roe": _div(r["net_income"], r["equity"]),
+            "capex_coverage": _div(r["operating_cash_flow"], r["capex"]),
+            "revenue_growth": _growth(r["revenue"], prev.get("revenue")),
+            "net_income_growth": _growth(r["net_income"], prev.get("net_income")),
+            "fcf_growth": _growth(fcf, prev.get("free_cash_flow")),
+            "close": close,
+            "pe": close / eps if close and eps and eps > 0 else None,
+        })
+
+    last, first = years[-1], years[0]
+    price = float(closes.iloc[-1])
+    eps = last["eps_diluted"]
+    pe = price / eps if eps and eps > 0 else None
+    shares = _div(last["net_income"], eps) if eps else None
+    market_cap = price * shares if shares and shares > 0 else None
+    past_pes = [y["pe"] for y in years if y["pe"] is not None]
+    pe_median = statistics.median(past_pes) if len(past_pes) >= 2 else None
+    prior_growth = years[-2]["revenue_growth"] if len(years) > 1 else None
+
+    checks = {
+        "profitable": _test(last["net_income"], lambda v: v > 0),
+        "positive_fcf": _test(last["free_cash_flow"], lambda v: v > 0),
+        "roe_at_least_10pct": _test(last["roe"], lambda v: v >= 0.10),
+        "revenue_growing": _test(last["revenue_growth"], lambda v: v > 0),
+        "net_margin_not_falling": _test(_sub(last["net_margin"], first["net_margin"]) if len(years) > 1 else None,
+                                        lambda v: v >= 0),
+    }
+    known = [v for v in checks.values() if v is not None]
+    return {
+        "as_of": closes.index[-1].strftime("%Y-%m-%d"),
+        "price": price,
+        "pe": pe,
+        "earnings_negative": bool(eps is not None and eps <= 0),
+        "pe_history_median": pe_median,
+        "pe_history_years": len(past_pes),
+        "pe_vs_history": pe / pe_median - 1 if pe and pe_median else None,
+        "market_cap": market_cap,
+        "fcf_yield": _div(last["free_cash_flow"], market_cap),
+        "revenue_growth_change": _sub(last["revenue_growth"], prior_growth),
+        "net_margin_change": _sub(last["net_margin"], first["net_margin"]) if len(years) > 1 else None,
+        "margin_span_years": len(years) - 1,
+        "quality_passed": sum(known), "quality_checks": len(known), "quality_detail": checks,
+        "latest": last,
+        "years": years,
+    }
+
+
+def _growth(new, old):
+    return new / old - 1 if new is not None and old and old > 0 else None
+
+
+def _sub(a, b):
+    return a - b if a is not None and b is not None else None
+
+
+def _test(v, pred):
+    return None if v is None else bool(pred(v))
+
+
+def peers_of(ticker: str) -> list[str]:
+    groups = json.loads(_PEER_FILE.read_text())["groups"]
+    for members in groups.values():
+        if ticker in members:
+            return [m for m in members if m != ticker][:MAX_PEERS]
+    return []
+
+
+def _peer_pe(ticker: str, log) -> float | None:
+    try:
+        fin = get_financials(ticker, years=1, log=log)
+        closes = get_prices(ticker, period="1mo", log=log)["Close"]
+    except DataUnavailable:
+        return None
+    eps = _clean(fin["eps_diluted"].iloc[-1])
+    return float(closes.dropna().iloc[-1]) / eps if eps and eps > 0 else None
+
+
+def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:
+    """Compute and log one ticker's valuation. Raises DataUnavailable (already logged by the data layer)."""
+    sqlite_log.use_run(run_id)   # the data layer logs under the current run, not an explicit run_id
+    fin = get_financials(ticker, years=5, log=log)
+    closes = get_prices(ticker, period="5y", log=log)["Close"]
+    out = {"ticker": ticker, **compute_metrics(fin, closes)}
+
+    out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
+    if with_peers:
+        out["peers"] = peers_of(ticker)
+        pes = {p: _peer_pe(p, log) for p in out["peers"]}
+        out["peer_pes"] = {p: v for p, v in pes.items() if v is not None}
+        if len(out["peer_pes"]) >= 2:
+            out["peer_median_pe"] = statistics.median(out["peer_pes"].values())
+            if out["pe"]:
+                out["pe_vs_peers"] = out["pe"] / out["peer_median_pe"] - 1
+
+    row = log.record("value_snapshot", {"ticker": ticker}, out, run_id=run_id,
+                     source="agent", as_of_date=out["as_of"], derived=True)
+    out["row_id"] = row["id"]
+    return out
+
+
+def view(snap: dict) -> tuple[str, float]:
+    """Stance and confidence from the two P/E comparisons. Cheaper than a benchmark by
+    more than BAND is one vote bullish, pricier is one vote bearish."""
+    votes = [(-1 if d > BAND else 1 if d < -BAND else 0)
+             for d in (snap["pe_vs_history"], snap["pe_vs_peers"]) if d is not None]
+    if not votes:
+        return "neutral", 0.3
+    score = sum(votes)
+    stance = "bullish" if score > 0 else "bearish" if score < 0 else "neutral"
+    return stance, {0: 0.5, 1: 0.6, 2: 0.8}[abs(score)] - (0.1 if len(votes) == 1 else 0.0)
+
+
+# --- wording. Numbers are rounded half-up, the same way the fact checker rounds, so
+# --- a figure written here always matches the logged value it came from.
+
+def _r(x: float, decimals: int) -> str:
+    return str(Decimal(repr(x)).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
+
+
+def _pct(x: float, decimals: int = 1) -> str:
+    return _r(abs(x) * 100, decimals) + "%"
+
+
+def _signed_pct(x: float) -> str:
+    return ("-" if x < 0 else "") + _pct(x)
+
+
+def _money(x: float) -> str:
+    for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if abs(x) >= scale:
+            return f"${_r(abs(x) / scale, 1)} {word}"
+    return f"${_r(abs(x), 0)}"
+
+
+def _moved(x: float, up: str, down: str) -> str:
+    return up if x >= 0 else down
+
+
+def summarize(s: dict) -> str:
+    t, last, out = s["ticker"], s["latest"], []
+    if s["earnings_negative"]:
+        out.append(f"{t} lost money in its latest fiscal year (diluted EPS of -${_r(abs(last['eps_diluted']), 2)}), "
+                   f"so a P/E ratio is not meaningful.")
+    elif s["pe"]:
+        out.append(f"{t} trades at {_r(s['pe'], 1)}x its latest fiscal-year earnings.")
+        if s["pe_vs_history"] is not None:
+            out.append(f"That is {_pct(s['pe_vs_history'], 0)} {_moved(s['pe_vs_history'], 'above', 'below')} "
+                       f"its own median of {_r(s['pe_history_median'], 1)}x over the last {s['pe_history_years']} fiscal years.")
+        if s["pe_vs_peers"] is not None:
+            out.append(f"Its peers ({', '.join(s['peer_pes'])}) have a median P/E of {_r(s['peer_median_pe'], 1)}x, "
+                       f"so {t} is {_pct(s['pe_vs_peers'], 0)} {_moved(s['pe_vs_peers'], 'above', 'below')} them.")
+        elif not s["peers"]:
+            out.append(f"I have no peer group for {t}, so there is no peer comparison.")
+    if last["revenue_growth"] is not None:
+        g = f"Revenue {_moved(last['revenue_growth'], 'grew', 'fell')} {_pct(last['revenue_growth'])} in the latest fiscal year"
+        if last["net_income"] is not None and last["net_income"] < 0:
+            g += " and the company made a net loss"
+        elif last["net_income_growth"] is not None:
+            g += f" and net income {_moved(last['net_income_growth'], 'grew', 'fell')} {_pct(last['net_income_growth'])}"
+        out.append(g + ".")
+        if s["revenue_growth_change"] is not None:
+            prior = s["years"][-2]["revenue_growth"]
+            out.append(f"Revenue growth is {_moved(s['revenue_growth_change'], 'speeding up', 'slowing down')}: "
+                       f"the year before it {_moved(prior, 'grew', 'fell')} {_pct(prior)}.")
+    if last["net_margin"] is not None:
+        m = f"Net margin is {_signed_pct(last['net_margin'])}"
+        if s["net_margin_change"] is not None:
+            n = s["margin_span_years"]
+            m += (f", {_moved(s['net_margin_change'], 'up', 'down')} from {_signed_pct(s['years'][0]['net_margin'])} "
+                  f"{n} fiscal year{'s' if n > 1 else ''} earlier")
+        if last["operating_margin"] is not None:
+            m += f"; operating margin is {_signed_pct(last['operating_margin'])}"
+        out.append(m + ".")
+    if last["free_cash_flow"] is not None:
+        f = f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}{_money(last['free_cash_flow'])}"
+        if last["fcf_growth"] is not None:
+            f += f", {_moved(last['fcf_growth'], 'up', 'down')} {_pct(last['fcf_growth'])} on the year before"
+        if last["capex_coverage"] is not None:
+            f += f", and operating cash flow covers capital spending {_r(last['capex_coverage'], 1)} times"
+        out.append(f + ".")
+    out.append(f"It passes {s['quality_passed']} of {s['quality_checks']} quality checks "
+               f"(profitable, positive free cash flow, return on equity, revenue growth, margin trend).")
+    return " ".join(out)
+
+
+def value_analyst(req: Request, log) -> Finding:
+    tickers = req.tickers[:MAX_TICKERS]
+    if not tickers:
+        return Finding("value", "neutral", 0.0, "I need a ticker to value.")
+    snaps, missing = [], []
+    for t in tickers:
+        try:
+            snaps.append(value_snapshot(t, log, req.run_id))
+        except DataUnavailable as e:
+            missing.append(f"I could not get SEC financials for {t}, so I cannot value it ({e}).")
+    if not snaps:
+        return Finding("value", "neutral", 0.0, " ".join(missing))
+
+    parts = [summarize(s) for s in snaps] + missing
+    if len(snaps) == 1:
+        stance, conf = view(snaps[0])
+    else:   # a comparison between companies is not a buy or sell view on either
+        stance, conf = "neutral", 0.5
+        priced = sorted((s for s in snaps if s["pe"]), key=lambda s: s["pe"])
+        if len(priced) == len(snaps):
+            parts.append(f"On earnings, {priced[0]['ticker']} looks cheaper than {priced[-1]['ticker']}.")
+    return Finding(agent="value", stance=stance, confidence=conf, summary=" ".join(parts),
+                   evidence=_evidence(log, req.run_id, snaps),
+                   would_change="The P/E moving back toward its own history and its peers.")
+
+
+def _evidence(log, run_id: str, snaps: list[dict]) -> list[int]:
+    """This run's rows for the tickers we touched: the snapshots plus the data pulls behind them."""
+    ours = {t for s in snaps for t in [s["ticker"], *s["peers"]]}
+    tools = {"value_snapshot", "get_financials", "financial_ratios", "get_prices", "price_return"}
+    return [r["id"] for r in log.for_run(run_id)
+            if r["tool"] in tools and r["status"] == "ok" and r["args"].get("ticker") in ours]

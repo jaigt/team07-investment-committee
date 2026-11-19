@@ -6,6 +6,7 @@ import lead_graph
 import llm_steps
 from common import llm
 from common.sqlite_log import SqliteToolLog
+from specialists import STUBS
 
 
 class FakeLLM:
@@ -24,9 +25,10 @@ class FakeLLM:
 @pytest.fixture
 def ask(tmp_path, monkeypatch):
     log = SqliteToolLog(str(tmp_path / "t.db"))
+    stubs = lead_graph.build_graph(STUBS)     # fixed mock numbers, no network
     def _ask(question, fake, **kw):
         monkeypatch.setattr(llm, "complete", fake)
-        return lead_graph.run(question, log=log, use_llm=True, **kw)
+        return lead_graph.run(question, log=log, graph=stubs, use_llm=True, **kw)
     return _ask
 
 
@@ -111,5 +113,6 @@ def test_llm_plan_with_no_agents_makes_no_data_pull_and_no_wording_call(ask):
 
 def test_without_a_key_nothing_calls_the_llm(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "complete", lambda *a, **k: pytest.fail("LLM must not be called"))
-    r = lead_graph.run("Is AAPL cheap?", log=SqliteToolLog(str(tmp_path / "t.db")))
+    r = lead_graph.run("Is AAPL cheap?", log=SqliteToolLog(str(tmp_path / "t.db")),
+                       graph=lead_graph.build_graph(STUBS))
     assert (r["plan_source"], r["draft_source"]) == ("keyword", "plain")

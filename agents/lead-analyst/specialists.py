@@ -1,13 +1,16 @@
 """Specialist registry for the lead analyst.
 
-value, technical and risk are stubs that log fixed mock numbers; each owner
-replaces theirs with a real `(Request, log) -> Finding`. The briefer is real
-(on mock market data), through its brief() interface.
+SPECIALISTS is what the graph runs: the real value and technical analysts, the
+briefer through its brief() interface (still on mock market data), and a risk
+stub until the risk manager lands. STUBS swaps in fixed mock numbers for every
+agent so tests and `ask.py --mock` need no network.
 """
 from __future__ import annotations
 
 from common.contract import Finding, Request
 from interface import brief
+from technical import technical
+from value_analyst import value_analyst
 
 def value_stub(req: Request, log) -> Finding:
     t = req.tickers[0] if req.tickers else "AAPL"
@@ -49,9 +52,12 @@ def market_briefer(req: Request, log) -> Finding:
                    evidence=res["row_ids"], summary=res["text"])
 
 
+STUBS = {"value": value_stub, "technical": technical_stub, "risk": risk_stub,
+         "briefer": market_briefer}
+
 SPECIALISTS = {
-    "value": value_stub,
-    "technical": technical_stub,
-    "risk": risk_stub,
+    "value": value_analyst,
+    "technical": technical,
+    "risk": risk_stub,          # no risk manager on main yet
     "briefer": market_briefer,
 }
