@@ -101,3 +101,29 @@ def test_q46_untraceable_analyst_claim_is_dropped_by_checker():
             "output": {"pe_ratio": 31.2}}]
     res = factcheck.check("Amazon trades at 31.2x earnings. Analysts expect earnings of $7.85 per share next year.", log, run_id="r")
     assert "31.2" in res.clean_text and "7.85" not in res.clean_text
+
+
+# ---- rule 4 reports which way the vote leans ----
+def test_no_horizon_lean_follows_confidence_weighted_vote():
+    r = resolve([F("value", "bullish", 0.8), F("technical", "bearish", 0.5)], None)
+    assert (r["rule"], r["show_both_sides"], r["stance"], r["lean"]) == (4, True, "neutral", "bullish")
+    assert r["votes"] == {"bullish": 0.8, "bearish": 0.5}
+
+def test_no_horizon_every_agent_counts_the_same():
+    r = resolve([F("value", "bullish", 0.6), F("technical", "bearish", 0.5), F("risk", "bearish", 0.4)], None)
+    assert r["lean"] == "bearish"          # 0.9 vs 0.6, risk counts like any other agent
+
+def test_dead_heat_has_no_lean():
+    r = resolve([F("value", "bullish", 0.7), F("technical", "bearish", 0.7)], None)
+    assert r["rule"] == 4 and r["lean"] is None
+
+def test_too_close_with_horizon_still_leans_but_shows_both():
+    r = resolve([F("value", "bullish", 0.5), F("technical", "bearish", 0.45)], "medium")
+    assert r["rule"] == 4 and r["show_both_sides"] and r["lean"] == "bullish"
+
+def test_lean_never_changes_the_stance():
+    r = resolve([F("value", "bullish", 0.9), F("technical", "bearish", 0.2)], None)
+    assert r["stance"] == "neutral" and r["lean"] == "bullish"
+
+def test_lean_only_on_rule_4():
+    assert "lean" not in resolve([F("value", "bullish"), F("technical", "bearish")], "long")

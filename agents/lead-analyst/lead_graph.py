@@ -105,6 +105,8 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                          f"the {res['stance']} view carries more weight.")
         elif res["show_both_sides"]:
             parts.append("The specialists disagree, so both views are shown.")
+            if res.get("lean"):
+                parts.append(f"On balance the weighted vote leans {res['lean']}, but that is not a verdict.")
             parts += [f"The {f.agent} view would change with: {f.would_change}"
                       for f in state["checked"] if f.would_change and f.stance != "neutral"]
         return {"draft": " ".join(parts)}
