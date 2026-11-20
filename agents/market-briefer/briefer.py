@@ -33,11 +33,13 @@ def _log(log: SqliteToolLog, ids: list | None, *args, **kwargs) -> dict:
 def market_brief(market: dict, log: SqliteToolLog, run_id: str, ids: list | None = None) -> dict:
     idx = {t: {"close": p[-1], "day_return": _ret(p[-1], p[-2]), "week_return": _ret(p[-1], p[0])}
            for t, p in market["prices"].items() if t in ("SPY", "QQQ")}
-    y = market["rates"]["DGS10"]
-    out = {"as_of": market["as_of"], "indices": idx,
-           "ten_year_yield": round(y[-1] / 100, 6), "ten_year_change_bp": round((y[-1] - y[-2]) * 100)}
+    y = (market.get("rates") or {}).get("DGS10")
+    out = {"as_of": market["as_of"], "indices": idx}
+    if y and len(y) >= 2:
+        out["ten_year_yield"] = round(y[-1] / 100, 6)
+        out["ten_year_change_bp"] = round((y[-1] - y[-2]) * 100)
     _log(log, ids, "market_brief", {"as_of": market["as_of"]}, out, run_id=run_id,
-         source="mock", as_of_date=market["as_of"], derived=True)
+         source=market.get("source", "mock"), as_of_date=market["as_of"], derived=True)
     return out
 
 
@@ -62,7 +64,7 @@ def portfolio_brief(market: dict, holdings: dict, log: SqliteToolLog, run_id: st
            "upcoming_earnings": upcoming,
            "filings_8k": [f for f in market["filings_8k"] if f["ticker"] in held]}
     _log(log, ids, "portfolio_brief", {"portfolio": holdings["portfolio"], "as_of": market["as_of"]}, out,
-         run_id=run_id, source="mock", as_of_date=market["as_of"], derived=True)
+         run_id=run_id, source=market.get("source", "mock"), as_of_date=market["as_of"], derived=True)
     return out
 
 
@@ -73,7 +75,7 @@ def ticker_brief(market: dict, ticker: str, log: SqliteToolLog, run_id: str,
     args = {"ticker": ticker, "as_of": market["as_of"]}
     p = market["prices"].get(ticker)
     if not p:
-        _log(log, ids, "ticker_brief", args, None, run_id=run_id, source="mock",
+        _log(log, ids, "ticker_brief", args, None, run_id=run_id, source=market.get("source", "mock"),
              as_of_date=market["as_of"], status="error", error=f"No price data for ticker {ticker}")
         return None
     as_of = date.fromisoformat(market["as_of"])
@@ -83,15 +85,27 @@ def ticker_brief(market: dict, ticker: str, log: SqliteToolLog, run_id: str,
            "next_earnings": nxt,
            "days_to_earnings": (date.fromisoformat(nxt) - as_of).days if nxt else None,
            "filings_8k": [f for f in market["filings_8k"] if f["ticker"] == ticker]}
-    _log(log, ids, "ticker_brief", args, out, run_id=run_id, source="mock",
+    _log(log, ids, "ticker_brief", args, out, run_id=run_id, source=market.get("source", "mock"),
          as_of_date=market["as_of"], derived=True)
     return out
 
 
 def render_market(mkt: dict) -> str:
-    return " ".join([
-        f"SPY closed at ${mkt['indices']['SPY']['close']} ({mkt['indices']['SPY']['day_return'] * 100:.2f}% on the day).",
-        f"The 10-year yield is {mkt['ten_year_yield'] * 100:.2f}%, {mkt['ten_year_change_bp']} basis points higher than yesterday."])
+    s = []
+    spy = mkt["indices"].get("SPY")
+    if spy:
+        s.append(f"SPY closed at ${spy['close']} ({spy['day_return'] * 100:.2f}% on the day).")
+    if "ten_year_yield" in mkt:
+        bp = mkt["ten_year_change_bp"]
+        move = ("unchanged from yesterday" if bp == 0 else
+                f"{abs(bp)} basis points {'higher' if bp > 0 else 'lower'} than yesterday")
+        s.append(f"The 10-year yield is {mkt['ten_year_yield'] * 100:.2f}%, {move}.")
+    return " ".join(s) or "I have no market data to report."
+
+
+def _headline(f: dict) -> str:
+    """EDGAR gives the form and date but no headline, so the headline is optional."""
+    return f": {f['headline']}" if f.get("headline") else ""
 
 
 def render_portfolio(pf: dict) -> str:
@@ -101,7 +115,7 @@ def render_portfolio(pf: dict) -> str:
     for e in pf["upcoming_earnings"]:
         s.append(f"{e['ticker']} reports earnings on {e['date']}.")
     for f in pf["filings_8k"]:
-        s.append(f"{f['ticker']} filed an 8-K on {f['date']}: {f['headline']}.")
+        s.append(f"{f['ticker']} filed an 8-K on {f['date']}{_headline(f)}.")
     return " ".join(s)
 
 
@@ -112,7 +126,7 @@ def render_ticker(tb: dict) -> str:
     s.append(f"{t} is expected to report earnings on {tb['next_earnings']}." if tb["next_earnings"]
              else f"No earnings date for {t} was found in the data.")
     for f in tb["filings_8k"]:
-        s.append(f"{t} filed an 8-K on {f['date']}: {f['headline']}.")
+        s.append(f"{t} filed an 8-K on {f['date']}{_headline(f)}.")
     if not tb["filings_8k"]:
         s.append(f"No recent 8-K filings for {t} were found in the data.")
     return " ".join(s)
@@ -123,7 +137,7 @@ def render_text(mkt: dict, pf: dict) -> str:
 
 
 def changes_since(prev: dict, now: dict, log: SqliteToolLog, run_id: str, portfolio: str,
-                  ids: list | None = None) -> dict:
+                  ids: list | None = None, source: str = "mock") -> dict:
     """What changed between two portfolio_brief outputs (the earlier one and the current one).
     Returns and weight changes are fractions; every number here is computed in Python and logged."""
     days = (date.fromisoformat(now["as_of"]) - date.fromisoformat(prev["as_of"])).days
@@ -133,7 +147,7 @@ def changes_since(prev: dict, now: dict, log: SqliteToolLog, run_id: str, portfo
               "weight_change": round(p["weight"] - before[p["ticker"]]["weight"], 6)}
              for p in now["positions"] if p["ticker"] in before]
     now_tickers = {p["ticker"] for p in now["positions"]}
-    seen = {(f["ticker"], f["date"], f["headline"]) for f in prev["filings_8k"]}
+    seen = {(f["ticker"], f["date"], f.get("headline")) for f in prev["filings_8k"]}
     old_earn = {e["ticker"] for e in prev["upcoming_earnings"]}
     out = {"since": prev["as_of"], "as_of": now["as_of"], "days": days,
            "value_before": prev["portfolio_value"], "value_now": now["portfolio_value"],
@@ -142,10 +156,10 @@ def changes_since(prev: dict, now: dict, log: SqliteToolLog, run_id: str, portfo
            "moves": sorted(moves, key=lambda m: abs(m["price_change"]), reverse=True),
            "added": sorted(now_tickers - set(before)),
            "removed": sorted(set(before) - now_tickers),
-           "new_8k": [f for f in now["filings_8k"] if (f["ticker"], f["date"], f["headline"]) not in seen],
+           "new_8k": [f for f in now["filings_8k"] if (f["ticker"], f["date"], f.get("headline")) not in seen],
            "new_earnings": [e for e in now["upcoming_earnings"] if e["ticker"] not in old_earn]}
     _log(log, ids, "changes_since", {"portfolio": portfolio, "since": prev["as_of"], "as_of": now["as_of"]},
-         out, run_id=run_id, source="mock", as_of_date=now["as_of"], derived=True)
+         out, run_id=run_id, source=source, as_of_date=now["as_of"], derived=True)
     return out
 
 
@@ -154,7 +168,7 @@ def _word(x: float) -> str:
 
 
 def render_changes(ch: dict) -> str:
-    s = [f"Since your last briefing on {ch['since']} ({ch['days']} days ago), "
+    s = [f"Since your last briefing on {ch['since']} ({ch['days']} day{'' if ch['days'] == 1 else 's'} ago), "
          f"your portfolio is worth ${ch['value_now']:,.2f}."]
     if ch["value_change"]:
         s.append(f"That is {_word(ch['value_change'])} ${abs(ch['value_change']):,.2f} "
@@ -171,7 +185,7 @@ def render_changes(ch: dict) -> str:
     for t in ch["removed"]:
         s.append(f"{t} is no longer in your portfolio.")
     for f in ch["new_8k"]:
-        s.append(f"New 8-K for {f['ticker']} on {f['date']}: {f['headline']}.")
+        s.append(f"New 8-K for {f['ticker']} on {f['date']}{_headline(f)}.")
     if not ch["new_8k"]:
         s.append("No new 8-K filings for your holdings since then.")
     for e in ch["new_earnings"]:

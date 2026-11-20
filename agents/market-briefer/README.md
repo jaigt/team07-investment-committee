@@ -38,3 +38,19 @@ the sentences use only those numbers.
 
 - No earlier briefing for that portfolio: it says so, gives today's briefing, and saves it.
 - Same data date as the last briefing: it says there is nothing newer to compare.
+
+## Live data
+
+`live_market.build_market(tickers, log)` builds the market dict from the data layer (`get_prices`,
+`get_rates`, `get_filings`, `get_earnings_dates`); `holdings_from_db(portfolio, log)` reads saved
+holdings. `brief()` uses them when `BRIEFER_DATA=live` (`ask.py` sets it unless `--mock`); the default
+stays the mock data so tests need no network.
+
+- A ticker whose prices cannot be fetched is left out and named in the answer. Rates, earnings dates
+  and filings that cannot be fetched are left out. Nothing is guessed.
+- EDGAR gives an 8-K's form and date but no headline, so the answer says "filed an 8-K on <date>".
+  Only 8-Ks from the last 14 days before the data date are listed.
+- The fetch rows the data layer logs are added to the answer's `row_ids`, next to the briefer's own
+  rows, and the briefer's rows carry `source="datalayer"`.
+- The 10-year yield needs `FRED_API_KEY`; without it the market briefing just leaves the yield out.
+
