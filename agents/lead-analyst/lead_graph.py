@@ -37,8 +37,11 @@ from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
 
 _KEYWORDS = {
-    "value": r"cheap|expensive|valu|worth|overpriced|underpriced|p/e|earnings multiple",
-    "technical": r"trend|overextended|momentum|rsi|moving average|overbought|oversold|chart",
+    # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
+    "value": (r"cheap|expensive|valu(?!e at risk)|worth|overpriced|underpriced|p/e|earnings multiple"
+              r"|revenue|net income|growth|margin|cash flow|profitab|capital spending|capex|dividend|market share"),
+    "technical": (r"trend|overextended|momentum|\brsi\b|moving average|overbought|oversold|chart"
+                  r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
     "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if",
     "briefer": (r"what happened|brief|moved|news|this week|today"
                 r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
