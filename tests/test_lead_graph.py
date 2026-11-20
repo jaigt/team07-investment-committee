@@ -177,3 +177,23 @@ def test_what_changed_end_to_end_with_a_named_portfolio(ask):
     assert "no earlier briefing" in first["answer"] and first["dropped"] == []
     second = ask(q, graph=graph, portfolio="demo")                      # the first look was saved
     assert "nothing newer to compare" in second["answer"] and second["dropped"] == []
+
+
+# ---- briefer questions the keyword router used to miss (Q32, Q34, Q35, Q36) ----
+@pytest.mark.parametrize("question, plan", [
+    ("What moved in my portfolio this week, and why?", ["briefer"]),     # was briefer + risk
+    ("When does Apple report earnings next?", ["briefer"]),
+    ("Has Apple filed any 8-Ks recently?", ["briefer"]),
+    ("What are interest rates doing, and why might that matter for my holdings?", ["briefer"]),
+])
+def test_keyword_router_sends_briefing_questions_to_the_briefer(question, plan):
+    assert sorted(lead_graph.keyword_router(Request(question=question, run_id="r"))) == plan
+
+
+@pytest.mark.parametrize("question", [
+    "What is Costco's dividend yield?",                        # a value question: 'yield' alone is not a briefing
+    "Is Amazon cheap, and what do analysts expect for its earnings?",
+    "How diversified is my portfolio?",
+])
+def test_the_new_briefer_words_do_not_capture_other_questions(question):
+    assert "briefer" not in lead_graph.keyword_router(Request(question=question, run_id="r"))

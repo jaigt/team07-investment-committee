@@ -40,11 +40,13 @@ _KEYWORDS = {
     "value": r"cheap|expensive|valu|worth|overpriced|underpriced|p/e|earnings multiple",
     "technical": r"trend|overextended|momentum|rsi|moving average|overbought|oversold|chart",
     "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if",
-    "briefer": r"what happened|brief|moved|news|this week|today",
+    "briefer": (r"what happened|brief|moved|news|this week|today"
+                r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
 }
-# "What has changed since I last looked?" is answered by the briefer alone, from its saved briefings.
-# Without this the word "portfolio" would also send it to the risk specialist.
-_CHANGES = r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
+# "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
+# Without this the word "portfolio" would also send them to the risk specialist.
+_CHANGES = (r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
+            r"|what moved in my portfolio|what happened in my portfolio")
 _NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "Q"}
 
 
