@@ -1,0 +1,14 @@
+{
+  "note": "Hand-written peer groups for the value analyst. A ticker's peers are the other members of its group (first 4). SEC filers only.",
+  "groups": {
+    "mega_cap_tech": ["AAPL", "MSFT", "GOOGL", "META", "AMZN"],
+    "semiconductors": ["NVDA", "AMD", "AVGO", "QCOM", "INTC"],
+    "big_box_retail": ["COST", "WMT", "TGT", "BJ", "KR"],
+    "beverages": ["KO", "PEP", "KDP", "MNST"],
+    "pharma": ["JNJ", "PFE", "MRK", "ABBV", "LLY"],
+    "footwear_apparel": ["CROX", "NKE", "DECK", "LULU"],
+    "oil_majors": ["XOM", "CVX", "COP", "OXY"],
+    "autos": ["TSLA", "GM", "F"],
+    "banks": ["JPM", "BAC", "C", "WFC"]
+  }
+}
