@@ -1,5 +1,7 @@
 """The briefer on live data. The data layer is replaced by fakes, so no network is used."""
 import sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 import pandas as pd
@@ -67,6 +69,7 @@ def log(tmp_path):
 def live(monkeypatch, log):
     """Switch the briefer to live data with fake fetchers; call live(**changes) to alter the fakes."""
     monkeypatch.setenv("BRIEFER_DATA", "live")
+    monkeypatch.setattr(live_market, "is_intraday", lambda *a, **k: False)   # the real clock must not change the wording
 
     def set_fake(**kw):
         monkeypatch.setattr(live_market, "default_fetch", lambda: fake(log=log, **kw))
@@ -104,6 +107,24 @@ def test_nothing_fetched_at_all_raises(log):
 
 def test_missing_rates_just_leave_the_rates_out(log):
     assert live_market.build_market(["AAPL"], log, fetch=fake(rates=False))["rates"] == {}
+
+
+def test_intraday_is_true_only_while_the_market_is_open_on_the_last_bar_day():
+    ny = ZoneInfo("America/New_York")
+    at = lambda h, m, d=19: datetime(2026, 11, d, h, m, tzinfo=ny)         # 19 Nov 2026 is a Thursday
+    assert live_market.is_intraday("2026-11-19", at(15, 20))
+    assert not live_market.is_intraday("2026-11-19", at(16, 0))            # closed
+    assert not live_market.is_intraday("2026-11-19", at(9, 0))             # not yet open
+    assert not live_market.is_intraday("2026-11-19", at(15, 20, d=21))     # Saturday
+    assert not live_market.is_intraday("2026-11-18", at(15, 20))           # last bar is yesterday's
+
+
+def test_open_market_is_worded_is_at_not_closed_at(log):
+    m = live_market.build_market(["AAPL"], log, fetch=fake(), now=datetime(2026, 11, 19, 15, 20, tzinfo=ZoneInfo("America/New_York")))
+    assert m["intraday"] is True
+    mkt = briefer.market_brief(m, log, "r1")
+    assert briefer.render_market(mkt).startswith("SPY is at $603.9")
+    assert briefer.render_ticker(briefer.ticker_brief(m, "AAPL", log, "r1")).startswith("AAPL is at $228.45")
 
 
 # ---- the briefer on live data -------------------------------------------------------------------

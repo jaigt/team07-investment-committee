@@ -11,14 +11,23 @@ Rules, so nothing is invented:
   - rates, earnings dates and filings that cannot be fetched are simply absent
   - EDGAR gives the form and date of an 8-K but no headline, so headline is None
   - only 8-Ks filed within `filings_window_days` of as_of are listed
+  - market["intraday"] is True while the market is open: the last price is then "is at", not "closed at"
   - closes are rounded to cents; yields are converted from fractions to percent (the mock's unit)
 Every fetch is logged by the data layer under the current run_id.
 """
 from __future__ import annotations
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 BENCHMARKS = ("SPY", "QQQ")
+
+
+def is_intraday(as_of: str, now: datetime | None = None) -> bool:
+    """True while the US market is open and the last bar is today's, so the price is not a close yet."""
+    now = (now or datetime.now(ZoneInfo("America/New_York"))).astimezone(ZoneInfo("America/New_York"))
+    return (as_of == now.date().isoformat() and now.weekday() < 5
+            and time(9, 30) <= now.time() < time(16, 0))
 
 
 def default_fetch() -> SimpleNamespace:
@@ -32,7 +41,7 @@ def default_fetch() -> SimpleNamespace:
 
 
 def build_market(tickers: list[str], log, *, fetch: SimpleNamespace | None = None,
-                 closes: int = 5, filings_window_days: int = 14) -> dict:
+                 closes: int = 5, filings_window_days: int = 14, now: datetime | None = None) -> dict:
     """Raises DataUnavailable when not a single price could be fetched."""
     from datalayer.prices import DataUnavailable
     f = fetch or default_fetch()
@@ -74,7 +83,7 @@ def build_market(tickers: list[str], log, *, fetch: SimpleNamespace | None = Non
             pass
 
     return {"as_of": as_of, "prices": prices, "rates": rates, "filings_8k": filings,
-            "earnings": earnings, "source": "datalayer",
+            "earnings": earnings, "source": "datalayer", "intraday": is_intraday(as_of, now),
             "missing": [t for t in held if t not in prices]}
 
 

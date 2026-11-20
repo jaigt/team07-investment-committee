@@ -34,7 +34,7 @@ def market_brief(market: dict, log: SqliteToolLog, run_id: str, ids: list | None
     idx = {t: {"close": p[-1], "day_return": _ret(p[-1], p[-2]), "week_return": _ret(p[-1], p[0])}
            for t, p in market["prices"].items() if t in ("SPY", "QQQ")}
     y = (market.get("rates") or {}).get("DGS10")
-    out = {"as_of": market["as_of"], "indices": idx}
+    out = {"as_of": market["as_of"], "indices": idx, "intraday": bool(market.get("intraday"))}
     if y and len(y) >= 2:
         out["ten_year_yield"] = round(y[-1] / 100, 6)
         out["ten_year_change_bp"] = round((y[-1] - y[-2]) * 100)
@@ -80,7 +80,7 @@ def ticker_brief(market: dict, ticker: str, log: SqliteToolLog, run_id: str,
         return None
     as_of = date.fromisoformat(market["as_of"])
     nxt = market["earnings"].get(ticker)
-    out = {"ticker": ticker, "as_of": market["as_of"], "close": p[-1],
+    out = {"ticker": ticker, "as_of": market["as_of"], "close": p[-1], "intraday": bool(market.get("intraday")),
            "day_return": _ret(p[-1], p[-2]), "week_return": _ret(p[-1], p[0]),
            "next_earnings": nxt,
            "days_to_earnings": (date.fromisoformat(nxt) - as_of).days if nxt else None,
@@ -94,7 +94,7 @@ def render_market(mkt: dict) -> str:
     s = []
     spy = mkt["indices"].get("SPY")
     if spy:
-        s.append(f"SPY closed at ${spy['close']} ({spy['day_return'] * 100:.2f}% on the day).")
+        s.append(f"SPY {'is at' if mkt.get('intraday') else 'closed at'} ${spy['close']} ({spy['day_return'] * 100:.2f}% on the day).")
     if "ten_year_yield" in mkt:
         bp = mkt["ten_year_change_bp"]
         move = ("unchanged from yesterday" if bp == 0 else
@@ -121,7 +121,7 @@ def render_portfolio(pf: dict) -> str:
 
 def render_ticker(tb: dict) -> str:
     t = tb["ticker"]
-    s = [f"{t} closed at ${tb['close']} and moved {tb['day_return'] * 100:.2f}% today and "
+    s = [f"{t} {'is at' if tb.get('intraday') else 'closed at'} ${tb['close']} and moved {tb['day_return'] * 100:.2f}% today and "
          f"{tb['week_return'] * 100:.2f}% over the week."]
     s.append(f"{t} is expected to report earnings on {tb['next_earnings']}." if tb["next_earnings"]
              else f"No earnings date for {t} was found in the data.")
