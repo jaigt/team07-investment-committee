@@ -157,3 +157,23 @@ def test_default_registry_uses_the_real_value_and_technical_analysts():
 def llm_steps_agents():
     import llm_steps
     return llm_steps.AGENTS
+
+
+@pytest.mark.parametrize("q", [
+    "What has changed in my portfolio since I last looked?",
+    "What changed since we last spoke about my holdings?",
+    "Anything new since I last looked?",
+])
+def test_what_changed_questions_go_to_the_briefer_alone(ask, q):
+    assert sorted(ask(q)["plan"]) == ["briefer"]          # not also risk, even though "portfolio" is a risk word
+
+
+def test_what_changed_end_to_end_with_a_named_portfolio(ask):
+    from specialists import market_briefer
+    graph = lead_graph.build_graph({"briefer": market_briefer})        # the real briefer, mock market data
+    q = "What has changed in my portfolio since I last looked?"
+    first = ask(q, graph=graph, portfolio="demo")
+    assert first["request"].portfolio == "demo" and first["plan"] == ["briefer"]
+    assert "no earlier briefing" in first["answer"] and first["dropped"] == []
+    second = ask(q, graph=graph, portfolio="demo")                      # the first look was saved
+    assert "nothing newer to compare" in second["answer"] and second["dropped"] == []

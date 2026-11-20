@@ -3,6 +3,7 @@
     python ask.py "Is Costco cheap?"            # live data; uses the LLM when OPENAI_API_KEY is set in .env
     python ask.py --no-llm "Is COST cheap?"     # live data, keyword routing and plain draft, no OpenAI call
     python ask.py --mock "Is AAPL cheap, and how is the trend?"   # stub specialists, no network at all
+    python ask.py --portfolio demo "What has changed in my portfolio since I last looked?"   # a named portfolio
 """
 import sys, pathlib
 root = pathlib.Path(__file__).parent
@@ -14,9 +15,18 @@ import lead_graph
 from specialists import STUBS
 
 FLAGS = {"--mock", "--no-llm"}
-flags = FLAGS & set(sys.argv[1:])
-args = [a for a in sys.argv[1:] if a not in FLAGS]
+argv = sys.argv[1:]
+portfolio = None
+if "--portfolio" in argv:                      # --portfolio NAME: the user's saved portfolio
+    i = argv.index("--portfolio")
+    if i + 1 >= len(argv):
+        sys.exit("--portfolio needs a name, for example: --portfolio demo")
+    portfolio = argv[i + 1]
+    del argv[i:i + 2]
+flags = FLAGS & set(argv)
+args = [a for a in argv if a not in FLAGS]
 r = lead_graph.run(" ".join(args) or "Is AAPL cheap, and how is the trend?",
+                   portfolio=portfolio,
                    graph=lead_graph.build_graph(STUBS) if "--mock" in flags else None,
                    use_llm=False if flags else None)
 print("plan:    ", sorted(r["plan"]), f"tickers={r['request'].tickers}", f"[{r['plan_source']}]")
