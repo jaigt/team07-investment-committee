@@ -1,0 +1,154 @@
+import json
+
+import pandas as pd
+import pytest
+
+import factcheck
+import lead_graph
+import value_analyst as va
+from common.contract import Request
+from common.sqlite_log import SqliteToolLog
+from datalayer import edgar, prices
+
+CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5}
+TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
+        "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
+        "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted"}
+# fiscal year -> figures (calendar fiscal years)
+FIN = {
+    "AAA": {2022: dict(revenue=800, net_income=80, eps=4.0),
+            2023: dict(revenue=900, net_income=100, eps=4.5),
+            2024: dict(revenue=1000, net_income=120, eps=5.0, ocf=250, capex=100),
+            2025: dict(revenue=1200, net_income=150, eps=5.0, ocf=300, capex=100,
+                       operating_income=240, equity=1000)},
+    "BBB": {2025: dict(revenue=500, net_income=50, eps=10.0)},
+    "CCC": {2025: dict(revenue=500, net_income=50, eps=5.0)},
+    "DDD": {2025: dict(revenue=500, net_income=50, eps=2.5)},
+    "LLL": {2024: dict(revenue=400, net_income=40, eps=1.0),
+            2025: dict(revenue=380, net_income=-60, eps=-1.5)},
+}
+# close during each calendar year
+PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
+         "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12}}
+
+
+def _facts(ticker):
+    gaap = {}
+    for year, vals in FIN[ticker].items():
+        for name, v in vals.items():
+            e = {"end": f"{year}-12-31", "val": v, "form": "10-K", "filed": f"{year + 1}-02-01"}
+            if name != "equity":
+                e["start"] = f"{year}-01-01"
+            unit = "USD/shares" if name == "eps" else "USD"
+            gaap.setdefault(TAGS[name], {"units": {unit: []}})["units"][unit].append(e)
+    return {"facts": {"us-gaap": gaap}}
+
+
+def _fake_sec(url, cache_name, cache_dir=None):
+    if "company_tickers" in url:
+        return {str(c): {"cik_str": c, "ticker": t, "title": t} for t, c in CIKS.items()}
+    for t, c in CIKS.items():
+        if f"CIK{c:010d}" in url:
+            return _facts(t)
+    raise AssertionError(url)
+
+
+def _fake_download(ticker, period, cache_dir):
+    days = pd.bdate_range("2022-01-03", "2026-11-13")
+    by_year = PRICE[ticker]
+    close = [float(by_year.get(d.year, min(by_year.values()))) for d in days]
+    return pd.DataFrame({"Close": close}, index=days)
+
+
+@pytest.fixture
+def log(tmp_path, monkeypatch):
+    monkeypatch.setattr(edgar, "_sec_json", _fake_sec)
+    monkeypatch.setattr(prices, "_download", _fake_download)
+    peers = tmp_path / "peers.json"
+    peers.write_text(json.dumps({"groups": {"g": ["AAA", "BBB", "CCC", "DDD"]}}))
+    monkeypatch.setattr(va, "_PEER_FILE", peers)
+    return SqliteToolLog(str(tmp_path / "t.db"))
+
+
+def test_metrics_match_a_hand_computation(log):
+    s = va.value_snapshot("AAA", log, "r1")
+    assert s["pe"] == pytest.approx(24.0)                      # 120 / 5.0
+    assert s["pe_history_median"] == pytest.approx(20.0)       # FY-end P/Es 20, 20, 20, 22
+    assert s["pe_vs_history"] == pytest.approx(0.20)
+    assert s["peer_pes"] == pytest.approx({"BBB": 15.0, "CCC": 20.0, "DDD": 16.0})
+    assert s["peer_median_pe"] == pytest.approx(16.0)
+    assert s["pe_vs_peers"] == pytest.approx(0.50)
+    assert s["market_cap"] == pytest.approx(3600.0)            # 120 x (150 / 5.0) shares
+    assert s["fcf_yield"] == pytest.approx(200 / 3600)
+    last = s["latest"]
+    assert last["revenue_growth"] == pytest.approx(0.20)
+    assert last["net_income_growth"] == pytest.approx(0.25)
+    assert last["net_margin"] == pytest.approx(0.125)
+    assert last["operating_margin"] == pytest.approx(0.20)
+    assert last["free_cash_flow"] == pytest.approx(200.0)
+    assert last["fcf_growth"] == pytest.approx(200 / 150 - 1)
+    assert last["capex_coverage"] == pytest.approx(3.0)
+    assert last["roe"] == pytest.approx(0.15)
+    assert s["revenue_growth_change"] == pytest.approx(0.20 - (1000 / 900 - 1))
+    assert s["net_margin_change"] == pytest.approx(0.125 - 0.10)
+    assert (s["quality_passed"], s["quality_checks"]) == (5, 5)
+
+
+def test_finding_is_bearish_when_pricier_than_history_and_peers(log):
+    f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
+    assert (f.stance, f.confidence) == ("bearish", 0.8)
+    assert "24.0x" in f.summary and "median of 20.0x" in f.summary and "16.0x" in f.summary
+
+
+def test_every_number_in_the_summary_is_logged_under_the_run(log):
+    f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
+    rows = log.for_run("r1")
+    res = factcheck.check(f.summary, rows, "r1")
+    assert res.dropped == [] and len(res.verified) >= 12
+    assert {r["tool"] for r in rows} == {"get_financials", "financial_ratios", "get_prices",
+                                         "price_return", "value_snapshot"}
+    snap = [r for r in rows if r["tool"] == "value_snapshot"]
+    assert len(snap) == 1 and snap[0]["derived"] is True and snap[0]["id"] in f.evidence
+    assert set(f.evidence) <= {r["id"] for r in rows}
+
+
+def test_net_loss_means_no_pe_and_no_view(log):
+    f = va.value_analyst(Request("Is LLL cheap?", "r1", tickers=["LLL"]), log)
+    assert f.stance == "neutral" and f.confidence == 0.3
+    assert "lost money" in f.summary and "not meaningful" in f.summary and "-$1.50" in f.summary
+    assert "Revenue fell 5.0% in the latest fiscal year and the company made a net loss." in f.summary
+    assert "Net margin is -15.8%, down from 10.0% 1 fiscal year earlier." in f.summary
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def test_unknown_ticker_gives_a_neutral_finding_and_an_error_row(log):
+    f = va.value_analyst(Request("Is ZZZ cheap?", "r1", tickers=["ZZZ"]), log)
+    assert (f.stance, f.confidence, f.evidence) == ("neutral", 0.0, [])
+    assert "could not get SEC financials for ZZZ" in f.summary
+    assert [r["status"] for r in log.for_run("r1")] == ["error"]
+
+
+def test_ticker_without_a_peer_group_says_so(log):
+    f = va.value_analyst(Request("Is LLL cheap?", "r1", tickers=["LLL"]), log)
+    assert va.peers_of("LLL") == [] and "peer" not in f.summary      # loss: no P/E sentence at all
+    FIN["LLL"][2025].update(net_income=60, eps=1.5)
+    try:
+        f = va.value_analyst(Request("Is LLL cheap?", "r2", tickers=["LLL"]), log)
+    finally:
+        FIN["LLL"][2025].update(net_income=-60, eps=-1.5)
+    assert "no peer group for LLL" in f.summary
+
+
+def test_two_tickers_are_compared_without_a_buy_or_sell_view(log):
+    f = va.value_analyst(Request("Which is cheaper, AAA or BBB?", "r1", tickers=["AAA", "BBB"]), log)
+    assert f.stance == "neutral"
+    assert f.summary.endswith("On earnings, BBB looks cheaper than AAA.")
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def test_value_analyst_runs_through_the_graph(log):
+    r = lead_graph.run("Is AAA cheap?", log=log, graph=lead_graph.build_graph({"value": va.value_analyst}))
+    assert r["plan"] == ["value"] and r["dropped"] == []
+    assert "AAA trades at 24.0x" in r["answer"]
+    assert r["resolution"]["stance"] == "bearish"
+    assert {e["run_id"] for e in r["log"]} == {r["request"].run_id}    # data-layer rows too

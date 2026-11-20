@@ -18,6 +18,11 @@ def new_run() -> str:
     return rid
 
 
+def use_run(run_id: str) -> None:
+    """Make run_id current in this thread, for data-layer calls that log without an explicit run_id."""
+    _run_id.set(run_id)
+
+
 class SqliteToolLog:
     def __init__(self, db_path: str = DB_PATH):
         self.db_path = db_path
