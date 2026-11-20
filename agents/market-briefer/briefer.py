@@ -120,3 +120,60 @@ def render_ticker(tb: dict) -> str:
 
 def render_text(mkt: dict, pf: dict) -> str:
     return render_market(mkt) + " " + render_portfolio(pf)
+
+
+def changes_since(prev: dict, now: dict, log: SqliteToolLog, run_id: str, portfolio: str,
+                  ids: list | None = None) -> dict:
+    """What changed between two portfolio_brief outputs (the earlier one and the current one).
+    Returns and weight changes are fractions; every number here is computed in Python and logged."""
+    days = (date.fromisoformat(now["as_of"]) - date.fromisoformat(prev["as_of"])).days
+    before = {p["ticker"]: p for p in prev["positions"]}
+    moves = [{"ticker": p["ticker"],
+              "price_change": _ret(p["close"], before[p["ticker"]]["close"]),
+              "weight_change": round(p["weight"] - before[p["ticker"]]["weight"], 6)}
+             for p in now["positions"] if p["ticker"] in before]
+    now_tickers = {p["ticker"] for p in now["positions"]}
+    seen = {(f["ticker"], f["date"], f["headline"]) for f in prev["filings_8k"]}
+    old_earn = {e["ticker"] for e in prev["upcoming_earnings"]}
+    out = {"since": prev["as_of"], "as_of": now["as_of"], "days": days,
+           "value_before": prev["portfolio_value"], "value_now": now["portfolio_value"],
+           "value_change": round(now["portfolio_value"] - prev["portfolio_value"], 2),
+           "value_change_pct": _ret(now["portfolio_value"], prev["portfolio_value"]),
+           "moves": sorted(moves, key=lambda m: abs(m["price_change"]), reverse=True),
+           "added": sorted(now_tickers - set(before)),
+           "removed": sorted(set(before) - now_tickers),
+           "new_8k": [f for f in now["filings_8k"] if (f["ticker"], f["date"], f["headline"]) not in seen],
+           "new_earnings": [e for e in now["upcoming_earnings"] if e["ticker"] not in old_earn]}
+    _log(log, ids, "changes_since", {"portfolio": portfolio, "since": prev["as_of"], "as_of": now["as_of"]},
+         out, run_id=run_id, source="mock", as_of_date=now["as_of"], derived=True)
+    return out
+
+
+def _word(x: float) -> str:
+    return "up" if x > 0 else "down"
+
+
+def render_changes(ch: dict) -> str:
+    s = [f"Since your last briefing on {ch['since']} ({ch['days']} days ago), "
+         f"your portfolio is worth ${ch['value_now']:,.2f}."]
+    if ch["value_change"]:
+        s.append(f"That is {_word(ch['value_change'])} ${abs(ch['value_change']):,.2f} "
+                 f"({abs(ch['value_change_pct']) * 100:.2f}%).")
+    else:
+        s.append("That is unchanged.")
+    for m in ch["moves"]:
+        if m["price_change"]:
+            s.append(f"{m['ticker']} is {_word(m['price_change'])} {abs(m['price_change']) * 100:.2f}% since then.")
+        else:
+            s.append(f"{m['ticker']} is unchanged since then.")
+    for t in ch["added"]:
+        s.append(f"{t} is new in your portfolio since then.")
+    for t in ch["removed"]:
+        s.append(f"{t} is no longer in your portfolio.")
+    for f in ch["new_8k"]:
+        s.append(f"New 8-K for {f['ticker']} on {f['date']}: {f['headline']}.")
+    if not ch["new_8k"]:
+        s.append("No new 8-K filings for your holdings since then.")
+    for e in ch["new_earnings"]:
+        s.append(f"{e['ticker']} now reports earnings on {e['date']}.")
+    return " ".join(s)

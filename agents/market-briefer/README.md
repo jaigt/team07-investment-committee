@@ -26,3 +26,15 @@ Log rules for every agent: raw floats in real units, returns and ratios as fract
 dates as ISO strings, derived numbers logged with derived=True. See `agents/fact-checker/README.md`.
 
 Currently runs on `data/mock/`; the live data layer plugs in through the same dict shape.
+
+## "What has changed since I last looked?"
+
+A portfolio request whose question asks what changed (`since I last looked`, `what has changed`)
+is compared with the last briefing saved for that portfolio in the `briefings` table
+(`briefing_store.py`; the `portfolio_brief` output is kept as JSON in `text`). Every portfolio
+briefing is saved, so each look becomes "last time". The comparison is logged as a derived
+`changes_since` row (value change, price change per holding, new 8-Ks, new earnings dates), and
+the sentences use only those numbers.
+
+- No earlier briefing for that portfolio: it says so, gives today's briefing, and saves it.
+- Same data date as the last briefing: it says there is nothing newer to compare.
