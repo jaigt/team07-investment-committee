@@ -42,6 +42,9 @@ _KEYWORDS = {
     "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if",
     "briefer": r"what happened|brief|moved|news|this week|today",
 }
+# "What has changed since I last looked?" is answered by the briefer alone, from its saved briefings.
+# Without this the word "portfolio" would also send it to the risk specialist.
+_CHANGES = r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
 _NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "Q"}
 
 
@@ -69,6 +72,8 @@ def extract_tickers(question: str) -> list[str]:
 
 def keyword_router(req: Request) -> list[str]:
     q = req.question.lower()
+    if re.search(_CHANGES, q):
+        return ["briefer"]
     plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
     if not plan and req.tickers:
         plan = ["value", "technical"]

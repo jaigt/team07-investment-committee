@@ -26,3 +26,31 @@ Log rules for every agent: raw floats in real units, returns and ratios as fract
 dates as ISO strings, derived numbers logged with derived=True. See `agents/fact-checker/README.md`.
 
 Currently runs on `data/mock/`; the live data layer plugs in through the same dict shape.
+
+## "What has changed since I last looked?"
+
+A portfolio request whose question asks what changed (`since I last looked`, `what has changed`)
+is compared with the last briefing saved for that portfolio in the `briefings` table
+(`briefing_store.py`; the `portfolio_brief` output is kept as JSON in `text`). Every portfolio
+briefing is saved, so each look becomes "last time". The comparison is logged as a derived
+`changes_since` row (value change, price change per holding, new 8-Ks, new earnings dates), and
+the sentences use only those numbers.
+
+- No earlier briefing for that portfolio: it says so, gives today's briefing, and saves it.
+- Same data date as the last briefing: it says there is nothing newer to compare.
+
+## Live data
+
+`live_market.build_market(tickers, log)` builds the market dict from the data layer (`get_prices`,
+`get_rates`, `get_filings`, `get_earnings_dates`); `holdings_from_db(portfolio, log)` reads saved
+holdings. `brief()` uses them when `BRIEFER_DATA=live` (`ask.py` sets it unless `--mock`); the default
+stays the mock data so tests need no network.
+
+- A ticker whose prices cannot be fetched is left out and named in the answer. Rates, earnings dates
+  and filings that cannot be fetched are left out. Nothing is guessed.
+- EDGAR gives an 8-K's form and date but no headline, so the answer says "filed an 8-K on <date>".
+  Only 8-Ks from the last 14 days before the data date are listed.
+- The fetch rows the data layer logs are added to the answer's `row_ids`, next to the briefer's own
+  rows, and the briefer's rows carry `source="datalayer"`.
+- The 10-year yield needs `FRED_API_KEY`; without it the market briefing just leaves the yield out.
+
