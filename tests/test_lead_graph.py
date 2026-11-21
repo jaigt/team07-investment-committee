@@ -151,6 +151,7 @@ def test_default_registry_uses_the_real_value_and_technical_analysts():
     from specialists import SPECIALISTS, STUBS
     assert SPECIALISTS["value"].__module__ == "value_analyst"
     assert SPECIALISTS["technical"].__module__ == "technical"
+    assert SPECIALISTS["risk"].__module__ == "risk_manager"     # the live graph no longer uses the fixed-number stub
     assert set(SPECIALISTS) == set(STUBS) == set(llm_steps_agents())
 
 
