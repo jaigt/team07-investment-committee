@@ -1,5 +1,5 @@
-"""SQLite-backed tool log. Same entry shape as common/toollog.py plus
-run_id, source, as_of_date, derived, status, error."""
+"""SQLite-backed tool log. Entry shape: id, run_id, tool, args, output, ts,
+source, as_of_date, derived, status, error."""
 from __future__ import annotations
 import json, os, sqlite3, uuid
 from contextvars import ContextVar
@@ -16,6 +16,11 @@ def new_run() -> str:
     rid = uuid.uuid4().hex[:12]
     _run_id.set(rid)
     return rid
+
+
+def use_run(run_id: str) -> None:
+    """Make run_id current in this thread, for data-layer calls that log without an explicit run_id."""
+    _run_id.set(run_id)
 
 
 class SqliteToolLog:
