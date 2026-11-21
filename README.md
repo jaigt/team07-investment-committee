@@ -25,7 +25,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
 | Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus growth figures, from SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
-| Risk manager | `agents/risk/` | Stub with fixed mock numbers. |
+| Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI) and breaches of the 10% single-stock limit, from saved holdings and live prices. Wired into the lead graph; `--mock` still uses the fixed-number stub. Volatility, drawdown and what-if trades to come. |
 | Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
 | Evaluation | `evaluation/queries/questions_draft.csv` | Draft of 60 questions, 10 of them deliberate conflicts. |
 

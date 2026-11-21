@@ -12,7 +12,7 @@ import os, sys, pathlib
 root = pathlib.Path(__file__).parent
 sys.path.insert(0, str(root))
 for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules",
-          "agents/technical", "agents/value", "agents/lead-analyst"):
+          "agents/technical", "agents/value", "agents/risk", "agents/lead-analyst"):
     sys.path.insert(0, str(root / p))
 import lead_graph
 from specialists import STUBS
