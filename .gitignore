@@ -9,3 +9,4 @@ __pycache__/
 data/cache/
 db/*.db
 *.sqlite
+data/wrds/
