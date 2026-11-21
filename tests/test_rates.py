@@ -24,7 +24,7 @@ def test_percent_to_fraction_and_missing_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(rates.requests, "get", lambda *a, **k: FakeResp(payload))
     log = SqliteToolLog(str(tmp_path / "t.db"))
     rid = new_run()
-    df = rates.get_rates("DGS10", log=log)
+    df = rates.get_rates("DGS10", log=log, cache_dir=tmp_path)
     assert len(df) == 2
     out = log.for_run(rid)[0]["output"]
     assert out["latest_value"] == pytest.approx(0.0515)
@@ -42,7 +42,7 @@ def test_key_never_logged_on_error(tmp_path, monkeypatch):
     log = SqliteToolLog(str(tmp_path / "t.db"))
     rid = new_run()
     with pytest.raises(rates.DataUnavailable):
-        rates.get_rates("DGS10", log=log)
+        rates.get_rates("DGS10", log=log, cache_dir=tmp_path)
     row = log.for_run(rid)[0]
     assert row["status"] == "error"
     assert key not in row["error"]

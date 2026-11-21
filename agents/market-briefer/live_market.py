@@ -20,6 +20,8 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
+from datalayer.cache import as_of as data_as_of
+
 BENCHMARKS = ("SPY", "QQQ")
 
 
@@ -47,27 +49,32 @@ def build_market(tickers: list[str], log, *, fetch: SimpleNamespace | None = Non
     f = fetch or default_fetch()
     held = list(dict.fromkeys(tickers))
 
-    prices, last_dates = {}, {}
+    prices, last_dates, weekly_returns = {}, {}, {}
     for t in dict.fromkeys([*held, *BENCHMARKS]):
         try:
-            s = f.get_prices(t, "1mo", log)["Close"].dropna().tail(closes)
+            s = f.get_prices(t, "1mo", log)["Close"].dropna().sort_index()
         except DataUnavailable:
             continue
         if len(s) >= 2:                                   # a day return needs two closes
-            prices[t] = [round(float(x), 2) for x in s]
+            prices[t] = [round(float(x), 2) for x in s.tail(max(closes, 2))]
             last_dates[t] = s.index[-1].strftime("%Y-%m-%d")
+            eligible = s.loc[:s.index[-1] - timedelta(days=7)]
+            if not eligible.empty:
+                weekly_returns[t] = round(float(s.iloc[-1] / eligible.iloc[-1] - 1), 6)
     if not prices:
         raise DataUnavailable("no prices could be fetched")
     as_of = max(last_dates.values())
 
     try:
         start = (date.fromisoformat(as_of) - timedelta(days=30)).isoformat()
-        rates = {"DGS10": [round(float(x) * 100, 4) for x in f.get_rates("DGS10", start, log)["rate"].tail(closes)]}
+        observations = f.get_rates("DGS10", start, log)["rate"].dropna().sort_index()
+        rates = {"DGS10": [round(float(x) * 100, 4) for x in observations.tail(max(closes, 6))]}
     except DataUnavailable:
         rates = {}
 
     earnings, filings = {}, []
-    cutoff = (date.fromisoformat(as_of) - timedelta(days=filings_window_days)).isoformat()
+    filing_as_of = data_as_of()
+    cutoff = (filing_as_of - timedelta(days=filings_window_days)).isoformat()
     for t in held:
         try:
             nxt = f.get_earnings_dates(t, log=log)["next_earnings_date"]
@@ -76,13 +83,16 @@ def build_market(tickers: list[str], log, *, fetch: SimpleNamespace | None = Non
         except DataUnavailable:
             pass
         try:
-            for r in f.get_filings(t, forms=("8-K",), limit=5, log=log):
-                if r["filing_date"] >= cutoff:
-                    filings.append({"ticker": t, "date": r["filing_date"], "headline": None})
+            for r in f.get_filings(t, forms=("8-K",), limit=100, log=log):
+                if cutoff <= r["filing_date"] <= filing_as_of.isoformat():
+                    filings.append({"ticker": t, "date": r["filing_date"], "headline": None,
+                                    "url": r.get("url")})
         except DataUnavailable:
             pass
 
     return {"as_of": as_of, "prices": prices, "rates": rates, "filings_8k": filings,
+            "weekly_returns": weekly_returns, "price_dates": last_dates,
+            "filings_window_days": filings_window_days,
             "earnings": earnings, "source": "datalayer", "intraday": is_intraday(as_of, now),
             "missing": [t for t in held if t not in prices]}
 

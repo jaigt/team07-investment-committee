@@ -2,11 +2,12 @@
 CSV columns: ticker, shares, optional cost_basis (per share)."""
 from __future__ import annotations
 import csv
+import json
 import os
 import sqlite3
-from datetime import date
 
 from common.sqlite_log import SqliteToolLog
+from datalayer.cache import as_of
 
 
 def import_holdings(csv_path: str, portfolio: str = "default",
@@ -65,12 +66,20 @@ def import_holdings(csv_path: str, portfolio: str = "default",
         "portfolio": portfolio,
         "n_positions": len(positions),
         "shares": {t: s for t, (s, _) in positions.items()},
-    }, source="user_csv", as_of_date=date.today().isoformat())
+    }, source="user_csv", as_of_date=as_of().isoformat())
     return get_holdings(portfolio, log)
 
 
 def get_holdings(portfolio: str = "default",
                  log: SqliteToolLog | None = None) -> list[dict]:
+    root = os.getenv("EVALUATION_CACHE")
+    if root and os.getenv("EVALUATION_CAPTURE") != "1":
+        from pathlib import Path
+
+        if portfolio != "demo":
+            return []
+        path = Path(root) / "holdings_demo.json"
+        return json.loads(path.read_text(encoding="utf-8"))
     log = log or SqliteToolLog()
     with sqlite3.connect(log.db_path) as conn:
         conn.row_factory = sqlite3.Row

@@ -1,4 +1,4 @@
-"""Risk manager, step 1: position weights and concentration from saved holdings and real prices.
+"""Portfolio weights, concentration and historical risk from saved holdings and prices.
 
     risk_manager(req, log) -> Finding
 
@@ -18,12 +18,14 @@ Rules, so nothing is invented:
   - no saved holdings, or no prices at all: a neutral finding with no numbers
   - req.portfolio unset falls back to "demo", the portfolio the evaluation set uses
 
-Later steps (volatility, drawdown, VaR, beta, what-if trades) build on the same
-price pull, which is why it fetches a year of history rather than one close.
+Historical risk uses overlapping adjusted closes over the requested period.
 """
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
+from math import sqrt
+
+import pandas as pd
 
 from common.contract import Finding, Request
 
@@ -78,22 +80,44 @@ def portfolio_weights(holdings: list[dict], closes: dict[str, float],
     }
 
 
-def fetch_last_closes(tickers: list[str], log, period: str = PERIOD) -> tuple[dict, dict, list]:
-    """Last close and its date for each ticker, from the data layer (which logs every pull).
-    Returns (closes, price_dates, missing)."""
+def fetch_histories(tickers: list[str], log, period: str) -> tuple[dict, list]:
+    """Load each holding's usable adjusted closes in date order."""
     from datalayer.prices import DataUnavailable, get_prices
-    closes, dates, missing = {}, {}, []
+    histories, missing = {}, []
     for t in tickers:
         try:
-            s = get_prices(t, period, log)["Close"].dropna()
+            s = get_prices(t, period, log)["Close"].dropna().sort_index()
         except DataUnavailable:
             s = None
         if s is None or s.empty or float(s.iloc[-1]) <= 0:
             missing.append(t)
             continue
-        closes[t] = float(s.iloc[-1])
-        dates[t] = s.index[-1].strftime("%Y-%m-%d")
-    return closes, dates, missing
+        histories[t] = s
+    return histories, missing
+
+
+def historical_risk(holdings: list[dict], histories: dict) -> dict:
+    """Apply current portfolio weights to aligned daily adjusted-close returns."""
+    prices = pd.concat(histories, axis=1, join="inner")
+    returns = prices.pct_change(fill_method=None).dropna()
+    if len(returns) < 2:
+        return {}
+    shares = pd.Series({h["ticker"]: h["shares"] for h in holdings})
+    values = shares * pd.Series({ticker: close.iloc[-1] for ticker, close in histories.items()})
+    total = values.sum()
+    daily = returns @ (values / total)
+    equity = pd.concat([pd.Series([1.0]), (1 + daily).cumprod()], ignore_index=True)
+    var = max(0.0, -float(daily.quantile(0.05)))
+    return {
+        "volatility": float(daily.std() * sqrt(252)),
+        "max_drawdown": float((1 - equity / equity.cummax()).max()),
+        "var_95": var,
+        "var_95_usd": float(var * total),
+        "var_confidence": 0.95,
+        "n_daily_returns": len(daily),
+        "history_start": prices.index[0].date().isoformat(),
+        "history_end": prices.index[-1].date().isoformat(),
+    }
 
 
 def _no_numbers(text: str) -> Finding:
@@ -122,6 +146,14 @@ def _summary(portfolio: str, out: dict) -> str:
     if out["missing"]:
         s.append(f"I could not get prices for {', '.join(out['missing'])}, so the weights cover "
                  f"the other holdings only.")
+    if "volatility" in out:
+        s.append(f"Annualized volatility was {_pct(out['volatility'])}% and maximum drawdown was "
+                 f"{_pct(out['max_drawdown'])}% over the aligned price history "
+                 f"({out['history_start']} to {out['history_end']}).")
+        s.append(f"Historical 95% one-day Value at Risk was ${out['var_95_usd']:,.2f} "
+                 f"({_pct(out['var_95'])}% of portfolio value). Losses can exceed this estimate.")
+    else:
+        s.append("I need sufficient overlapping price history for every holding to estimate portfolio volatility and Value at Risk.")
     return " ".join(s)
 
 
@@ -134,14 +166,18 @@ def risk_manager(req: Request, log, period: str = PERIOD,
     if not holdings:
         return _no_numbers(f"I have no holdings saved for portfolio {portfolio}, so I cannot assess its risk.")
 
-    closes, dates, missing = fetch_last_closes([h["ticker"] for h in holdings], log, period)
-    if not closes:
+    histories, missing = fetch_histories([h["ticker"] for h in holdings], log, period)
+    if not histories:
         return _no_numbers(f"I could not get prices for any holding in portfolio {portfolio}, "
                            f"so I cannot assess its risk.")
 
+    closes = {ticker: series.iloc[-1] for ticker, series in histories.items()}
+    dates = {ticker: series.index[-1].date().isoformat() for ticker, series in histories.items()}
     out = {"portfolio": portfolio, "as_of": max(dates.values()),
            **portfolio_weights(holdings, closes, weight_limit),
            "price_dates": dates, "missing": missing}
+    if not missing:
+        out.update(historical_risk(holdings, histories))
     row = log.record("portfolio_weights", {"portfolio": portfolio, "period": period,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)

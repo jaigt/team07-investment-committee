@@ -5,6 +5,8 @@ import os
 import time
 from datetime import date
 
+from datalayer.cache import as_of, cache_path
+
 import pandas as pd
 import requests
 from dotenv import load_dotenv
@@ -17,6 +19,8 @@ CACHE_DIR = os.path.join("data", "cache")
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+# XOM redomiciled in July 2026. Its predecessor filed the earlier annual reports.
+ANNUAL_PREDECESSORS = {"0002115436": "0000034088"}
 
 # name: (candidate us-gaap tags, unit, is_flow_over_a_year)
 CONCEPTS = {
@@ -45,8 +49,7 @@ def _headers() -> dict:
 
 def _sec_json(url: str, cache_name: str, cache_dir: str = CACHE_DIR) -> dict:
     """GET a SEC JSON document, cached per day."""
-    os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, f"{cache_name}_{date.today():%Y%m%d}.json")
+    path = cache_path(cache_dir, cache_name, "json")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -114,7 +117,7 @@ def get_filings(ticker: str, forms=("10-K", "10-Q", "8-K"), limit: int = 10,
             seen.add(m["form"])
             out[f"latest_{m['form'].lower().replace('-', '')}_date"] = m["filing_date"]
     log.record("get_filings", args, out, source="sec_edgar",
-               as_of_date=date.today().isoformat())
+               as_of_date=as_of().isoformat())
     return matches[:limit]
 
 
@@ -171,6 +174,16 @@ def get_financials(ticker: str, years: int = 4, log: SqliteToolLog | None = None
         tags[name], series[name] = _annual(gaap, cands, unit, flow)
 
     anchor = sorted(set(series["revenue"]) | set(series["net_income"]))
+    if not anchor and cik in ANNUAL_PREDECESSORS:
+        cik = ANNUAL_PREDECESSORS[cik]
+        try:
+            facts = _sec_json(FACTS_URL.format(cik=cik), f"sec_facts_{cik}", cache_dir)
+            gaap = facts["facts"]["us-gaap"]
+        except Exception as exc:
+            fail(f"{type(exc).__name__}: {exc}")
+        for name, (cands, unit, flow) in CONCEPTS.items():
+            tags[name], series[name] = _annual(gaap, cands, unit, flow)
+        anchor = sorted(set(series["revenue"]) | set(series["net_income"]))
     if not anchor:
         fail(f"No annual revenue or net income found for {ticker}")
     ends = anchor[-years:]

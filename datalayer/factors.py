@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 import os
 import zipfile
-from datetime import date, timedelta
+from datetime import timedelta
+
+from datalayer.cache import as_of, cache_path
 
 import pandas as pd
 import requests
@@ -17,8 +19,7 @@ CACHE_DIR = os.path.join("data", "cache")
 
 
 def _fetch_text(cache_dir: str) -> str:
-    os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, f"french_factors_{date.today():%Y%m%d}.txt")
+    path = cache_path(cache_dir, "french_factors", "txt")
     if os.path.exists(path):
         with open(path, encoding="latin-1") as f:
             return f.read()
@@ -46,7 +47,7 @@ def get_factors(start: str | None = None, log: SqliteToolLog | None = None,
                 cache_dir: str = CACHE_DIR) -> pd.DataFrame:
     """Daily factors as fractions: columns mkt_rf, smb, hml, rf."""
     log = log or SqliteToolLog()
-    start = start or (date.today() - timedelta(days=5 * 365)).isoformat()
+    start = start or (as_of() - timedelta(days=5 * 365)).isoformat()
     args = {"dataset": "F-F_Research_Data_Factors_daily", "start": start}
 
     def fail(msg: str):
