@@ -119,4 +119,20 @@ Apple's 26 September 2026 fiscal year matched the cached EDGAR output for all ei
 | Shareholders' equity | 112,093 |
 | Diluted EPS | 8.98 |
 
-WRDS is optional. Its extractor prompted for interactive credentials and produced no extract to cross-check. The snapshot and key use Yahoo Finance for prices and SEC EDGAR for fundamentals.
+### WRDS extract and validation
+
+Use a WRDS account with access to CRSP and Compustat. Set `WRDS_USERNAME` in your local `.env` and use your normal WRDS sign-in. Run the Apple extract and cross-check first, then run the full extract and repeat the check.
+
+```powershell
+python -m pip install -r requirements-wrds.txt
+python scripts/fetch_wrds_extract.py --tickers AAPL
+python scripts/check_wrds_aapl.py data/cache/snapshots/2026-11-21
+python scripts/fetch_wrds_extract.py
+python scripts/check_wrds_aapl.py data/cache/snapshots/2026-11-21
+```
+
+The 21 November 2026 run saved 21,651 CRSP daily rows for 21 tickers and 111 annual Compustat rows for 18 tickers under `data/wrds/`. The available CRSP window ended on 31 December 2025. The extractor skips the Tokyo listing `7203.T`, and CRSP returned no mapping for the intentional negative control `ZZZZ`. QQQ, SPY and VTI had CRSP data but no company fundamentals.
+
+For Apple, the cross-check compared 1,030 overlapping daily total returns through 31 December 2025. The largest CRSP–Yahoo difference was 0.821 basis points. Compustat revenue, net income, diluted EPS, operating cash flow and capex matched the EDGAR values across five fiscal years. The check allows a seven-day gap between Compustat's monthly fiscal date and the exact filing period-end date.
+
+The benchmark key uses the original Yahoo Finance and EDGAR snapshot. WRDS is a validated supplemental source with an earlier CRSP end date. Raw WRDS files stay in the local ignored directory. The extract manifest records the available date range and ticker coverage.
