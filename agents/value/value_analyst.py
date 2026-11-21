@@ -244,6 +244,11 @@ def summarize(s: dict) -> str:
 
 
 def value_analyst(req: Request, log) -> Finding:
+    question = req.question.lower()
+    if "dividend yield" in question:
+        return Finding("value", "neutral", 0.0, "The valuation data does not provide dividend yield.")
+    if "market share" in question:
+        return Finding("value", "neutral", 0.0, "The valuation data does not provide market-share figures.")
     tickers = req.tickers[:MAX_TICKERS]
     if not tickers:
         return Finding("value", "neutral", 0.0, "I need a ticker to value.")

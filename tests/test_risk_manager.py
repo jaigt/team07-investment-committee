@@ -121,6 +121,25 @@ def test_a_diversified_portfolio_is_neutral_with_no_flag(log, tmp_path, fake_pri
     assert clean(f.summary, log) == []
 
 
+def test_historical_risk_uses_overlapping_closes_and_logs_var(log, tmp_path, monkeypatch):
+    save(log, tmp_path, {"AAPL": 1, "VTI": 1})
+    days = DAYS[:4]
+    closes = {"AAPL": [100, 90, 99, None], "VTI": [100, 90, 99, 100]}
+    monkeypatch.setattr(prices, "_download",
+                        lambda ticker, period, cache_dir: pd.DataFrame({"Close": closes[ticker]}, index=days))
+
+    finding = risk_manager(req("How much could I lose in a day?"), log)
+    out = log.for_run("r1")[-1]["output"]
+    assert out["n_daily_returns"] == 2
+    assert out["history_end"] == days[2].date().isoformat()
+    assert out["volatility"] == pytest.approx((0.02 * 252) ** 0.5)
+    assert out["max_drawdown"] == pytest.approx(0.10)
+    assert out["var_95"] == pytest.approx(0.09)
+    assert out["var_95_usd"] == pytest.approx(17.91)
+    assert "$17.91" in finding.summary
+    assert clean(finding.summary, log) == []
+
+
 def test_a_single_holding_is_the_whole_portfolio(log, tmp_path, fake_prices):
     save(log, tmp_path, {"AAPL": 3})
     fake_prices({"AAPL": 250.0})

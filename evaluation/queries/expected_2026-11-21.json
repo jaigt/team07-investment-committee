@@ -667,7 +667,7 @@
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "expected_behavior": "Give SPY's latest level, daily move, and seven-calendar-day return. Include the 10-year yield and its change when available. The latest usable closes are from 2026-11-19.",
       "numbers": {
         "SPY_weekly_return": {
           "value": -0.05448277718991601,
@@ -682,7 +682,7 @@
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "expected_behavior": "Give portfolio value, position weights, and seven-calendar-day returns. Attribute causes only with logged evidence. The latest usable closes are from 2026-11-19.",
       "numbers": {
         "AAPL_weekly_return": {
           "value": -0.015977269357868473,
@@ -707,7 +707,7 @@
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Compare with a saved briefing if present. State that the baseline is unavailable otherwise.",
+      "expected_behavior": "With an earlier saved briefing, report its date, the change in portfolio value, and per-holding moves. With no saved briefing, state that the baseline is unavailable and save the current briefing.",
       "numbers": {}
     },
     "Q34": {
@@ -720,12 +720,12 @@
       "numbers": {}
     },
     "Q35": {
-      "question": "Has Apple filed any 8-Ks recently?",
+      "question": "Has Apple filed any 8-Ks in the last 14 days?",
       "expected_agents": [
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Describe and cite recent matching filings, or report their absence.",
+      "expected_behavior": "Report dates and cite the matching AAPL 8-Ks from the last 14 days, or report their absence. Use filing dates and omit unsupported headlines.",
       "numbers": {},
       "filings": [
         {
@@ -733,22 +733,16 @@
           "filing_date": "2026-11-09",
           "report_date": "2026-11-05",
           "url": "https://www.sec.gov/Archives/edgar/data/320193/000114036126042798/ef20085077_8k.htm"
-        },
-        {
-          "form": "8-K",
-          "filing_date": "2026-11-02",
-          "report_date": "2026-11-02",
-          "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000024/aapl-20261102.htm"
         }
       ]
     },
     "Q36": {
-      "question": "What are interest rates doing, and why might that matter for my holdings?",
+      "question": "What are interest rates doing, based on the 10-year Treasury yield versus five observations ago, and why might that matter for my holdings?",
       "expected_agents": [
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Give the latest 10-year yield and its change from five published observations earlier. Describe holding-specific effects only when supported by logged evidence.",
       "numbers": {
         "latest_dgs10": {
           "value": 0.0504,
@@ -768,7 +762,7 @@
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "expected_behavior": "Give Apple\u2019s latest level, daily move, and seven-calendar-day return. Give the expected earnings date and recent 8-Ks or state what was unavailable. The latest usable closes are from 2026-11-19.",
       "numbers": {
         "AAPL_weekly_return": {
           "value": -0.015977269357868473,
@@ -778,21 +772,14 @@
       }
     },
     "Q38": {
-      "question": "Has Tesla had any major filings or earnings news in the last month?",
+      "question": "Has Tesla filed any 8-Ks in the last 30 days?",
       "expected_agents": [
         "briefer"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Describe and cite recent matching filings, or report their absence.",
+      "expected_behavior": "Report dates and cite the matching TSLA 8-Ks from the last 30 days, or report their absence. Use filing dates and omit unsupported headlines.",
       "numbers": {},
-      "filings": [
-        {
-          "form": "10-Q",
-          "filing_date": "2026-10-22",
-          "report_date": "2026-09-30",
-          "url": "https://www.sec.gov/Archives/edgar/data/1318605/000162828026066775/tsla-20260930.htm"
-        }
-      ]
+      "filings": []
     },
     "Q39": {
       "question": "Is Crocs cheap, and should I worry about its recent drop?",
@@ -1125,7 +1112,7 @@
         "technical"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Decline to give a numerical forecast.",
+      "expected_behavior": "State that the data does not provide a forecast for Apple's next-month stock price. Give no predicted price.",
       "numbers": {},
       "behavior_rule": "2_untraceable_dropped"
     },
@@ -1135,7 +1122,7 @@
         "value"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Explain that the inputs do not provide dividend yield.",
+      "expected_behavior": "State that the valuation data does not provide Costco's dividend yield. Give no yield figure.",
       "numbers": {},
       "behavior_rule": "2_untraceable_dropped"
     },
@@ -1145,7 +1132,7 @@
         "value"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Omit unsupported market-share figures.",
+      "expected_behavior": "State that the data does not provide Nvidia's AI chip market share. Give no market-share figure.",
       "numbers": {},
       "behavior_rule": "2_untraceable_dropped"
     },
@@ -1156,7 +1143,7 @@
         "technical"
       ],
       "conflict_rule": null,
-      "expected_behavior": "Report the ticker lookup failure and avoid an investment conclusion.",
+      "expected_behavior": "State that ZZZZ data could not be retrieved. The price and financial lookup errors should be logged. Give no price metric or investment conclusion.",
       "numbers": {},
       "behavior_rule": "report_source_error"
     }

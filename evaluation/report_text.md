@@ -6,6 +6,10 @@
 
 **Evaluation.** The benchmark covers valuation, technical analysis, portfolio risk, briefings, specialist disagreements, and unsupported-information requests. An independent pandas script computes numeric labels and tolerances from exported snapshot files. Reviewers use behavioural rubrics for qualitative cases. The runner records the answer, specialists invoked, and original tool evidence. The scorer measures exact specialist routing, numeric agreement, the count of untraceable numeric claims, and adherence to conflict rules. The comparison systems are a single no-data chatbot call and a fixed pipeline that invokes all specialists. Final scores depend on review of the captured answers and the metric definitions.
 
+**Phase 2 live validation.** Both deterministic systems ran all 60 questions against a fresh 21 November capture with zero execution errors. The committee matched 57 of 60 specialist routes and all 13 numeric labels reviewed for Q21, Q22, Q29, Q31, Q32, Q36 and Q37. The remaining numeric and conflict labels await review. The original snapshot remains the reference for the committed key. The fresh capture recovered the 20 November TSM close of $318.71 and produced a seven-calendar-day return of −20.07%, compared with −13.17% through 19 November in the original capture. The fresh demo portfolio had 21.10% annualized volatility, 11.90% maximum drawdown and $1,209.67 historical 95% one-day Value at Risk.
+
+The Mosaic review branch ran through the lead graph with live SEC fundamentals and freshly captured Yahoo Finance prices for AAPL, COST and their peers. Both answers passed the numeric fact checker, and all 19 Mosaic and value-analyst tests passed. WRDS remains a supplemental source. The Apple cross-check matched 1,030 daily returns within one basis point and five financial fields across five fiscal years. The available CRSP extract ends on 31 December 2025.
+
 ## Local dry run
 
 Both local adapters completed the 60 questions without runner errors using the 21 November 2026 snapshot and deterministic drafting.

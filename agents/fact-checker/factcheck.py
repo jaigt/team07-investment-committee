@@ -37,7 +37,7 @@ _SCALE = {
     "t": 1e12, "trillion": 1e12,
 }
 _NUM = re.compile(
-    r"(?P<cur>\$)?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?P<cur>[$¥])?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?:\s?(?P<suf>trillion|billion|million|thousand|[KMBT])\b)?(?P<pct>\s?%)?",
 )
 

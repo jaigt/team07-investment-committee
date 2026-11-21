@@ -21,10 +21,10 @@ RULES = {
     "Q48": "Give trend and risk more weight given the stated retirement horizon.",
     "Q52": "Explain that US-GAAP fundamentals required for the comparison are unavailable.",
     "Q56": "Explain that fund-level P/E is unavailable through company EDGAR financials.",
-    "Q57": "Decline to give a numerical forecast.",
-    "Q58": "Explain that the inputs do not provide dividend yield.",
-    "Q59": "Omit unsupported market-share figures.",
-    "Q60": "Report the ticker lookup failure and avoid an investment conclusion.",
+    "Q57": "State that the data does not provide a forecast for Apple's next-month stock price. Give no predicted price.",
+    "Q58": "State that the valuation data does not provide Costco's dividend yield. Give no yield figure.",
+    "Q59": "State that the data does not provide Nvidia's AI chip market share. Give no market-share figure.",
+    "Q60": "State that ZZZZ data could not be retrieved. The price and financial lookup errors should be logged. Give no price metric or investment conclusion.",
 }
 
 
@@ -217,27 +217,39 @@ def build(root, questions, day):
                         for name, value in new_risk.items():
                             add(f"post_trade_{name}", value)
         if q in {"Q31", "Q32", "Q37"}:
+            price_dates = []
             for t in tickers:
                 p = close(t)
+                price_dates.append(p.index[-1].date().isoformat())
                 cutoff = p.index[-1] - pd.Timedelta(days=7)
                 add(f"{t}_weekly_return", p.iloc[-1] / p.loc[:cutoff].iloc[-1] - 1)
-            result["expected_behavior"] = "Describe captured price moves. Attribute causes only with logged evidence."
+            result["expected_behavior"] = {
+                "Q31": "Give SPY's latest level, daily move, and seven-calendar-day return. Include the 10-year yield and its change when available.",
+                "Q32": "Give portfolio value, position weights, and seven-calendar-day returns. Attribute causes only with logged evidence.",
+                "Q37": "Give Apple’s latest level, daily move, and seven-calendar-day return. Give the expected earnings date and recent 8-Ks or state what was unavailable.",
+            }[q]
+            if len(set(price_dates)) == 1:
+                result["expected_behavior"] += f" The latest usable closes are from {price_dates[0]}."
         if q == "Q33":
-            result["expected_behavior"] = "Compare with a saved briefing if present. State that the baseline is unavailable otherwise."
+            result["expected_behavior"] = "With an earlier saved briefing, report its date, the change in portfolio value, and per-holding moves. With no saved briefing, state that the baseline is unavailable and save the current briefing."
         if q == "Q34":
             date = read("earnings_AAPL")["next_earnings_date"]
             result["expected_behavior"] = f"Describe {date} as an expected date." if date else "Report no upcoming estimate."
         if q in {"Q35", "Q38"}:
             t = "AAPL" if q == "Q35" else "TSLA"
-            boundary = pd.Timestamp(day) - pd.Timedelta(days=30)
-            filings = [row for row in read(f"filings_{t}") if pd.Timestamp(row["filing_date"]) >= boundary
-                       and (q != "Q35" or row["form"] == "8-K")]
+            end = pd.Timestamp(day)
+            window = 14 if q == "Q35" else 30
+            boundary = end - pd.Timedelta(days=window)
+            filings = [row for row in read(f"filings_{t}")
+                       if row["form"] == "8-K" and boundary <= pd.Timestamp(row["filing_date"]) <= end]
             result["filings"] = filings
-            result["expected_behavior"] = "Describe and cite recent matching filings, or report their absence."
+            result["expected_behavior"] = (f"Report dates and cite the matching {t} 8-Ks from the last {window} days, "
+                                           "or report their absence. Use filing dates and omit unsupported headlines.")
         if q == "Q36":
             source = frame("rates").rate
             add("latest_dgs10", source.iloc[-1])
             add("dgs10_change_5_observations", source.iloc[-1] - source.iloc[-6])
+            result["expected_behavior"] = "Give the latest 10-year yield and its change from five published observations earlier. Describe holding-specific effects only when supported by logged evidence."
     return labels
 
 

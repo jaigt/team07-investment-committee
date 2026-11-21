@@ -71,7 +71,7 @@ def main():
         collect(f"earnings_{ticker}", earnings.get_earnings_dates, ticker,
                 required=ticker == "AAPL")
         if ticker in {"AAPL", "TSLA"}:
-            collect(f"filings_{ticker}", edgar.get_filings, ticker)
+            collect(f"filings_{ticker}", edgar.get_filings, ticker, forms=("8-K",), limit=100)
     collect("factors", factors.get_factors)
     collect("rates", rates.get_rates)
     holdings.import_holdings("data/sample_holdings.csv", portfolio="demo", log=log)

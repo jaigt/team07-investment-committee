@@ -52,7 +52,10 @@ def _live_market(req, log, holdings, tickers, ids):
         tickers = [h["ticker"] for h in holdings["holdings"]]
     before = {r["id"] for r in log.for_run(req.run_id)}
     try:
-        market = live_market.build_market(tickers, log)
+        question = req.question or ""
+        extended_filings = re.search(r"\b(?:filings?|filed|8-Ks?)\b", question, re.IGNORECASE)
+        window = 30 if extended_filings and re.search(r"\b(?:30 days|last month)\b", question, re.IGNORECASE) else 14
+        market = live_market.build_market(tickers, log, filings_window_days=window)
     except DataUnavailable:
         return None, None, "I could not get market data right now, so I cannot brief you."
     ids.extend(r["id"] for r in log.for_run(req.run_id) if r["id"] not in before and r["status"] == "ok")

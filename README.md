@@ -25,7 +25,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
 | Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus growth figures, from SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
-| Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI) and breaches of the 10% single-stock limit, from saved holdings and live prices. Wired into the lead graph; `--mock` still uses the fixed-number stub. Volatility, drawdown and what-if trades to come. |
+| Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI), annualized volatility, maximum drawdown, and historical 95% one-day Value at Risk. Uses saved holdings and live adjusted prices. The `--mock` path uses fixed numbers. |
 | Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
 | Evaluation | `evaluation/queries/questions_draft.csv` | Draft of 60 questions, 10 of them deliberate conflicts. |
 
@@ -87,10 +87,11 @@ python -m pytest -q
 python -m evaluation.capture_snapshot
 $snapshot = 'data/cache/snapshots/2026-11-21'
 $key = 'evaluation/queries/expected_2026-11-21.json'
-python -m evaluation.answer_key $snapshot $key
-python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/evaluation/committee.jsonl
-python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl
-python -m evaluation.run chatbot $snapshot $key data/cache/evaluation/chatbot.jsonl
+$questions = 'evaluation/queries/questions_draft.csv'
+python -m evaluation.answer_key $snapshot $key --questions $questions
+python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/evaluation/committee.jsonl --questions $questions
+python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl --questions $questions
+python -m evaluation.run chatbot $snapshot $key data/cache/evaluation/chatbot.jsonl --questions $questions
 python -m evaluation.score $key data/cache/evaluation/committee.jsonl data/cache/evaluation/committee_scores.json --judgements data/cache/evaluation/committee_review.json
 ```
 

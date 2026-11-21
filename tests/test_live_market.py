@@ -85,14 +85,15 @@ def save_holdings(log, portfolio, rows):
 
 # ---- build_market -------------------------------------------------------------------------------
 
-def test_build_market_has_the_shape_the_briefer_expects(log):
+def test_build_market_has_the_shape_the_briefer_expects(log, monkeypatch):
+    monkeypatch.setenv("EVALUATION_AS_OF", "2026-11-21")
     m = live_market.build_market(["AAPL", "MSFT"], log, fetch=fake())
     assert m["as_of"] == "2026-11-19" and m["source"] == "datalayer" and m["missing"] == []
     assert m["prices"]["AAPL"] == [226.11, 227.0, 225.4, 227.35, 228.45]      # rounded to cents
     assert set(m["prices"]) == {"AAPL", "MSFT", "SPY", "QQQ"}
     assert m["rates"] == {"DGS10": [4.31, 4.33, 4.36, 4.34, 4.39]}            # fractions -> percent, the mock's unit
     assert m["earnings"] == {"AAPL": "2026-11-27"}                              # MSFT had none: absent, not guessed
-    assert m["filings_8k"] == [{"ticker": "MSFT", "date": "2026-11-17", "headline": None}]   # the June 8-K is too old
+    assert m["filings_8k"] == [{"ticker": "MSFT", "date": "2026-11-17", "headline": None, "url": "u"}]
 
 
 def test_a_ticker_without_prices_is_left_out_and_named(log):
@@ -203,4 +204,4 @@ def test_falling_yield_is_worded_as_lower(log):
     m = briefer.load_json("data/mock/market.json")
     m["rates"]["DGS10"] = [4.39, 4.34]
     mkt = briefer.market_brief(m, log, "r1")
-    assert "5 basis points lower than yesterday" in briefer.render_market(mkt)
+    assert "5 basis points lower compared with the previous observation" in briefer.render_market(mkt)
