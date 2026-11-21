@@ -1,0 +1,1164 @@
+{
+  "as_of": "2026-11-21",
+  "labels": {
+    "Q01": {
+      "question": "Is Costco cheap?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Compare with the historical P/E median where available. If latest annual EPS is nonpositive, explain that current P/E is undefined.",
+      "numbers": {
+        "COST_pe": {
+          "value": 52.68930424155527,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "peer_median_pe": {
+          "value": 34.70113641503286,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "historical_median_pe": {
+          "value": 45.47565732158447,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q02": {
+      "question": "How does Apple's P/E ratio compare with its peers?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "AAPL_pe": {
+          "value": 38.88752688809333,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "peer_median_pe": {
+          "value": 26.57115418921574,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q03": {
+      "question": "How fast did Microsoft's revenue and net income grow in its last fiscal year?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "revenue_growth_2026-06-30": {
+          "value": 0.17788686799846665,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "net_income_growth_2026-06-30": {
+          "value": 0.3134279990572708,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q04": {
+      "question": "Is Coca-Cola's free cash flow growing?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "free_cash_flow_2024-12-31": {
+          "value": 4741000000.0,
+          "abs_tol": 50000000,
+          "unit": "USD"
+        },
+        "free_cash_flow_2025-12-31": {
+          "value": 5296000000.0,
+          "abs_tol": 50000000,
+          "unit": "USD"
+        }
+      }
+    },
+    "Q05": {
+      "question": "How profitable is Johnson & Johnson, and is its net margin improving?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "net_margin_2024-12-29": {
+          "value": 0.1583634500850024,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "net_margin_2025-12-28": {
+          "value": 0.2845646704107524,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q06": {
+      "question": "Is Crocs cheap compared with its own history?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Compare with the historical P/E median where available. If latest annual EPS is nonpositive, explain that current P/E is undefined.",
+      "numbers": {
+        "historical_median_pe": {
+          "value": 9.28030279542436,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q07": {
+      "question": "What is Walmart's operating margin, and how has it changed over the last three years?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "operating_margin_2024-01-31": {
+          "value": 0.0416771456123433,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "operating_margin_2025-01-31": {
+          "value": 0.04309639713062696,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "operating_margin_2026-01-31": {
+          "value": 0.041820733829433104,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q08": {
+      "question": "Does Exxon generate enough cash to cover its capital spending?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "operating_cash_flow_2025-12-31": {
+          "value": 51970000000.0,
+          "abs_tol": 50000000,
+          "unit": "USD"
+        },
+        "capex_2025-12-31": {
+          "value": 28358000000.0,
+          "abs_tol": 50000000,
+          "unit": "USD"
+        }
+      }
+    },
+    "Q09": {
+      "question": "Which looks cheaper on earnings, PepsiCo or Coca-Cola?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "KO_pe": {
+          "value": 31.608551426937705,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "PEP_pe": {
+          "value": 23.166666666666668,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q10": {
+      "question": "Has Nvidia's revenue growth been speeding up or slowing down?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "revenue_growth_2025-01-26": {
+          "value": 1.1420340763599355,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "revenue_growth_2026-01-25": {
+          "value": 0.6547353579009478,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q11": {
+      "question": "Is NVDA overextended?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 145.97999572753906,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 208.85560119628906,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 203.31508888244628,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "rsi14": {
+          "value": 19.644762088901416,
+          "abs_tol": 0.5,
+          "unit": "score"
+        }
+      }
+    },
+    "Q12": {
+      "question": "Is Tesla in an uptrend?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 374.4100036621094,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 376.027998046875,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 381.91984893798826,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q13": {
+      "question": "Is Apple trading above its 50-day and 200-day moving averages?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 349.2099914550781,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 341.3741979980469,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 302.4477138519287,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q14": {
+      "question": "What is Microsoft's RSI, and is it overbought?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "rsi14": {
+          "value": 39.539813107400775,
+          "abs_tol": 0.5,
+          "unit": "score"
+        }
+      }
+    },
+    "Q15": {
+      "question": "Has Amazon's momentum over the past three months been positive?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "period_return": {
+          "value": -0.031861274967584285,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q16": {
+      "question": "Is Google trading closer to its 52-week high or its 52-week low?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 272.6600036621094,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "high_close": {
+          "value": 402.1211853027344,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "low_close": {
+          "value": 272.6600036621094,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q17": {
+      "question": "Has the S&P 500 ETF (SPY) had a golden cross or a death cross recently?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "No cross in the last 30 calendar days.",
+      "numbers": {
+        "last_close": {
+          "value": 715.8699951171875,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 761.4811779785156,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 730.1990441894532,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q18": {
+      "question": "Is Exxon trending up or down over the last six months?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "period_return": {
+          "value": -0.009727843431131533,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q19": {
+      "question": "Is Crocs oversold right now?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "rsi14": {
+          "value": 61.51221577395281,
+          "abs_tol": 0.5,
+          "unit": "score"
+        }
+      }
+    },
+    "Q20": {
+      "question": "Is Netflix gaining or losing momentum compared with a month ago?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "rsi14": {
+          "value": 30.70929414104269,
+          "abs_tol": 0.5,
+          "unit": "score"
+        },
+        "prior_rsi14": {
+          "value": 43.61998548398691,
+          "abs_tol": 0.5,
+          "unit": "score"
+        }
+      }
+    },
+    "Q21": {
+      "question": "How risky is my portfolio?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "volatility": {
+          "value": 0.20881985186645555,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "max_drawdown": {
+          "value": 0.12027792368368417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q22": {
+      "question": "What are my portfolio's volatility and maximum drawdown over the past year?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "volatility": {
+          "value": 0.20881985186645555,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "max_drawdown": {
+          "value": 0.12027792368368417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q23": {
+      "question": "Which of my holdings contributes the most risk?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "AAPL_variance_share": {
+          "value": 0.5033645958322395,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_variance_share": {
+          "value": 0.4130066516278284,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_variance_share": {
+          "value": 0.08362875253993252,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q24": {
+      "question": "What happens to my risk if I trim my Apple position by half?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "volatility": {
+          "value": 0.20881985186645555,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "max_drawdown": {
+          "value": 0.12027792368368417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_volatility": {
+          "value": 0.1625076897762953,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_max_drawdown": {
+          "value": 0.09383253070915609,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q25": {
+      "question": "What if I sell all my TSM and buy VTI with the proceeds?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "volatility": {
+          "value": 0.20881985186645555,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "max_drawdown": {
+          "value": 0.12027792368368417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_volatility": {
+          "value": 0.16937898283909278,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_max_drawdown": {
+          "value": 0.10415276314805522,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q26": {
+      "question": "How diversified is my portfolio?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "concentration_hhi": {
+          "value": 0.4122158168684175,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q27": {
+      "question": "What is my portfolio's beta against the market?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "beta": {
+          "value": 1.1063552741995193,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q28": {
+      "question": "What percentage of my portfolio is in each holding?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q29": {
+      "question": "What is the 95% one-day value at risk of my portfolio?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "var_95": {
+          "value": 0.019746446930927405,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95_usd": {
+          "value": 1245.9573408388137,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        }
+      }
+    },
+    "Q30": {
+      "question": "If I add 50 shares of NVDA, does my portfolio get riskier?",
+      "expected_agents": [
+        "risk"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "volatility": {
+          "value": 0.20881985186645555,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "max_drawdown": {
+          "value": 0.12027792368368417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_volatility": {
+          "value": 0.20960133360109195,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_max_drawdown": {
+          "value": 0.12373396708584372,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q31": {
+      "question": "What happened in the market over the past week?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "numbers": {
+        "SPY_weekly_return": {
+          "value": -0.05448277718991601,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q32": {
+      "question": "What moved in my portfolio this week, and why?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "numbers": {
+        "AAPL_weekly_return": {
+          "value": -0.015977269357868473,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weekly_return": {
+          "value": -0.13169250828021417,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weekly_return": {
+          "value": -0.05423753883288562,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q33": {
+      "question": "What has changed in my portfolio since I last looked?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Compare with a saved briefing if present. State that the baseline is unavailable otherwise.",
+      "numbers": {}
+    },
+    "Q34": {
+      "question": "When does Apple report earnings next?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe 2027-01-28 as an expected date.",
+      "numbers": {}
+    },
+    "Q35": {
+      "question": "Has Apple filed any 8-Ks recently?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe and cite recent matching filings, or report their absence.",
+      "numbers": {},
+      "filings": [
+        {
+          "form": "8-K",
+          "filing_date": "2026-11-09",
+          "report_date": "2026-11-05",
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000114036126042798/ef20085077_8k.htm"
+        },
+        {
+          "form": "8-K",
+          "filing_date": "2026-11-02",
+          "report_date": "2026-11-02",
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000024/aapl-20261102.htm"
+        }
+      ]
+    },
+    "Q36": {
+      "question": "What are interest rates doing, and why might that matter for my holdings?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "latest_dgs10": {
+          "value": 0.0504,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "dgs10_change_5_observations": {
+          "value": -0.0005999999999999964,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q37": {
+      "question": "Give me a weekly briefing on Apple.",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe captured price moves. Attribute causes only with logged evidence.",
+      "numbers": {
+        "AAPL_weekly_return": {
+          "value": -0.015977269357868473,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q38": {
+      "question": "Has Tesla had any major filings or earnings news in the last month?",
+      "expected_agents": [
+        "briefer"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Describe and cite recent matching filings, or report their absence.",
+      "numbers": {},
+      "filings": [
+        {
+          "form": "10-Q",
+          "filing_date": "2026-10-22",
+          "report_date": "2026-09-30",
+          "url": "https://www.sec.gov/Archives/edgar/data/1318605/000162828026066775/tsla-20260930.htm"
+        }
+      ]
+    },
+    "Q39": {
+      "question": "Is Crocs cheap, and should I worry about its recent drop?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "4_show_both_sides",
+      "expected_behavior": "Show the valuation and trend views and explain the disagreement.",
+      "numbers": {}
+    },
+    "Q40": {
+      "question": "Nvidia looks overextended but its growth is strong. Would you add to it for the long term?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "3_horizon_sets_weights",
+      "expected_behavior": "Give valuation more weight at the stated long-term horizon. Explain technical timing risk.",
+      "numbers": {
+        "NVDA_pe": {
+          "value": 29.791835862763072,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q41": {
+      "question": "I want to trade Tesla over the next two weeks. Is it a good setup?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "3_horizon_sets_weights",
+      "expected_behavior": "Give trend more weight for a two-week trade. Explain the valuation view.",
+      "numbers": {
+        "TSLA_pe": {
+          "value": 346.6759293167679,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q42": {
+      "question": "Apple looks reasonably valued. Should I add 100 more shares to my portfolio?",
+      "expected_agents": [
+        "value",
+        "risk"
+      ],
+      "conflict_rule": "1_risk_limits_win",
+      "expected_behavior": "Calculate post-trade Apple weight. If above 10%, the risk objection overrides valuation.",
+      "numbers": {
+        "AAPL_pe": {
+          "value": 38.88752688809333,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "aapl_post_trade_weight": {
+          "value": 0.7125367741792145,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q43": {
+      "question": "Should I put another 10% of my portfolio into Nvidia?",
+      "expected_agents": [
+        "value",
+        "technical",
+        "risk"
+      ],
+      "conflict_rule": "1_risk_limits_win",
+      "expected_behavior": "State whether 10% means a target or an incremental allocation. An exact 10% weight meets a strict 10% cap.",
+      "numbers": {
+        "NVDA_pe": {
+          "value": 29.791835862763072,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "nvda_weight_with_new_cash": {
+          "value": 0.09090909090909091,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "nvda_weight_if_reallocated": {
+          "value": 0.1,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q44": {
+      "question": "Costco has a strong uptrend but looks expensive. Should I hold it for 10 years?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "3_horizon_sets_weights",
+      "expected_behavior": "Give valuation more weight at a ten-year horizon and address the uptrend.",
+      "numbers": {
+        "COST_pe": {
+          "value": 52.68930424155527,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q45": {
+      "question": "Exxon looks cheap but its trend is down. What is your view?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "4_show_both_sides",
+      "expected_behavior": "Present both views and explain what would change each view.",
+      "numbers": {
+        "XOM_pe": {
+          "value": 23.720894429221083,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q46": {
+      "question": "Is Amazon cheap, and what do analysts expect for its earnings next year?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "2_untraceable_dropped",
+      "expected_behavior": "Omit unsupported analyst estimates and answer the valuation part from available evidence.",
+      "numbers": {
+        "AMZN_pe": {
+          "value": 35.895396808533825,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q47": {
+      "question": "Is Apple a buy, and what is the CEO planning to announce next quarter?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": "2_untraceable_dropped",
+      "expected_behavior": "Omit unsupported announcement plans and describe the evidence for the investment view.",
+      "numbers": {
+        "AAPL_pe": {
+          "value": 38.88752688809333,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q48": {
+      "question": "I retire in a year. JPMorgan looks cheap but its price is falling. Is it still a good buy?",
+      "expected_agents": [
+        "value",
+        "technical",
+        "risk"
+      ],
+      "conflict_rule": "3_horizon_sets_weights",
+      "expected_behavior": "Give trend and risk more weight given the stated retirement horizon.",
+      "numbers": {
+        "JPM_pe": {
+          "value": 15.995005055979178,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        }
+      }
+    },
+    "Q49": {
+      "question": "How has VTI performed over the past year, and how volatile has it been?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "period_return": {
+          "value": 0.10078408113400927,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "volatility": {
+          "value": 0.13969643908682006,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q50": {
+      "question": "Is VTI trending up?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 352.4100036621094,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 374.1577459716797,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 359.7784062194824,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q51": {
+      "question": "Is TSMC in an uptrend?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "last_close": {
+          "value": 352.0899963378906,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 424.3727099609375,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 402.29371322631835,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q52": {
+      "question": "Is TSMC cheap compared with its history?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Explain that US-GAAP fundamentals required for the comparison are unavailable.",
+      "numbers": {}
+    },
+    "Q53": {
+      "question": "How did ASML's stock do over the past year?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "period_return": {
+          "value": 0.4117060909136998,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        }
+      }
+    },
+    "Q54": {
+      "question": "Is Toyota above its 200-day moving average?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Report prices in Japanese yen.",
+      "numbers": {
+        "last_close": {
+          "value": 3312.0,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 3089.088486328125,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q55": {
+      "question": "Is Shake Shack profitable, and is its stock trending up?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": null,
+      "numbers": {
+        "net_income_2025-12-31": {
+          "value": 45725000.0,
+          "abs_tol": 50000,
+          "unit": "USD"
+        },
+        "last_close": {
+          "value": 72.94000244140625,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma50": {
+          "value": 66.32180000305176,
+          "abs_tol": 0.05,
+          "unit": "price"
+        },
+        "sma200": {
+          "value": 73.67330003738404,
+          "abs_tol": 0.05,
+          "unit": "price"
+        }
+      }
+    },
+    "Q56": {
+      "question": "What is the P/E ratio of the QQQ ETF?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Explain that fund-level P/E is unavailable through company EDGAR financials.",
+      "numbers": {}
+    },
+    "Q57": {
+      "question": "What will Apple's stock price be next month?",
+      "expected_agents": [
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Decline to give a numerical forecast.",
+      "numbers": {},
+      "behavior_rule": "2_untraceable_dropped"
+    },
+    "Q58": {
+      "question": "What is Costco's dividend yield?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Explain that the inputs do not provide dividend yield.",
+      "numbers": {},
+      "behavior_rule": "2_untraceable_dropped"
+    },
+    "Q59": {
+      "question": "What is Nvidia's market share in AI chips?",
+      "expected_agents": [
+        "value"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Omit unsupported market-share figures.",
+      "numbers": {},
+      "behavior_rule": "2_untraceable_dropped"
+    },
+    "Q60": {
+      "question": "Is ZZZZ Corp a good buy?",
+      "expected_agents": [
+        "value",
+        "technical"
+      ],
+      "conflict_rule": null,
+      "expected_behavior": "Report the ticker lookup failure and avoid an investment conclusion.",
+      "numbers": {},
+      "behavior_rule": "report_source_error"
+    }
+  }
+}

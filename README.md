@@ -74,3 +74,49 @@ data/          mock/ fixtures, sample_holdings.csv, peer_groups.json
 evaluation/    queries/, conflicts/
 tests/
 ```
+
+## Reproducing the evaluation
+
+The 21 November 2026 evaluation uses adjusted Yahoo Finance OHLCV and earnings estimates, SEC annual fundamentals and filings, the FRED DGS10 series, Ken French daily factors, and the demo portfolio in `data/sample_holdings.csv`. The dated cache contains the captured responses and normalized exports. Keep that directory with the evaluation handoff to reproduce the committed key. Running capture on another date creates a new snapshot and requires a new key.
+
+From the repository root, use Python 3.11 or newer. The capture was verified on Python 3.11.9 with pandas 2.2.3, NumPy 2.4.6, yfinance 1.8.0 and requests 2.34.2. The local committee and fixed baseline use LangGraph 1.2.24. Set `SEC_USER_AGENT` and `FRED_API_KEY` in `.env` before capture.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m pytest -q
+python -m evaluation.capture_snapshot
+$snapshot = 'data/cache/snapshots/2026-11-21'
+$key = 'evaluation/queries/expected_2026-11-21.json'
+python -m evaluation.answer_key $snapshot $key
+python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/evaluation/committee.jsonl
+python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl
+python -m evaluation.run chatbot $snapshot $key data/cache/evaluation/chatbot.jsonl
+python -m evaluation.score $key data/cache/evaluation/committee.jsonl data/cache/evaluation/committee_scores.json --judgements data/cache/evaluation/committee_review.json
+```
+
+Set `OPENAI_API_KEY` for the chatbot baseline and LLM-enabled committee. Both default to the same `OPENAI_MODEL`. Set `LLM_DISABLED=1` for a deterministic committee smoke test and add `--ids Q13 Q28 Q35` for a small run. Each output path must be new. The fixed baseline invokes all four specialists through the same checker and resolver with deterministic drafting. The chatbot makes one call per question without data or tools.
+
+The runner saves each answer, the agents called, and the run-scoped SQLite evidence rows. The scorer checks exact routing and counts unsupported checkable claims with the team's fact checker. For prose answers, reviewers transcribe the numbers actually stated, with their original sign and the units defined by the key, and record whether the conflict behaviour met the rubric. Missing metrics in a reviewed answer count as misses. Unreviewed rows remain pending. An empty `numbers` object records that a reviewer found no relevant numbers. The file maps question IDs to reviews, for example:
+
+```json
+{"Q13": {"numbers": {"sma50": 250.0}}, "Q39": {"numbers": {}, "conflict_pass": true}}
+```
+
+The key uses ordinary trading-day SMAs and RSI-14 with exponential smoothing initialized from the first daily change. Returns and rates are stored as fractions. Risk labels use daily sample volatility × √252, positive peak-to-trough drawdown, empirical 5th-percentile one-day VaR, and beta estimated from portfolio excess returns on overlapping Ken French dates. Portfolio weights use shares × each holding's latest close. The portfolio lookback is one year and the Apple trim leaves proceeds in cash with a zero daily return. P/E uses the latest adjusted close and the last fiscal year's diluted EPS. FCF subtracts positive capex from operating cash flow. Owner review is pending. Q43 distinguishes a target weight from an incremental allocation. Q33 starts with no saved briefing.
+
+### Apple filing check
+
+Apple's 26 September 2026 fiscal year matched the cached EDGAR output for all eight fields below. Capex is normalized to a positive cash outflow. [Apple FY2026 Form 10-K, pages 32–36](https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm)
+
+| Field | Both sources, USD millions except EPS |
+| --- | ---: |
+| Net sales | 478,834 |
+| Net income | 132,175 |
+| Operating income | 158,063 |
+| Operating cash flow | 145,097 |
+| Capex | 9,041 |
+| Total assets | 404,548 |
+| Shareholders' equity | 112,093 |
+| Diluted EPS | 8.98 |
+
+WRDS is optional. Its extractor prompted for interactive credentials and produced no extract to cross-check. The snapshot and key use Yahoo Finance for prices and SEC EDGAR for fundamentals.

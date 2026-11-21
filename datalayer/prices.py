@@ -1,7 +1,7 @@
 """get_prices: daily prices from yfinance. Every call is logged."""
 from __future__ import annotations
 import os
-from datetime import date
+from datalayer.cache import cache_path
 
 import pandas as pd
 import yfinance as yf
@@ -16,8 +16,7 @@ class DataUnavailable(Exception):
 
 
 def _download(ticker: str, period: str, cache_dir: str) -> pd.DataFrame:
-    os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, f"prices_{ticker}_{period}_{date.today():%Y%m%d}.csv")
+    path = cache_path(cache_dir, f"prices_{ticker}_{period}", "csv")
     if os.path.exists(path):
         return pd.read_csv(path, index_col=0, parse_dates=True)
     df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
