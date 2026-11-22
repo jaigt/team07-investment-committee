@@ -5,6 +5,10 @@ Returns the shape Mosaic's valuation engine reads:
 with each series newest first. Real dollars; per-share items in dollars per share;
 share counts in shares. US-GAAP filers only, like get_financials.
 
+Per-share figures and share counts are returned as filed, with a "filed" date. The SEC
+restates them for a stock split only in the years a later 10-K repeats, so an older year
+can still be per pre-split share. The value analyst corrects that (split_adjust).
+
 It reuses edgar.py's fetch, cache and annual-period selection; only the list of
 XBRL tags is wider (mosaic/taxonomy.py). Every call is logged.
 """
@@ -14,6 +18,9 @@ from common.sqlite_log import SqliteToolLog
 from datalayer import edgar
 from datalayer.prices import DataUnavailable
 from mosaic.taxonomy import BALANCE, PER_SHARE_KEYS, SHARE_COUNT_KEYS, TAXONOMY
+
+
+SHARE_BASED_KEYS = PER_SHARE_KEYS | SHARE_COUNT_KEYS
 
 
 def _unit(key: str) -> str:
@@ -37,11 +44,13 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
     if not gaap:
         fail(f"No US-GAAP facts for {ticker} (IFRS / foreign filers are not supported yet)")
 
-    series, tags = {}, {}
+    series, tags, filed = {}, {}, {}
     for key, (statement, concepts) in TAXONOMY.items():
-        tag, values = edgar._annual(gaap, concepts, _unit(key), flow=statement != BALANCE)
-        if values:
-            series[key], tags[key] = values, tag
+        tag, dated = edgar._annual_filed(gaap, concepts, _unit(key), flow=statement != BALANCE)
+        if dated:
+            series[key], tags[key] = {e: v for e, (_, v) in dated.items()}, tag
+            if key in SHARE_BASED_KEYS:
+                filed[key] = {e: f for e, (f, _) in dated.items()}
 
     anchor = sorted(set(series.get("revenue", {})) | set(series.get("net_income", {})))
     if not anchor:
@@ -54,6 +63,7 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
                 "by_fiscal_year": by_year, "concepts_used": tags},
                source="sec_edgar", as_of_date=ends[-1])
     return {"ticker": ticker,
-            "metrics": {k: [{"period_end": e, "value": v[e], "source_concept": tags[k]}
+            "metrics": {k: [{"period_end": e, "value": v[e], "source_concept": tags[k],
+                             **({"filed": filed[k][e]} if k in filed else {})}
                             for e in reversed(ends) if e in v]
                         for k, v in series.items() if any(e in v for e in ends)}}

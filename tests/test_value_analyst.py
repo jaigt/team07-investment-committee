@@ -10,7 +10,7 @@ from common.contract import Request
 from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
-CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5}
+CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
         "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted",
@@ -33,10 +33,15 @@ FIN = {
     "DDD": {2025: dict(revenue=500, net_income=50, eps=2.5)},
     "LLL": {2024: dict(revenue=400, net_income=40, eps=1.0),
             2025: dict(revenue=380, net_income=-60, eps=-1.5)},
+    # SSS split 10-for-1 on 2024-06-10. Its 2023 figures were filed before that and are still per old share.
+    "SSS": {2023: dict(revenue=900, net_income=200, eps=20.0, shares_out=10),
+            2024: dict(revenue=1000, net_income=250, eps=2.5, shares_out=100)},
 }
+SPLITS = {"SSS": {"2024-06-10": 10.0}}
 # close during each calendar year
 PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
-         "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12}}
+         "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12},
+         "SSS": {2023: 30, 2024: 40, 2026: 50}}       # split-adjusted, as yfinance returns them
 
 
 def _facts(ticker):
@@ -64,7 +69,12 @@ def _fake_download(ticker, period, cache_dir):
     days = pd.bdate_range("2022-01-03", "2026-11-13")
     by_year = PRICE[ticker]
     close = [float(by_year.get(d.year, min(by_year.values()))) for d in days]
-    return pd.DataFrame({"Close": close}, index=days)
+    df = pd.DataFrame({"Close": close}, index=days)
+    if ticker in SPLITS:
+        df["Stock Splits"] = 0.0
+        for day, ratio in SPLITS[ticker].items():
+            df.loc[pd.Timestamp(day), "Stock Splits"] = ratio
+    return df
 
 
 @pytest.fixture
@@ -193,3 +203,20 @@ def test_value_analyst_runs_through_the_graph(log):
     assert "AAA trades at 24.0x" in r["answer"]
     assert r["resolution"]["stance"] == "bearish"
     assert {e["run_id"] for e in r["log"]} == {r["request"].run_id}    # data-layer rows too
+
+
+def test_per_share_figures_filed_before_a_split_are_put_on_todays_share_basis(log):
+    s = va.value_snapshot("SSS", log, "r1", with_peers=False)
+    by_year = {y["fiscal_year_end"]: y for y in s["years"]}
+    assert by_year["2023-12-31"]["eps_diluted"] == pytest.approx(2.0)      # 20.0 / 10
+    assert by_year["2023-12-31"]["pe"] == pytest.approx(15.0)              # 30 / 2.0, not 30 / 20.0
+    assert by_year["2024-12-31"]["eps_diluted"] == pytest.approx(2.5)      # filed after the split: untouched
+    assert s["pe_history_median"] == pytest.approx(15.5)
+    assert s["split_adjusted_years"] == ["2023-12-31"]
+    raw = [r for r in log.for_run("r1") if r["tool"] == "get_fundamentals"][0]["output"]["by_fiscal_year"]
+    assert raw["2023-12-31"]["eps_diluted"] == 20.0                        # the logged SEC row stays as filed
+
+
+def test_no_split_column_means_no_adjustment(log):
+    s = va.value_snapshot("AAA", log, "r1", with_peers=False)
+    assert s["split_adjusted_years"] == [] and s["pe"] == pytest.approx(24.0)

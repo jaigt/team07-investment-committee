@@ -21,11 +21,20 @@ def _download(ticker: str, period: str, cache_dir: str) -> pd.DataFrame:
         return pd.read_csv(path, index_col=0, parse_dates=True)
     df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
     if df is not None and not df.empty:
-        df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+        df = df[[c for c in ("Open", "High", "Low", "Close", "Volume", "Stock Splits") if c in df.columns]].copy()
         df.index = df.index.tz_localize(None).normalize()
         df.index.name = "Date"
         df.to_csv(path)
     return df
+
+
+def splits_in(df: pd.DataFrame) -> list[tuple[str, float]]:
+    """(date, ratio) for each stock split inside the price window, oldest first.
+    Empty when the frame has no split column (older cache files, frozen snapshots)."""
+    if "Stock Splits" not in df.columns:
+        return []
+    s = df["Stock Splits"].dropna()
+    return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in s[s > 0].sort_index().items()]
 
 
 def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,

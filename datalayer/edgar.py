@@ -123,6 +123,12 @@ def get_filings(ticker: str, forms=("10-K", "10-Q", "8-K"), limit: int = 10,
 
 def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
     """Annual (10-K) values by period end for the best-matching tag."""
+    tag, best = _annual_filed(gaap, tags, unit, flow)
+    return tag, {k: v[1] for k, v in best.items()}
+
+
+def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool):
+    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}."""
     best_tag, best = None, {}
     for tag in tags:
         entries = gaap.get(tag, {}).get("units", {}).get(unit, [])
@@ -143,7 +149,7 @@ def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
                 series[e["end"]] = (e.get("filed", ""), float(e["val"]))
         if series and (not best or max(series) > max(best)):
             best_tag, best = tag, series
-    return best_tag, {k: v[1] for k, v in best.items()}
+    return best_tag, best
 
 
 def _num(x):
