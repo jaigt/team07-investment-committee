@@ -67,6 +67,13 @@ python data_check.py                                          # checks each live
 python -m pytest
 ```
 
+For the chat UI, the same graph runs behind HTTP. Endpoints, the response shape and what is not built yet are in [docs/api.md](docs/api.md).
+
+```
+uvicorn --factory api:create_app --reload                    # POST /ask and GET /health on localhost:8000
+COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists, no network or keys
+```
+
 ## Layout
 
 ```

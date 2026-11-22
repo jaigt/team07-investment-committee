@@ -1,0 +1,116 @@
+# Backend API
+
+`api.py` puts the committee graph behind HTTP for the chat UI. It is the same graph `ask.py` runs.
+
+## Run it
+
+```
+uvicorn --factory api:create_app --reload                    # live data; uses the LLM when OPENAI_API_KEY is set in .env
+COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists and mock market data, no network or keys
+```
+
+The server listens on `http://localhost:8000`.
+
+Mock or live is fixed when the server starts. A request cannot switch it, because the briefer reads its data source from the environment. In mock mode every answer uses the same fixed numbers, which is enough to build the UI against.
+
+| Variable | Effect |
+|---|---|
+| `COMMITTEE_MOCK` | `1` starts the server on stub specialists and mock data, and never calls OpenAI. |
+| `CORS_ORIGINS` | Comma-separated browser origins allowed to call the API. Defaults to `http://localhost:5173,http://localhost:3000`. |
+| `DB_PATH` | SQLite file for the tool log and holdings, as in the rest of the project. |
+
+## Endpoints
+
+| Endpoint | What it does |
+|---|---|
+| `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, and the run's tool-log rows. |
+| `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
+| `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
+| `GET /openapi.json` | The same schema as JSON. |
+
+The field reference lives in Swagger, generated from the Pydantic models in `api.py`, so it cannot fall behind the code. TypeScript types for the UI can be generated from the schema while the server is running:
+
+```
+npx openapi-typescript http://localhost:8000/openapi.json -o src/api.d.ts
+```
+
+## Example
+
+```
+curl -X POST localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "Is AAPL cheap, and how is the trend?", "horizon": "long"}'
+```
+
+Only `question` is required. In mock mode this returns (one of the two `trace` rows shown):
+
+```json
+{
+  "run_id": "348a93a45a13",
+  "question": "Is AAPL cheap, and how is the trend?",
+  "answer": "AAPL is in an uptrend: the 50-day average of $221.9 is above the 200-day average of $209.4, and RSI is 58.3. AAPL trades at 31.2x earnings against a peer median of 27.8x. The specialists disagree; over a long-term horizon the bearish view carries more weight.",
+  "tickers": ["AAPL"],
+  "portfolio": null,
+  "horizon": "long",
+  "plan": ["technical", "value"],
+  "plan_source": "keyword",
+  "draft_source": "plain",
+  "findings": [
+    {
+      "agent": "technical",
+      "stance": "bullish",
+      "confidence": 0.7,
+      "summary": "AAPL is in an uptrend: the 50-day average of $221.9 is above the 200-day average of $209.4, and RSI is 58.3.",
+      "evidence": [2],
+      "risk_flags": [],
+      "would_change": "The 50-day average crossing below the 200-day average."
+    },
+    {
+      "agent": "value",
+      "stance": "bearish",
+      "confidence": 0.6,
+      "summary": "AAPL trades at 31.2x earnings against a peer median of 27.8x.",
+      "evidence": [1],
+      "risk_flags": [],
+      "would_change": "A P/E at or below the peer median."
+    }
+  ],
+  "resolution": {
+    "stance": "bearish",
+    "rule": 3,
+    "show_both_sides": false,
+    "trace": "long horizon: bullish 0.70 vs bearish 1.80",
+    "lean": null,
+    "votes": null
+  },
+  "dropped": [],
+  "trace": [
+    {
+      "id": 1,
+      "run_id": "348a93a45a13",
+      "tool": "value_snapshot",
+      "args": {"ticker": "AAPL"},
+      "output": {"ticker": "AAPL", "pe_ratio": 31.2, "peer_median_pe": 27.8, "revenue_growth": 0.062},
+      "ts": "2026-11-22T16:39:02Z",
+      "source": "mock",
+      "as_of_date": null,
+      "derived": true,
+      "status": "ok",
+      "error": null
+    }
+  ]
+}
+```
+
+Each finding's `evidence` lists the ids of the `trace` rows its numbers came from, which is the link the visible tool trace needs.
+
+A bad request (blank `question`, unknown `horizon`) returns 422. If the graph raises, the response is a 500 whose `detail` names only the error type; the full error is in the server log, because it can contain request URLs.
+
+## Not included yet
+
+These were left out of the first version on purpose. Each one waits on a decision.
+
+- **Listing or uploading portfolios.** `portfolio` takes the name of one already saved with `import_holdings`. Whether the API needs a list endpoint, a CSV upload endpoint, or neither depends on how the UI handles portfolios.
+- **Authentication.** Anyone who can reach the server can call `/ask`. The plan is to restrict access at the Cloud Run level when it is deployed, so do not put this on a public URL before then: every request spends the class OpenAI key.
+- **Rate limiting and a cap on output tokens.** Same reason, decided with deployment.
+- **Streaming.** `/ask` returns once the whole graph has finished. There are no partial results while specialists run.
+- **Conversation history.** Each request is one independent question with its own `run_id`.
