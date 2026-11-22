@@ -462,7 +462,7 @@
         "risk"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Rank holdings by their share of portfolio variance using the current weights and the covariance matrix.",
       "numbers": {
         "AAPL_variance_share": {
           "value": 0.5033645958322395,
@@ -487,7 +487,7 @@
         "risk"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Compare before and after. Halve AAPL and hold the proceeds as cash earning zero return.",
       "numbers": {
         "volatility": {
           "value": 0.20881985186645555,
@@ -508,6 +508,71 @@
           "value": 0.09383253070915609,
           "abs_tol": 0.001,
           "unit": "fraction"
+        },
+        "AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_AAPL_weight": {
+          "value": 0.2767212142020433,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_CASH_weight": {
+          "value": 0.2767212142020433,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95": {
+          "value": 0.019746446930927405,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95_usd": {
+          "value": 1245.9573408388137,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "beta": {
+          "value": 1.1063552741995193,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "post_trade_var_95": {
+          "value": 0.015990098929846493,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_var_95_usd": {
+          "value": 1008.9400494211036,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "post_trade_beta": {
+          "value": 0.9283069893100878,
+          "abs_tol": 0.1,
+          "unit": "multiple"
         }
       }
     },
@@ -517,7 +582,7 @@
         "risk"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Compare before and after. Reinvest all TSM sale proceeds in VTI at the latest prices.",
       "numbers": {
         "volatility": {
           "value": 0.20881985186645555,
@@ -538,6 +603,66 @@
           "value": 0.10415276314805522,
           "abs_tol": 0.001,
           "unit": "fraction"
+        },
+        "AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_TSM_weight": {
+          "value": 0.0,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_VTI_weight": {
+          "value": 0.44655757159591336,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95": {
+          "value": 0.019746446930927405,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95_usd": {
+          "value": 1245.9573408388137,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "beta": {
+          "value": 1.1063552741995193,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "post_trade_var_95": {
+          "value": 0.015365538956121107,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_var_95_usd": {
+          "value": 969.5316896903997,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "post_trade_beta": {
+          "value": 0.7952694912724451,
+          "abs_tol": 0.1,
+          "unit": "multiple"
         }
       }
     },
@@ -577,7 +702,7 @@
         "risk"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Report beta against Ken French Mkt\u2212RF and give the overlapping factor dates and observation count.",
       "numbers": {
         "beta": {
           "value": 1.1063552741995193,
@@ -637,7 +762,7 @@
         "risk"
       ],
       "conflict_rule": null,
-      "expected_behavior": null,
+      "expected_behavior": "Compare before and after. Fund the additional NVDA shares with new money at the latest price.",
       "numbers": {
         "volatility": {
           "value": 0.20881985186645555,
@@ -658,6 +783,71 @@
           "value": 0.12373396708584372,
           "abs_tol": 0.001,
           "unit": "fraction"
+        },
+        "AAPL_weight": {
+          "value": 0.5534424284040866,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "TSM_weight": {
+          "value": 0.27900338959100895,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "VTI_weight": {
+          "value": 0.16755418200490438,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_AAPL_weight": {
+          "value": 0.49605947588084937,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_NVDA_weight": {
+          "value": 0.1036836888142231,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_TSM_weight": {
+          "value": 0.25007528896654135,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_VTI_weight": {
+          "value": 0.15018154633838618,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95": {
+          "value": 0.019746446930927405,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "var_95_usd": {
+          "value": 1245.9573408388137,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "beta": {
+          "value": 1.1063552741995193,
+          "abs_tol": 0.1,
+          "unit": "multiple"
+        },
+        "post_trade_var_95": {
+          "value": 0.020676032829668307,
+          "abs_tol": 0.001,
+          "unit": "fraction"
+        },
+        "post_trade_var_95_usd": {
+          "value": 1455.5265243048502,
+          "abs_tol": 1.0,
+          "unit": "risk_USD"
+        },
+        "post_trade_beta": {
+          "value": 1.1749091367380848,
+          "abs_tol": 0.1,
+          "unit": "multiple"
         }
       }
     },

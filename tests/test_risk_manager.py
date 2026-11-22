@@ -140,6 +140,41 @@ def test_historical_risk_uses_overlapping_closes_and_logs_var(log, tmp_path, mon
     assert clean(finding.summary, log) == []
 
 
+@pytest.mark.parametrize(("question", "value", "ticker", "weight"), [
+    ("What happens to my risk if I trim my Apple position by half?", 500, "CASH", 0.2),
+    ("What if I sell all my TSM and buy VTI with the proceeds?", 500, "VTI", 0.6),
+    ("If I add 50 shares of NVDA, does my portfolio get riskier?", 1000, "NVDA", 0.5),
+])
+def test_trade_scenarios_recompute_risk_without_changing_holdings(
+    log, tmp_path, monkeypatch, fake_prices, question, value, ticker, weight
+):
+    from datalayer import factors
+    from datalayer.holdings import get_holdings
+
+    save(log, tmp_path, {"AAPL": 1, "TSM": 1, "VTI": 1})
+    fake_prices({"AAPL": 200, "TSM": 150, "VTI": 150, "NVDA": 10})
+    factor_days = DAYS[1:-1].append(DAYS[-1:])
+    factor_data = pd.DataFrame({"mkt_rf": [i / 100 for i in range(len(factor_days))],
+                                "rf": 0.001}, index=factor_days)
+    monkeypatch.setattr(factors, "get_factors", lambda **kwargs: factor_data)
+
+    finding = risk_manager(req(question), log)
+    before = log.for_run("r1")[-1]["output"]
+    after = before["post_trade"]
+    assert before["portfolio_value"] == 500
+    assert after["portfolio_value"] == value
+    assert {p["ticker"]: p["weight"] for p in after["positions"]}[ticker] == weight
+    assert "CASH" not in after["breaches"]
+    assert after["beta_days"] == len(factor_days)
+    assert after["beta"] == pytest.approx(before["beta"] * (0.8 if ticker == "CASH" else 1))
+    assert sum(after["variance_shares"].values()) == pytest.approx(1)
+    assert "Before the trade" in finding.summary and "After the trade" in finding.summary
+    assert clean(finding.summary, log) == []
+    assert {h["ticker"]: h["shares"] for h in get_holdings("demo", log)} == {
+        "AAPL": 1, "TSM": 1, "VTI": 1,
+    }
+
+
 def test_a_single_holding_is_the_whole_portfolio(log, tmp_path, fake_prices):
     save(log, tmp_path, {"AAPL": 3})
     fake_prices({"AAPL": 250.0})

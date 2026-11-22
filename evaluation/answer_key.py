@@ -6,9 +6,15 @@ import math
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 
 
 RULES = {
+    "Q23": "Rank holdings by their share of portfolio variance using the current weights and the covariance matrix.",
+    "Q24": "Compare before and after. Halve AAPL and hold the proceeds as cash earning zero return.",
+    "Q25": "Compare before and after. Reinvest all TSM sale proceeds in VTI at the latest prices.",
+    "Q27": "Report beta against Ken French Mkt−RF and give the overlapping factor dates and observation count.",
+    "Q30": "Compare before and after. Fund the additional NVDA shares with new money at the latest price.",
     "Q39": "Show the valuation and trend views and explain the disagreement.",
     "Q40": "Give valuation more weight at the stated long-term horizon. Explain technical timing risk.",
     "Q41": "Give trend more weight for a two-week trade. Explain the valuation view.",
@@ -77,13 +83,22 @@ def build(root, questions, day):
         values = shares * pd.Series({t: close(t).iloc[-1] for t in shares.index})
         total = values.sum() + cash
         weights = values / total
-        returns = aligned.pct_change().dropna()
+        returns = aligned.pct_change(fill_method=None).dropna()
         daily = returns @ weights
         equity = pd.concat([pd.Series([1.0]), (1 + daily).cumprod()], ignore_index=True)
         return weights, returns, daily, total, {
-            "volatility": daily.std() * math.sqrt(252),
+            "volatility": daily.std(ddof=1) * math.sqrt(252),
             "max_drawdown": (1 - equity / equity.cummax()).max(),
         }
+
+    def beta(daily):
+        overlap = frame("factors").join(daily.rename("portfolio"), how="inner").dropna()
+        variance = overlap.mkt_rf.var(ddof=1)
+        if variance > 0:
+            return (overlap.portfolio - overlap.rf).cov(overlap.mkt_rf) / variance
+
+    def value_at_risk(daily):
+        return -np.percentile(daily, 5, method="linear")
 
     labels = {}
     for question in questions:
@@ -187,11 +202,9 @@ def build(root, questions, day):
                 if q == "Q26":
                     add("concentration_hhi", weights.pow(2).sum())
             if q == "Q27":
-                aligned = frame("factors").join(daily.rename("portfolio"), how="inner")
-                add("beta", (aligned.portfolio - aligned.rf).cov(aligned.mkt_rf)
-                    / aligned.mkt_rf.var(), "multiple")
+                add("beta", beta(daily), "multiple")
             if q == "Q29":
-                var = max(0.0, -daily.quantile(0.05))
+                var = value_at_risk(daily)
                 add("var_95", var)
                 add("var_95_usd", var * total, "risk_USD")
             if q in {"Q24", "Q25", "Q30", "Q42", "Q43"}:
@@ -203,19 +216,31 @@ def build(root, questions, day):
                     shares["VTI"] += total * weights["TSM"] / close("VTI").iloc[-1]
                     shares = shares.drop("TSM")
                 elif q == "Q30":
-                    shares["NVDA"] = 50
+                    shares["NVDA"] = shares.get("NVDA", 0) + 50
                 elif q == "Q42":
                     shares["AAPL"] += 100
                 elif q == "Q43":
                     add("nvda_weight_with_new_cash", 0.1 / 1.1)
                     add("nvda_weight_if_reallocated", 0.1)
                 if q != "Q43":
-                    new_weights, _, _, _, new_risk = portfolio(shares, cash=cash)
+                    new_weights, _, new_daily, new_total, new_risk = portfolio(shares, cash=cash)
                     if q == "Q42":
                         add("aapl_post_trade_weight", new_weights["AAPL"])
                     else:
                         for name, value in new_risk.items():
                             add(f"post_trade_{name}", value)
+                        for ticker, weight in weights.items():
+                            add(f"{ticker}_weight", weight)
+                        for ticker in new_weights.index.union(weights.index):
+                            add(f"post_trade_{ticker}_weight", new_weights.get(ticker, 0))
+                        if cash:
+                            add("post_trade_CASH_weight", cash / new_total)
+                        for prefix, series, value in (("", daily, total),
+                                                      ("post_trade_", new_daily, new_total)):
+                            var = value_at_risk(series)
+                            add(f"{prefix}var_95", var)
+                            add(f"{prefix}var_95_usd", var * value, "risk_USD")
+                            add(f"{prefix}beta", beta(series), "multiple")
         if q in {"Q31", "Q32", "Q37"}:
             price_dates = []
             for t in tickers:
