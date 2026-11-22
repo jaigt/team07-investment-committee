@@ -24,10 +24,14 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
 | Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
-| Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus growth figures, from SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
+| Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus margins, returns, leverage, growth and price multiples (EV/EBITDA, P/FCF, P/S) from Mosaic's valuation engine, on SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
 | Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI), annualized volatility, maximum drawdown, and historical 95% one-day Value at Risk. Uses saved holdings and live adjusted prices. The `--mock` path uses fixed numbers. |
-| Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
+| Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials`, `get_fundamentals` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
 | Evaluation | `evaluation/queries/questions_draft.csv` | Draft of 60 questions, 10 of them deliberate conflicts. |
+
+## Built on Mosaic
+
+This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier SEC-filings research agent. Two files are copied from it unchanged into `mosaic/`: the deterministic valuation engine (`engine.py`) and the XBRL tag taxonomy (`taxonomy.py`), with Mosaic's own engine tests in `tests/test_mosaic_engine.py`. The value analyst computes its ratios and multiples through that engine, and `datalayer/fundamentals.py` uses the taxonomy to pull the wider set of line items the engine needs. Everything else here (the agent graph, conflict rules, fact checker, data layer, tool log, technical and briefing agents, evaluation) is new.
 
 ## Setup
 
@@ -67,6 +71,7 @@ python -m pytest
 
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
+mosaic/        valuation engine and XBRL tag taxonomy, copied unchanged from Mosaic
 common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client)
 datalayer/     prices, earnings, edgar, rates, factors, holdings
 db/            schema.sql, init_db.py

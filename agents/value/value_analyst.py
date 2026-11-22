@@ -5,12 +5,17 @@
     compute_metrics(fin, closes) -> dict        # pure math, no I/O
 
 Python computes every number. Annual figures come from SEC filings
-(datalayer.edgar.get_financials), prices from yfinance (datalayer.prices).
+(datalayer.fundamentals), prices from yfinance (datalayer.prices).
 Everything in the Finding's summary is in the logged value_snapshot row.
+
+Built on Mosaic (mosaic/engine.py, copied unchanged): per-year margins, returns,
+leverage and free cash flow, growth trends, and the price multiples (EV/EBITDA,
+P/FCF, P/S, FCF yield) come from its engine. Added here: P/E against the
+company's own history and against peers, the view, the wording and the logging.
+Mosaic's DCF is computed by the engine but not reported.
 
 Known limits:
 - P/E uses the latest fiscal year's diluted EPS, not trailing twelve months.
-- Share count is estimated as net income / diluted EPS (no shares tag in the data layer).
 - Historical closes are dividend-adjusted, so past P/Es of dividend payers read slightly low.
 - Peers come from data/peer_groups.json, a hand-written list.
 """
@@ -25,8 +30,9 @@ import pandas as pd
 
 from common import sqlite_log
 from common.contract import Finding, Request
-from datalayer.edgar import get_financials
+from datalayer.fundamentals import get_fundamentals
 from datalayer.prices import DataUnavailable, get_prices
+from mosaic import engine
 
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
@@ -42,27 +48,29 @@ def _clean(x):
     return None if x is None or pd.isna(x) else float(x)
 
 
-def compute_metrics(fin: pd.DataFrame, closes: pd.Series) -> dict:
-    """fin: one row per fiscal year end, oldest first (get_financials). closes: daily closes."""
+def compute_metrics(fin: dict, closes: pd.Series) -> dict:
+    """fin: Mosaic's financials shape (get_fundamentals). closes: daily closes."""
     closes = closes.dropna().sort_index()
+    pivot = engine.by_period(fin)
+    m = engine.compute_metrics(fin)
     years = []
-    for end, row in fin.iterrows():
-        r = {k: _clean(v) for k, v in row.items()}
+    for end in sorted(pivot):
+        p, pp = pivot[end], m["per_period"][end]
         prev = years[-1] if years else {}
-        fcf = r["operating_cash_flow"] - r["capex"] if None not in (r["operating_cash_flow"], r["capex"]) else None
-        eps = r["eps_diluted"]
-        close = _clean(closes.asof(end)) if len(closes) and end >= closes.index[0] else None
+        eps = p.get("eps_diluted")
+        ts = pd.Timestamp(end)
+        close = _clean(closes.asof(ts)) if len(closes) and ts >= closes.index[0] else None
         years.append({
-            "fiscal_year_end": end.strftime("%Y-%m-%d"),
-            "revenue": r["revenue"], "net_income": r["net_income"], "eps_diluted": eps,
-            "free_cash_flow": fcf,
-            "net_margin": _div(r["net_income"], r["revenue"]),
-            "operating_margin": _div(r["operating_income"], r["revenue"]),
-            "roe": _div(r["net_income"], r["equity"]),
-            "capex_coverage": _div(r["operating_cash_flow"], r["capex"]),
-            "revenue_growth": _growth(r["revenue"], prev.get("revenue")),
-            "net_income_growth": _growth(r["net_income"], prev.get("net_income")),
-            "fcf_growth": _growth(fcf, prev.get("free_cash_flow")),
+            "fiscal_year_end": end,
+            "revenue": p.get("revenue"), "net_income": p.get("net_income"), "eps_diluted": eps,
+            "free_cash_flow": pp["fcf"],
+            "net_margin": pp["net_margin"], "operating_margin": pp["operating_margin"],
+            "roe": pp["roe"], "roic": pp["roic_approx"],
+            "net_debt": pp["net_debt"], "net_debt_to_ebitda": pp["net_debt_to_ebitda"],
+            "capex_coverage": _div(p.get("operating_cash_flow"), p.get("capex")),
+            "revenue_growth": _growth(p.get("revenue"), prev.get("revenue")),
+            "net_income_growth": _growth(p.get("net_income"), prev.get("net_income")),
+            "fcf_growth": _growth(pp["fcf"], prev.get("free_cash_flow")),
             "close": close,
             "pe": close / eps if close and eps and eps > 0 else None,
         })
@@ -71,8 +79,14 @@ def compute_metrics(fin: pd.DataFrame, closes: pd.Series) -> dict:
     price = float(closes.iloc[-1])
     eps = last["eps_diluted"]
     pe = price / eps if eps and eps > 0 else None
-    shares = _div(last["net_income"], eps) if eps else None
-    market_cap = price * shares if shares and shares > 0 else None
+    latest = pivot[last["fiscal_year_end"]]
+    shares = latest.get("shares_outstanding") or latest.get("shares_diluted")
+    shares_estimated = not shares
+    if shares_estimated:      # no share count tagged: back it out of net income and diluted EPS
+        est = _div(last["net_income"], eps) if eps else None
+        shares = est if est and est > 0 else None
+    multiples = dict(engine.compute_valuation(fin, price=price, shares_outstanding=shares)["multiples"])
+    multiples.pop("pe", None)   # ours is price / diluted EPS, so the history and peer P/Es use one definition
     past_pes = [y["pe"] for y in years if y["pe"] is not None]
     pe_median = statistics.median(past_pes) if len(past_pes) >= 2 else None
     prior_growth = years[-2]["revenue_growth"] if len(years) > 1 else None
@@ -94,8 +108,14 @@ def compute_metrics(fin: pd.DataFrame, closes: pd.Series) -> dict:
         "pe_history_median": pe_median,
         "pe_history_years": len(past_pes),
         "pe_vs_history": pe / pe_median - 1 if pe and pe_median else None,
-        "market_cap": market_cap,
-        "fcf_yield": _div(last["free_cash_flow"], market_cap),
+        "shares": shares, "shares_estimated": shares_estimated,
+        "market_cap": multiples.get("market_cap"),
+        "enterprise_value": multiples.get("enterprise_value"),
+        "ev_ebitda": multiples.get("ev_ebitda"),
+        "p_fcf": multiples.get("p_fcf"),
+        "p_s": multiples.get("p_s"),
+        "fcf_yield": multiples.get("fcf_yield"),
+        "revenue_cagr": m["trends"].get("revenue_cagr"),
         "revenue_growth_change": _sub(last["revenue_growth"], prior_growth),
         "net_margin_change": _sub(last["net_margin"], first["net_margin"]) if len(years) > 1 else None,
         "margin_span_years": len(years) - 1,
@@ -127,18 +147,18 @@ def peers_of(ticker: str) -> list[str]:
 
 def _peer_pe(ticker: str, log) -> float | None:
     try:
-        fin = get_financials(ticker, years=1, log=log)
+        fin = get_fundamentals(ticker, years=1, log=log)
         closes = get_prices(ticker, period="1mo", log=log)["Close"]
     except DataUnavailable:
         return None
-    eps = _clean(fin["eps_diluted"].iloc[-1])
+    eps = (fin["metrics"].get("eps_diluted") or [{}])[0].get("value")
     return float(closes.dropna().iloc[-1]) / eps if eps and eps > 0 else None
 
 
 def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:
     """Compute and log one ticker's valuation. Raises DataUnavailable (already logged by the data layer)."""
     sqlite_log.use_run(run_id)   # the data layer logs under the current run, not an explicit run_id
-    fin = get_financials(ticker, years=5, log=log)
+    fin = get_fundamentals(ticker, years=5, log=log)
     closes = get_prices(ticker, period="5y", log=log)["Close"]
     out = {"ticker": ticker, **compute_metrics(fin, closes)}
 
@@ -238,6 +258,17 @@ def summarize(s: dict) -> str:
         if last["capex_coverage"] is not None:
             f += f", and operating cash flow covers capital spending {_r(last['capex_coverage'], 1)} times"
         out.append(f + ".")
+    mult = [f"{_r(s[k], 1)}x {label}" for k, label in (("ev_ebitda", "EV/EBITDA"), ("p_fcf", "free cash flow"), ("p_s", "sales"))
+            if s[k] is not None and s[k] > 0]
+    if mult:
+        out.append(f"On other multiples it trades at {', '.join(mult)}.")
+    if last["roic"] is not None:
+        out.append(f"Return on invested capital is about {_signed_pct(last['roic'])}.")
+    if last["net_debt"] is not None:
+        if last["net_debt"] <= 0:
+            out.append("It holds more cash than debt.")
+        elif last["net_debt_to_ebitda"] is not None and last["net_debt_to_ebitda"] > 0:
+            out.append(f"Net debt is {_r(last['net_debt_to_ebitda'], 1)} times EBITDA.")
     out.append(f"It passes {s['quality_passed']} of {s['quality_checks']} quality checks "
                f"(profitable, positive free cash flow, return on equity, revenue growth, margin trend).")
     return " ".join(out)
@@ -277,6 +308,6 @@ def value_analyst(req: Request, log) -> Finding:
 def _evidence(log, run_id: str, snaps: list[dict]) -> list[int]:
     """This run's rows for the tickers we touched: the snapshots plus the data pulls behind them."""
     ours = {t for s in snaps for t in [s["ticker"], *s["peers"]]}
-    tools = {"value_snapshot", "get_financials", "financial_ratios", "get_prices", "price_return"}
+    tools = {"value_snapshot", "get_fundamentals", "get_prices", "price_return"}
     return [r["id"] for r in log.for_run(run_id)
             if r["tool"] in tools and r["status"] == "ok" and r["args"].get("ticker") in ours]

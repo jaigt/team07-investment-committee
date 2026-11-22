@@ -1,0 +1,59 @@
+"""get_fundamentals: annual SEC figures for every line item in Mosaic's taxonomy.
+
+Returns the shape Mosaic's valuation engine reads:
+    {"ticker": "AAPL", "metrics": {"revenue": [{"period_end": "2025-09-27", "value": ...}, ...], ...}}
+with each series newest first. Real dollars; per-share items in dollars per share;
+share counts in shares. US-GAAP filers only, like get_financials.
+
+It reuses edgar.py's fetch, cache and annual-period selection; only the list of
+XBRL tags is wider (mosaic/taxonomy.py). Every call is logged.
+"""
+from __future__ import annotations
+
+from common.sqlite_log import SqliteToolLog
+from datalayer import edgar
+from datalayer.prices import DataUnavailable
+from mosaic.taxonomy import BALANCE, PER_SHARE_KEYS, SHARE_COUNT_KEYS, TAXONOMY
+
+
+def _unit(key: str) -> str:
+    return "USD/shares" if key in PER_SHARE_KEYS else "shares" if key in SHARE_COUNT_KEYS else "USD"
+
+
+def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = None,
+                     cache_dir: str = edgar.CACHE_DIR) -> dict:
+    log = log or SqliteToolLog()
+    args = {"ticker": ticker, "years": years}
+    fail = edgar._failer(log, "get_fundamentals", args)
+    try:
+        cik = edgar.get_cik(ticker, cache_dir)
+        facts = edgar._sec_json(edgar.FACTS_URL.format(cik=cik), f"sec_facts_{cik}", cache_dir)
+    except DataUnavailable as e:
+        fail(str(e))
+    except Exception as e:
+        fail(f"{type(e).__name__}: {e}")
+
+    gaap = facts.get("facts", {}).get("us-gaap")
+    if not gaap:
+        fail(f"No US-GAAP facts for {ticker} (IFRS / foreign filers are not supported yet)")
+
+    series, tags = {}, {}
+    for key, (statement, concepts) in TAXONOMY.items():
+        tag, values = edgar._annual(gaap, concepts, _unit(key), flow=statement != BALANCE)
+        if values:
+            series[key], tags[key] = values, tag
+
+    anchor = sorted(set(series.get("revenue", {})) | set(series.get("net_income", {})))
+    if not anchor:
+        fail(f"No annual revenue or net income found for {ticker}")
+    ends = anchor[-years:]
+
+    by_year = {e: {k: v[e] for k, v in series.items() if e in v} for e in ends}
+    log.record("get_fundamentals", args,
+               {"ticker": ticker, "cik": cik, "fiscal_year_end": ends[-1],
+                "by_fiscal_year": by_year, "concepts_used": tags},
+               source="sec_edgar", as_of_date=ends[-1])
+    return {"ticker": ticker,
+            "metrics": {k: [{"period_end": e, "value": v[e], "source_concept": tags[k]}
+                            for e in reversed(ends) if e in v]
+                        for k, v in series.items() if any(e in v for e in ends)}}

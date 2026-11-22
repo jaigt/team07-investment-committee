@@ -7,20 +7,27 @@ import factcheck
 import lead_graph
 import value_analyst as va
 from common.contract import Request
-from common.sqlite_log import SqliteToolLog
+from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
 CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
-        "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted"}
+        "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted",
+        "shares_out": "CommonStockSharesOutstanding", "ltd": "LongTermDebtNoncurrent",
+        "std": "LongTermDebtCurrent", "cash": "CashAndCashEquivalentsAtCarryingValue",
+        "da": "DepreciationDepletionAndAmortization", "tax": "IncomeTaxExpenseBenefit",
+        "pretax": "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"}
+INSTANT = {"equity", "shares_out", "ltd", "std", "cash"}
+UNITS = {"eps": "USD/shares", "shares_out": "shares"}
 # fiscal year -> figures (calendar fiscal years)
 FIN = {
     "AAA": {2022: dict(revenue=800, net_income=80, eps=4.0),
             2023: dict(revenue=900, net_income=100, eps=4.5),
             2024: dict(revenue=1000, net_income=120, eps=5.0, ocf=250, capex=100),
             2025: dict(revenue=1200, net_income=150, eps=5.0, ocf=300, capex=100,
-                       operating_income=240, equity=1000)},
+                       operating_income=240, equity=1000, shares_out=30, ltd=500, std=100, cash=200,
+                       da=60, pretax=200, tax=50)},
     "BBB": {2025: dict(revenue=500, net_income=50, eps=10.0)},
     "CCC": {2025: dict(revenue=500, net_income=50, eps=5.0)},
     "DDD": {2025: dict(revenue=500, net_income=50, eps=2.5)},
@@ -37,9 +44,9 @@ def _facts(ticker):
     for year, vals in FIN[ticker].items():
         for name, v in vals.items():
             e = {"end": f"{year}-12-31", "val": v, "form": "10-K", "filed": f"{year + 1}-02-01"}
-            if name != "equity":
+            if name not in INSTANT:
                 e["start"] = f"{year}-01-01"
-            unit = "USD/shares" if name == "eps" else "USD"
+            unit = UNITS.get(name, "USD")
             gaap.setdefault(TAGS[name], {"units": {unit: []}})["units"][unit].append(e)
     return {"facts": {"us-gaap": gaap}}
 
@@ -94,6 +101,41 @@ def test_metrics_match_a_hand_computation(log):
     assert (s["quality_passed"], s["quality_checks"]) == (5, 5)
 
 
+def test_mosaic_engine_multiples_match_a_hand_computation(log):
+    s = va.value_snapshot("AAA", log, "r1")
+    assert (s["shares"], s["shares_estimated"]) == (30.0, False)   # tagged share count, not the EPS estimate
+    assert s["enterprise_value"] == pytest.approx(4000.0)          # 3600 + net debt (500 + 100 - 200)
+    assert s["ev_ebitda"] == pytest.approx(4000 / 300)             # EBITDA = 240 + 60
+    assert s["p_fcf"] == pytest.approx(18.0)
+    assert s["p_s"] == pytest.approx(3.0)
+    assert s["latest"]["net_debt_to_ebitda"] == pytest.approx(400 / 300)
+    assert s["latest"]["roic"] == pytest.approx(240 * 0.75 / 1400)  # NOPAT / (equity + net debt)
+    assert s["revenue_cagr"] == pytest.approx((1200 / 800) ** (1 / 3) - 1)
+    f = va.value_analyst(Request("Is AAA cheap?", "r2", tickers=["AAA"]), log)
+    assert "13.3x EV/EBITDA, 18.0x free cash flow, 3.0x sales" in f.summary
+    assert "Return on invested capital is about 12.9%." in f.summary
+    assert "Net debt is 1.3 times EBITDA." in f.summary
+
+
+def test_share_count_is_estimated_only_when_untagged(log):
+    s = va.value_snapshot("BBB", log, "r1", with_peers=False)       # fixture has no shares tag for BBB
+    assert s["shares_estimated"] is True and s["shares"] == pytest.approx(50 / 10.0)
+    assert s["ev_ebitda"] is None and s["latest"]["net_debt"] is None   # no debt or EBITDA inputs: no figure
+
+
+def test_get_fundamentals_shape_and_log(log):
+    from datalayer.fundamentals import get_fundamentals
+    rid = new_run()
+    fin = get_fundamentals("AAA", years=2, log=log)
+    assert [r["period_end"] for r in fin["metrics"]["revenue"]] == ["2025-12-31", "2024-12-31"]   # newest first
+    assert fin["metrics"]["long_term_debt"] == [{"period_end": "2025-12-31", "value": 500.0,
+                                                 "source_concept": "LongTermDebtNoncurrent"}]
+    row = log.for_run(rid)[-1]
+    assert row["tool"] == "get_fundamentals" and row["source"] == "sec_edgar" and row["derived"] is False
+    assert row["output"]["by_fiscal_year"]["2025-12-31"]["cash_and_equivalents"] == 200.0
+    assert row["output"]["concepts_used"]["revenue"] == "Revenues"
+
+
 def test_finding_is_bearish_when_pricier_than_history_and_peers(log):
     f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
     assert (f.stance, f.confidence) == ("bearish", 0.8)
@@ -105,8 +147,7 @@ def test_every_number_in_the_summary_is_logged_under_the_run(log):
     rows = log.for_run("r1")
     res = factcheck.check(f.summary, rows, "r1")
     assert res.dropped == [] and len(res.verified) >= 12
-    assert {r["tool"] for r in rows} == {"get_financials", "financial_ratios", "get_prices",
-                                         "price_return", "value_snapshot"}
+    assert {r["tool"] for r in rows} == {"get_fundamentals", "get_prices", "price_return", "value_snapshot"}
     snap = [r for r in rows if r["tool"] == "value_snapshot"]
     assert len(snap) == 1 and snap[0]["derived"] is True and snap[0]["id"] in f.evidence
     assert set(f.evidence) <= {r["id"] for r in rows}
