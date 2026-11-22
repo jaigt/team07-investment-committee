@@ -21,7 +21,7 @@ def test_ask_returns_the_answer_with_its_trace(client):
     r = client.post("/ask", json={"question": "Is AAPL cheap, and how is the trend?"})
     assert r.status_code == 200
     body = r.json()
-    assert body["plan"] == ["technical", "value"] and body["tickers"] == ["AAPL"]
+    assert body["plan"] == ["value", "technical"] and body["tickers"] == ["AAPL"]   # the router's order, not sorted
     assert "31.2x" in body["answer"] and body["dropped"] == []
     assert [f["agent"] for f in body["findings"]] == ["technical", "value"]
     ids = {row["id"] for row in body["trace"]}

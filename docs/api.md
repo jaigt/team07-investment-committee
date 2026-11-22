@@ -41,7 +41,13 @@ curl -X POST localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "Is AAPL cheap, and how is the trend?", "horizon": "long"}'
 ```
 
-Only `question` is required. In mock mode this returns (one of the two `trace` rows shown):
+Only `question` is required. On a live server, a named `portfolio` has to be imported into the `DB_PATH` database before it is used; otherwise the risk and briefer findings say there are no holdings saved for it. For the demo portfolio:
+
+```
+python -c "from datalayer.holdings import import_holdings; import_holdings('data/sample_holdings.csv', 'demo')"
+```
+
+Mock mode needs no import. There, the example above returns (one of the two `trace` rows shown):
 
 ```json
 {
@@ -51,7 +57,7 @@ Only `question` is required. In mock mode this returns (one of the two `trace` r
   "tickers": ["AAPL"],
   "portfolio": null,
   "horizon": "long",
-  "plan": ["technical", "value"],
+  "plan": ["value", "technical"],
   "plan_source": "keyword",
   "draft_source": "plain",
   "findings": [
@@ -100,6 +106,8 @@ Only `question` is required. In mock mode this returns (one of the two `trace` r
   ]
 }
 ```
+
+`plan` is in the order the router chose the specialists. `findings` is sorted by agent name.
 
 Each finding's `evidence` lists the ids of the `trace` rows its numbers came from, which is the link the visible tool trace needs.
 
