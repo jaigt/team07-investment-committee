@@ -31,8 +31,9 @@ import pandas as pd
 from common import sqlite_log
 from common.contract import Finding, Request
 from datalayer.fundamentals import get_fundamentals
-from datalayer.prices import DataUnavailable, get_prices
+from datalayer.prices import DataUnavailable, get_prices, splits_in
 from mosaic import engine
+from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
@@ -46,6 +47,27 @@ def _div(a, b):
 
 def _clean(x):
     return None if x is None or pd.isna(x) else float(x)
+
+
+def split_adjust(fin: dict, splits: list[tuple[str, float]]) -> list[str]:
+    """Put per-share figures and share counts filed before a split on today's share basis, in place.
+
+    Prices from yfinance are already split-adjusted, but EDGAR keeps a figure as filed unless a
+    later 10-K repeats the year. NVDA's fiscal 2022 EPS is still 3.85 per pre-split share, which
+    read as a P/E of 6 instead of 59. Returns the fiscal year ends that were changed."""
+    changed = set()
+    for key, rows in fin["metrics"].items():
+        if key not in PER_SHARE_KEYS and key not in SHARE_COUNT_KEYS:
+            continue
+        for r in rows:
+            factor = 1.0
+            for day, ratio in splits:
+                if r.get("filed") and r["filed"] < day:
+                    factor *= ratio
+            if factor != 1.0:
+                r["value"] = r["value"] / factor if key in PER_SHARE_KEYS else r["value"] * factor
+                changed.add(r["period_end"])
+    return sorted(changed)
 
 
 def compute_metrics(fin: dict, closes: pd.Series) -> dict:
@@ -148,9 +170,11 @@ def peers_of(ticker: str) -> list[str]:
 def _peer_pe(ticker: str, log) -> float | None:
     try:
         fin = get_fundamentals(ticker, years=1, log=log)
-        closes = get_prices(ticker, period="1mo", log=log)["Close"]
+        prices = get_prices(ticker, period="1mo", log=log)
     except DataUnavailable:
         return None
+    split_adjust(fin, splits_in(prices))   # the 1mo window only catches a split in the last month
+    closes = prices["Close"]
     eps = (fin["metrics"].get("eps_diluted") or [{}])[0].get("value")
     return float(closes.dropna().iloc[-1]) / eps if eps and eps > 0 else None
 
@@ -159,8 +183,9 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
     """Compute and log one ticker's valuation. Raises DataUnavailable (already logged by the data layer)."""
     sqlite_log.use_run(run_id)   # the data layer logs under the current run, not an explicit run_id
     fin = get_fundamentals(ticker, years=5, log=log)
-    closes = get_prices(ticker, period="5y", log=log)["Close"]
-    out = {"ticker": ticker, **compute_metrics(fin, closes)}
+    prices = get_prices(ticker, period="5y", log=log)
+    adjusted = split_adjust(fin, splits_in(prices))
+    out = {"ticker": ticker, **compute_metrics(fin, prices["Close"]), "split_adjusted_years": adjusted}
 
     out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
     if with_peers:
