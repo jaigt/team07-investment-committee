@@ -15,7 +15,8 @@ def check(name, fn):
     try:
         print(f"[OK]   {name}: {fn()}")
     except Exception as e:
-        print(f"[FAIL] {name}: {type(e).__name__}: {e}")
+        detail = str(e).replace(FRED_KEY, "[redacted]") if FRED_KEY else str(e)
+        print(f"[FAIL] {name}: {type(e).__name__}: {detail}")
 
 
 def yf_prices():

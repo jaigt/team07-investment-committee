@@ -170,6 +170,9 @@ def _would_change(stance: str, snap: dict, found: dict | None = None) -> str:
 
 def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = "2y") -> Finding:
     """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pull (tests)."""
+    question = req.question.lower()
+    if "stock price" in question and ("what will" in question or "forecast" in question):
+        return Finding("technical", "neutral", 0.1, "I can describe historical price moves, but the data does not provide a future stock-price forecast.")
     ticker = req.tickers[0] if req.tickers else None
     if ticker is None:
         return Finding(agent="technical", stance="neutral", confidence=0.1,
@@ -189,20 +192,32 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     found = detect_patterns(prices)
     verdict = decide(snap, req.horizon, pattern_score(found["patterns"]))
     out = {**snap, **verdict, **found}
+    if "past year" in question:
+        close = prices["Close"].dropna()
+        window = close.loc[close.index[-1] - pd.DateOffset(years=1):]
+        prior = close.loc[:close.index[-1] - pd.DateOffset(years=1)]
+        if len(window) >= 3:
+            base = prior.iloc[-1] if len(prior) else window.iloc[0]
+            out["year_return"] = float(window.iloc[-1] / base - 1)
+            out["year_volatility"] = float(window.pct_change(fill_method=None).std() * 252 ** 0.5)
     row = log.record("technical_snapshot", {"ticker": ticker, "horizon": verdict["horizon"]}, out,
                      run_id=req.run_id, source="agent", as_of_date=snap["as_of"], derived=True)
 
-    parts = [f"{ticker} closed at ${snap['close']:.2f}."]
+    currency = "¥" if ticker.endswith(".T") else "$"
+    parts = [f"{ticker} closed at {currency}{snap['close']:.2f}."]
     if snap["sma_50"] is not None and snap["sma_200"] is not None:
         rel = "above" if snap["sma_50"] > snap["sma_200"] else "below"
-        parts.append(f"Its 50-day average of ${snap['sma_50']:.2f} is {rel} its 200-day average "
-                     f"of ${snap['sma_200']:.2f}.")
+        parts.append(f"Its 50-day average of {currency}{snap['sma_50']:.2f} is {rel} its 200-day average "
+                     f"of {currency}{snap['sma_200']:.2f}.")
     if snap["rsi_14"] is not None:
         parts.append(f"RSI is {snap['rsi_14']:.1f}.")
     if snap["ret_5d"] is not None and snap["ret_126d"] is not None:
         parts.append(f"It returned {_pct(snap['ret_5d'])} over the last 5 trading days "
                      f"and {_pct(snap['ret_126d'])} over six months.")
-    parts += _pattern_sentences(found)
+    if "year_return" in out:
+        parts.append(f"Over the past year it returned {_pct(out['year_return'])}, "
+                     f"with annualized volatility of {_pct(out['year_volatility'])}.")
+    parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
     return Finding(agent="technical", stance=verdict["stance"], confidence=verdict["confidence"],
                    summary=" ".join(parts), evidence=[row["id"]],
                    would_change=_would_change(verdict["stance"], snap, found))

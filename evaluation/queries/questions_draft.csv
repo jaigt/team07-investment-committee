@@ -33,10 +33,10 @@ Q31,What happened in the market over the past week?,briefing,SPY,,briefer,,Marke
 Q32,"What moved in my portfolio this week, and why?",briefing,AAPL;TSM;VTI,demo,briefer,,
 Q33,What has changed in my portfolio since I last looked?,briefing,AAPL;TSM;VTI,demo,briefer,,Needs an earlier saved briefing in the briefings table
 Q34,When does Apple report earnings next?,briefing,AAPL,,briefer,,Date may be a yfinance estimate; answer should say expected
-Q35,Has Apple filed any 8-Ks recently?,briefing,AAPL,,briefer,,EDGAR filings
-Q36,"What are interest rates doing, and why might that matter for my holdings?",briefing,AAPL;TSM;VTI,demo,briefer,,10-year yield from FRED
+Q35,Has Apple filed any 8-Ks in the last 14 days?,briefing,AAPL,,briefer,,EDGAR filing dates
+Q36,"What are interest rates doing, based on the 10-year Treasury yield versus five observations ago, and why might that matter for my holdings?",briefing,AAPL;TSM;VTI,demo,briefer,,10-year yield from FRED
 Q37,Give me a weekly briefing on Apple.,briefing,AAPL,,briefer,,
-Q38,Has Tesla had any major filings or earnings news in the last month?,briefing,TSLA,,briefer,,
+Q38,Has Tesla filed any 8-Ks in the last 30 days?,briefing,TSLA,,briefer,,
 Q39,"Is Crocs cheap, and should I worry about its recent drop?",conflict,CROX,,value;technical,4_show_both_sides,"Value and trend disagree; no horizon given, so show both sides"
 Q40,Nvidia looks overextended but its growth is strong. Would you add to it for the long term?,conflict,NVDA,,value;technical,3_horizon_sets_weights,Long-term horizon leans on value
 Q41,I want to trade Tesla over the next two weeks. Is it a good setup?,conflict,TSLA,,value;technical,3_horizon_sets_weights,Short-term horizon leans on trend

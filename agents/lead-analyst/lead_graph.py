@@ -37,12 +37,33 @@ from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
 
 _KEYWORDS = {
-    "value": r"cheap|expensive|valu|worth|overpriced|underpriced|p/e|earnings multiple",
-    "technical": r"trend|overextended|momentum|rsi|moving average|overbought|oversold|chart",
-    "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if",
-    "briefer": r"what happened|brief|moved|news|this week|today",
+    # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
+    "value": (r"cheap|expensive|valu(?!e at risk)|worth|overpriced|underpriced|p/e|earnings multiple"
+              r"|revenue|net income|growth|margin|cash flow|profitab|capital spending|capex|dividend|market share"),
+    "technical": (r"trend|overextended|momentum|\brsi\b|moving average|overbought|oversold|chart"
+                  r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
+    "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if|how much (?:could|can|might) i lose",
+    "briefer": (r"what happened|brief|moved|news|this week|today"
+                r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
 }
+# "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
+# Without this the word "portfolio" would also send them to the risk specialist.
+_CHANGES = (r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
+            r"|what moved in my portfolio|what happened in my portfolio")
 _NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "Q"}
+_COMPANY_TICKERS = {
+    "Apple": "AAPL", "Microsoft": "MSFT", "Amazon": "AMZN", "Google": "GOOGL",
+    "Nvidia": "NVDA", "Costco": "COST", "Coca-Cola": "KO", "PepsiCo": "PEP",
+    "Johnson & Johnson": "JNJ", "Crocs": "CROX", "Walmart": "WMT", "Exxon": "XOM",
+    "Tesla": "TSLA", "Netflix": "NFLX", "JPMorgan": "JPM", "TSMC": "TSM",
+    "Toyota": "7203.T", "Shake Shack": "SHAK",
+}
+_SECURITY_NAMES = re.compile(
+    r"(?<![\w.])(?:(?i:"
+    + "|".join(map(re.escape, _COMPANY_TICKERS))
+    + r")|[0-9]{4}\.T|[A-Z]{1,5})\b"
+)
+_ALIASES = {name.lower(): ticker for name, ticker in _COMPANY_TICKERS.items()}
 
 
 class State(TypedDict, total=False):
@@ -61,7 +82,9 @@ class State(TypedDict, total=False):
 
 def extract_tickers(question: str) -> list[str]:
     seen = []
-    for t in re.findall(r"\b[A-Z]{1,5}\b", question):
+    question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
+    for name in _SECURITY_NAMES.findall(question):
+        t = _ALIASES.get(name.lower(), name)
         if t not in _NOT_TICKERS and t not in seen:
             seen.append(t)
     return seen
@@ -69,6 +92,10 @@ def extract_tickers(question: str) -> list[str]:
 
 def keyword_router(req: Request) -> list[str]:
     q = req.question.lower()
+    if re.search(_CHANGES, q):
+        return ["briefer"]
+    if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
+        return ["technical"]
     plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
     if not plan and req.tickers:
         plan = ["value", "technical"]

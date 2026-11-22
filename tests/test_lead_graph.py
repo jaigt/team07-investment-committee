@@ -151,9 +151,74 @@ def test_default_registry_uses_the_real_value_and_technical_analysts():
     from specialists import SPECIALISTS, STUBS
     assert SPECIALISTS["value"].__module__ == "value_analyst"
     assert SPECIALISTS["technical"].__module__ == "technical"
+    assert SPECIALISTS["risk"].__module__ == "risk_manager"     # the live graph no longer uses the fixed-number stub
     assert set(SPECIALISTS) == set(STUBS) == set(llm_steps_agents())
 
 
 def llm_steps_agents():
     import llm_steps
     return llm_steps.AGENTS
+
+
+@pytest.mark.parametrize("q", [
+    "What has changed in my portfolio since I last looked?",
+    "What changed since we last spoke about my holdings?",
+    "Anything new since I last looked?",
+])
+def test_what_changed_questions_go_to_the_briefer_alone(ask, q):
+    assert sorted(ask(q)["plan"]) == ["briefer"]          # not also risk, even though "portfolio" is a risk word
+
+
+def test_what_changed_end_to_end_with_a_named_portfolio(ask):
+    from specialists import market_briefer
+    graph = lead_graph.build_graph({"briefer": market_briefer})        # the real briefer, mock market data
+    q = "What has changed in my portfolio since I last looked?"
+    first = ask(q, graph=graph, portfolio="demo")
+    assert first["request"].portfolio == "demo" and first["plan"] == ["briefer"]
+    assert "no earlier briefing" in first["answer"] and first["dropped"] == []
+    second = ask(q, graph=graph, portfolio="demo")                      # the first look was saved
+    assert "nothing newer to compare" in second["answer"] and second["dropped"] == []
+
+
+# ---- briefer questions the keyword router used to miss (Q32, Q34, Q35, Q36) ----
+@pytest.mark.parametrize("question, plan", [
+    ("What moved in my portfolio this week, and why?", ["briefer"]),     # was briefer + risk
+    ("When does Apple report earnings next?", ["briefer"]),
+    ("Has Apple filed any 8-Ks recently?", ["briefer"]),
+    ("What are interest rates doing, and why might that matter for my holdings?", ["briefer"]),
+])
+def test_keyword_router_sends_briefing_questions_to_the_briefer(question, plan):
+    assert sorted(lead_graph.keyword_router(Request(question=question, run_id="r"))) == plan
+
+
+@pytest.mark.parametrize("question", [
+    "What is Costco's dividend yield?",                        # a value question: 'yield' alone is not a briefing
+    "Is Amazon cheap, and what do analysts expect for its earnings?",
+    "How diversified is my portfolio?",
+])
+def test_the_new_briefer_words_do_not_capture_other_questions(question):
+    assert "briefer" not in lead_graph.keyword_router(Request(question=question, run_id="r"))
+
+
+# ---- single-specialist questions the keyword router used to send to value + technical, or to the wrong one ----
+@pytest.mark.parametrize("question, tickers, plan", [
+    ("How fast did Microsoft's revenue and net income grow in its last fiscal year?", ["MSFT"], ["value"]),
+    ("Is Coca-Cola's free cash flow growing?", ["KO"], ["value"]),
+    ("Does Exxon generate enough cash to cover its capital spending?", ["XOM"], ["value"]),
+    ("What is Costco's dividend yield?", ["COST"], ["value"]),
+    ("Is Google trading closer to its 52-week high or its 52-week low?", ["GOOGL"], ["technical"]),
+    ("Has the S&P 500 ETF (SPY) had a golden cross or a death cross recently?", ["SPY"], ["technical"]),
+    ("What will Apple's stock price be next month?", ["AAPL"], ["technical"]),
+    ("How diversified is my portfolio?", [], ["risk"]),                             # 'rsi' is inside 'diversified'
+    ("What is the 95% one-day value at risk of my portfolio?", [], ["risk"]),       # 'value at risk' is not valuation
+    ("Is Crocs cheap, and should I worry about its recent drop?", ["CROX"], ["technical", "value"]),
+])
+def test_keyword_router_picks_the_expected_specialists(question, tickers, plan):
+    req = Request(question=question, run_id="r", tickers=tickers)
+    assert sorted(lead_graph.keyword_router(req)) == plan
+
+
+def test_keyword_router_still_reads_rsi_and_valued_as_words():
+    route = lambda q: sorted(lead_graph.keyword_router(Request(question=q, run_id="r")))
+    assert route("What is Microsoft's RSI?") == ["technical"]
+    assert route("Is Apple reasonably valued?") == ["value"]
