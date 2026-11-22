@@ -140,7 +140,8 @@ class AskResponse(BaseModel):
     tickers: list[str] = Field(description="Tickers the graph worked with.")
     portfolio: str | None
     horizon: Horizon | None = Field(description="`null` when none was given or found in the question.")
-    plan: list[Agent] = Field(description="The specialists that were called. Empty when the question matched none.")
+    plan: list[Agent] = Field(description="The specialists that were called, in the order the router chose them. "
+                                         "Empty when the question matched none.")
     plan_source: str = Field(description="`llm` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     findings: list[FindingOut] = Field(description="One per specialist whose summary survived the fact check.")
@@ -210,7 +211,7 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             tickers=req.tickers,
             portfolio=req.portfolio,
             horizon=req.horizon,
-            plan=sorted(r["plan"]),
+            plan=r["plan"],
             plan_source=r["plan_source"],
             draft_source=r["draft_source"],
             findings=[FindingOut.model_validate(f) for f in sorted(r["checked"], key=lambda f: f.agent)],
