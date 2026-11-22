@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import re
 import sys
 from typing import Any, Literal
 
@@ -29,7 +30,7 @@ for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import lead_graph
 from common import llm
@@ -42,6 +43,31 @@ _DEV_ORIGINS = "http://localhost:5173,http://localhost:3000"
 Stance = Literal["bullish", "bearish", "neutral"]
 Horizon = Literal["short", "medium", "long"]
 Agent = Literal["value", "technical", "risk", "briefer"]
+
+# Error text written by the data layer and the LLM client is raw exception text. It can hold request URLs
+# (with query strings), file paths and key-shaped tokens, so the response models below strip those before
+# anything reaches the browser. The unredacted text stays in the tool log and the server log.
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_PATH = re.compile(r"(?<![\w.])(?:~|[A-Za-z]:)?(?:[/\\][\w.@+-]+){2,}[/\\]?")
+_TOKEN = re.compile(r"\b(?:sk|pk|key|token)[-_][\w-]{6,}|\b[A-Za-z0-9_-]{32,}\b", re.IGNORECASE)
+_LLM_FAILED = re.compile(r"^(\w+) \(llm failed: (?:([A-Za-z_]\w*): )?.*\)$", re.DOTALL)
+_MAX_ERROR = 200
+
+
+def redact(text: str) -> str:
+    """Remove URLs, file paths and key-shaped tokens from an error message, and cap its length."""
+    text = _URL.sub("[url]", text)
+    text = _PATH.sub("[path]", text)
+    text = _TOKEN.sub("[redacted]", text)
+    return text if len(text) <= _MAX_ERROR else text[:_MAX_ERROR].rstrip() + "..."
+
+
+def redact_source(text: str) -> str:
+    """'keyword (llm failed: RateLimitError: <anything>)' -> 'keyword (llm failed: RateLimitError)'."""
+    m = _LLM_FAILED.match(text)
+    if not m:
+        return text
+    return f"{m[1]} (llm failed: {m[2]})" if m[2] else f"{m[1]} (llm failed)"
 
 
 class AskRequest(BaseModel):
@@ -99,7 +125,12 @@ class TraceRow(BaseModel):
     as_of_date: str | None = Field(description="The date the data refers to, when the tool reports one.")
     derived: bool = Field(description="True for a number computed in Python from other rows.")
     status: Literal["ok", "error"]
-    error: str | None
+    error: str | None = Field(description="Why the call failed, with URLs, file paths and tokens removed.")
+
+    @field_validator("error")
+    @classmethod
+    def _redact_error(cls, v: str | None) -> str | None:
+        return None if v is None else redact(v)
 
 
 class AskResponse(BaseModel):
@@ -110,12 +141,17 @@ class AskResponse(BaseModel):
     portfolio: str | None
     horizon: Horizon | None = Field(description="`null` when none was given or found in the question.")
     plan: list[Agent] = Field(description="The specialists that were called. Empty when the question matched none.")
-    plan_source: str = Field(description="`llm` or `keyword`. If an LLM call failed, the reason follows in brackets.")
-    draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, the reason follows in brackets.")
+    plan_source: str = Field(description="`llm` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
+    draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     findings: list[FindingOut] = Field(description="One per specialist whose summary survived the fact check.")
     resolution: Resolution
     dropped: list[str] = Field(description="Sentences the fact checker removed because a number could not be traced.")
     trace: list[TraceRow] = Field(description="Every tool_log row written during this run, in order.")
+
+    @field_validator("plan_source", "draft_source")
+    @classmethod
+    def _redact_source(cls, v: str) -> str:
+        return redact_source(v)
 
 
 class Health(BaseModel):

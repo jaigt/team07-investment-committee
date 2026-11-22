@@ -90,3 +90,56 @@ def test_every_body_is_a_typed_schema(client):
 def test_the_response_matches_its_own_schema(client):
     body = client.post("/ask", json={"question": "How risky is my portfolio?", "portfolio": "demo"}).json()
     assert api.AskResponse.model_validate(body).model_dump() == body
+
+
+@pytest.mark.parametrize("raw, clean", [
+    ("HTTPError: 403 Client Error: Forbidden for url: https://api.example.test/v1/obs?series=DGS10&api_key=abc123",
+     "HTTPError: 403 Client Error: Forbidden for url: [url]"),
+    ("FileNotFoundError: [Errno 2] No such file: '/Users/someone/project/db/committee.db'",
+     "FileNotFoundError: [Errno 2] No such file: '[path]'"),
+    ("AuthenticationError: Incorrect API key provided: sk-proj-abcdefgh12345678", "AuthenticationError: Incorrect API key provided: [redacted]"),
+    ("No data returned for ticker BRK.B", "No data returned for ticker BRK.B"),
+    ("P/E is undefined: EPS was -0.42 on 2026-09-30", "P/E is undefined: EPS was -0.42 on 2026-09-30"),
+])
+def test_error_text_is_redacted(raw, clean):
+    assert api.redact(raw) == clean
+
+
+def test_long_error_text_is_capped():
+    assert len(api.redact("x " * 500)) <= 203
+
+
+@pytest.mark.parametrize("raw, clean", [
+    ("keyword (llm failed: RateLimitError: Error code: 429 - {'org': 'org-abc'} https://x.test/y)", "keyword (llm failed: RateLimitError)"),
+    ("plain (llm failed: OPENAI_API_KEY is not set)", "plain (llm failed)"),
+    ("plain (llm failed: reply was not JSON: Expecting value\nline 2)", "plain (llm failed)"),
+    ("plain (llm draft failed the fact check)", "plain (llm draft failed the fact check)"),
+    ("llm", "llm"), ("keyword", "keyword"),
+])
+def test_llm_failure_reasons_keep_only_the_error_type(raw, clean):
+    assert api.redact_source(raw) == clean
+
+
+def test_a_failed_tool_call_and_llm_call_reach_the_browser_redacted(tmp_path, monkeypatch):
+    from common.contract import Finding
+    from specialists import STUBS
+    monkeypatch.setenv("BRIEFER_DATA", "mock")
+    secret = "https://api.example.test/prices?apikey=SECRETVALUE"
+
+    def failing_value(req, log):
+        log.record("get_prices", {"ticker": "AAPL"}, None, run_id=req.run_id, status="error",
+                   error=f"HTTPError: 500 Server Error for url: {secret}")
+        return STUBS["value"](req, log)
+
+    real_run = lead_graph.run
+    def run(*a, **kw):
+        r = real_run(*a, **{**kw, "graph": lead_graph.build_graph({**STUBS, "value": failing_value})})
+        return {**r, "plan_source": f"keyword (llm failed: APIConnectionError: could not reach {secret})"}
+    monkeypatch.setattr(lead_graph, "run", run)
+
+    client = TestClient(api.create_app(mock=True, log=SqliteToolLog(str(tmp_path / "t.db"))))
+    r = client.post("/ask", json={"question": "Is AAPL cheap?"})
+    assert r.status_code == 200 and "SECRETVALUE" not in r.text and "example.test" not in r.text
+    body = r.json()
+    assert body["plan_source"] == "keyword (llm failed: APIConnectionError)"
+    assert [row["error"] for row in body["trace"] if row["status"] == "error"] == ["HTTPError: 500 Server Error for url: [url]"]
