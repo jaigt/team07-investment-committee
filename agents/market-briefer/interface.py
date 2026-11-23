@@ -43,7 +43,9 @@ def _live_market(req, log, holdings, tickers, ids):
     """Fetch market data and holdings from the data layer. Returns (market, holdings, text); `text`
     is a ready answer when we cannot go on, otherwise None."""
     import live_market
+    from datalayer.cache import as_of as data_as_of
     from datalayer.prices import DataUnavailable
+    from question_scope import scope_for
     use_run(req.run_id)                         # the data layer logs under this run
     if req.portfolio:
         holdings = holdings or live_market.holdings_from_db(req.portfolio, log)
@@ -52,10 +54,7 @@ def _live_market(req, log, holdings, tickers, ids):
         tickers = [h["ticker"] for h in holdings["holdings"]]
     before = {r["id"] for r in log.for_run(req.run_id)}
     try:
-        question = req.question or ""
-        extended_filings = re.search(r"\b(?:filings?|filed|8-Ks?)\b", question, re.IGNORECASE)
-        window = 30 if extended_filings and re.search(r"\b(?:30 days|last month)\b", question, re.IGNORECASE) else 14
-        market = live_market.build_market(tickers, log, filings_window_days=window)
+        market = live_market.build_market(tickers, log, scope=scope_for(req.question, data_as_of()))
     except DataUnavailable:
         return None, None, "I could not get market data right now, so I cannot brief you."
     ids.extend(r["id"] for r in log.for_run(req.run_id) if r["id"] not in before and r["status"] == "ok")

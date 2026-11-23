@@ -93,7 +93,7 @@ def test_build_market_has_the_shape_the_briefer_expects(log, monkeypatch):
     assert set(m["prices"]) == {"AAPL", "MSFT", "SPY", "QQQ"}
     assert m["rates"] == {"DGS10": [4.31, 4.33, 4.36, 4.34, 4.39]}            # fractions -> percent, the mock's unit
     assert m["earnings"] == {"AAPL": "2026-11-27"}                              # MSFT had none: absent, not guessed
-    assert m["filings_8k"] == [{"ticker": "MSFT", "date": "2026-11-17", "headline": None, "url": "u"}]
+    assert m["filings_8k"] == [{"ticker": "MSFT", "date": "2026-11-17", "form": "8-K", "headline": None, "url": "u"}]
 
 
 def test_a_ticker_without_prices_is_left_out_and_named(log):
@@ -205,3 +205,39 @@ def test_falling_yield_is_worded_as_lower(log):
     m["rates"]["DGS10"] = [4.39, 4.34]
     mkt = briefer.market_brief(m, log, "r1")
     assert "5 basis points lower compared with the previous observation" in briefer.render_market(mkt)
+
+
+# ---- question-driven scope -----------------------------------------------------------------------
+
+def test_a_longer_return_window_changes_the_price_period_and_is_reported(log, monkeypatch):
+    monkeypatch.setenv("EVALUATION_AS_OF", "2026-11-21")
+    periods = []
+    f = fake()
+    inner = f.get_prices
+    f.get_prices = lambda t, period, log_=None: (periods.append(period), inner(t, period, log_))[1]
+    from question_scope import Scope
+    m = live_market.build_market(["AAPL"], log, fetch=f, scope=Scope(return_days=60))
+    assert set(periods) == {"3mo"} and m["return_days"] == 60
+
+
+def test_the_filing_window_and_forms_come_from_the_scope(log, monkeypatch):
+    monkeypatch.setenv("EVALUATION_AS_OF", "2026-11-21")
+    seen = {}
+    f = fake()
+    inner = f.get_filings
+
+    def get_filings(t, forms=(), limit=10, log=None):
+        seen["forms"], seen["limit"] = tuple(forms), limit
+        return inner(t, forms=forms, limit=limit, log=log)
+    f.get_filings = get_filings
+    from question_scope import Scope
+    m = live_market.build_market(["MSFT"], log, fetch=f, scope=Scope(filing_days=200, forms=("10-K",)))
+    assert seen["forms"] == ("10-K",) and seen["limit"] == live_market.FILINGS_LIMIT
+    assert m["filing_forms"] == ["10-K"] and len(m["filings_8k"]) == 2    # both fall inside 200 days
+
+
+def test_default_scope_is_unchanged(log, monkeypatch):
+    monkeypatch.setenv("EVALUATION_AS_OF", "2026-11-21")
+    m = live_market.build_market(["MSFT"], log, fetch=fake())
+    assert m["return_days"] == 7 and m["earnings_window_days"] == 14 and m["filing_forms"] == ["8-K"]
+    assert [x["date"] for x in m["filings_8k"]] == ["2026-11-17"]

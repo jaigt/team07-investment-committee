@@ -37,25 +37,44 @@ def _log(log: SqliteToolLog, ids: list | None, *args, **kwargs) -> dict:
 
 
 def market_brief(market: dict, log: SqliteToolLog, run_id: str, ids: list | None = None) -> dict:
+    shown = ("SPY", *market.get("requested_indices", []))
     idx = {t: {"close": p[-1], "day_return": _ret(p[-1], p[-2]),
                "week_return": _week_return(market, t, p)}
-           for t, p in market["prices"].items() if t in ("SPY", "QQQ")}
+           for t, p in market["prices"].items() if t in shown}
     y = (market.get("rates") or {}).get("DGS10")
-    out = {"as_of": market["as_of"], "indices": idx, "intraday": bool(market.get("intraday"))}
+    out = {"as_of": market["as_of"], "indices": idx, "intraday": bool(market.get("intraday")),
+           "return_days": market.get("return_days", 7)}
     if y and len(y) >= 2:
         out["ten_year_yield"] = round(y[-1] / 100, 6)
         out["ten_year_change_bp"] = round((y[-1] - y[-2]) * 100)
     if y and len(y) >= 6:
         out["dgs10_change_5_observations"] = round((y[-1] - y[-6]) / 100, 6)
         out["ten_year_change_5_observations_bp"] = round((y[-1] - y[-6]) * 100)
+    changes = market.get("rate_changes") or {}
+    if "DGS10" in changes:
+        out["ten_year_change_over_period_bp"] = changes["DGS10"]["change_bp"]
+        out["ten_year_period_from"] = changes["DGS10"]["from"]
+    other = {}
+    for series, values in (market.get("rates") or {}).items():
+        if series != "DGS10" and values:
+            row = {"yield": round(values[-1] / 100, 6)}
+            if len(values) >= 6:
+                row["change_5_observations_bp"] = round((values[-1] - values[-6]) * 100)
+            if series in changes:
+                row["change_over_period_bp"] = changes[series]["change_bp"]
+                row["period_from"] = changes[series]["from"]
+            other[series] = row
+    if other:
+        out["other_yields"] = other
     _log(log, ids, "market_brief", {"as_of": market["as_of"]}, out, run_id=run_id,
          source=market.get("source", "mock"), as_of_date=market["as_of"], derived=True)
     return out
 
 
 def portfolio_brief(market: dict, holdings: dict, log: SqliteToolLog, run_id: str,
-                    earnings_window_days: int = 14, ids: list | None = None) -> dict:
+                    earnings_window_days: int | None = None, ids: list | None = None) -> dict:
     as_of = date.fromisoformat(market["as_of"])
+    earnings_window_days = earnings_window_days or market.get("earnings_window_days", 14)
     rows, total = [], 0.0
     for h in holdings["holdings"]:
         p = market["prices"][h["ticker"]]
@@ -73,7 +92,9 @@ def portfolio_brief(market: dict, holdings: dict, log: SqliteToolLog, run_id: st
                 if t in held and 0 <= (date.fromisoformat(d) - as_of).days <= earnings_window_days]
     out = {"as_of": market["as_of"], "portfolio_value": round(total, 2), "positions": rows,
            "biggest_mover": max(rows, key=lambda r: abs(r["day_return"]))["ticker"],
-           "upcoming_earnings": upcoming,
+           "upcoming_earnings": upcoming, "earnings_window_days": earnings_window_days,
+           "return_days": market.get("return_days", 7),
+           "filings_window_days": market.get("filings_window_days"),
            "filings_8k": [f for f in market["filings_8k"] if f["ticker"] in held]}
     _log(log, ids, "portfolio_brief", {"portfolio": holdings["portfolio"], "as_of": market["as_of"]}, out,
          run_id=run_id, source=market.get("source", "mock"), as_of_date=market["as_of"], derived=True)
@@ -97,27 +118,72 @@ def ticker_brief(market: dict, ticker: str, log: SqliteToolLog, run_id: str,
            "next_earnings": nxt,
            "days_to_earnings": (date.fromisoformat(nxt) - as_of).days if nxt else None,
            "filings_window_days": market.get("filings_window_days"),
+           "return_days": market.get("return_days", 7),
+           "filing_forms": market.get("filing_forms", ["8-K"]),
+           "filings_incomplete": ticker in market.get("filings_truncated", []),
            "filings_8k": [f for f in market["filings_8k"] if f["ticker"] == ticker]}
     _log(log, ids, "ticker_brief", args, out, run_id=run_id, source=market.get("source", "mock"),
          as_of_date=market["as_of"], derived=True)
     return out
 
 
+_FORM_LABEL = {"8-K": "8-K", "10-K": "10-K", "10-Q": "10-Q", "4": "Form 4", "DEF 14A": "proxy statement"}
+_YIELD_LABEL = {"DGS3MO": "3-month", "DGS2": "2-year", "DGS5": "5-year", "DGS10": "10-year", "DGS30": "30-year"}
+_INDEX_LABEL = {"DIA": "The Dow (DIA, an ETF tracking it)", "QQQ": "The Nasdaq-100 (QQQ, an ETF tracking it)",
+                "IWM": "The Russell 2000 (IWM, an ETF tracking it)", "VTI": "The total US market (VTI, an ETF tracking it)",
+                "^VIX": "The VIX"}
+
+
+def _over(days: int) -> str:
+    """'the week' for the default 7-day return, otherwise the days named in the question."""
+    return "the week" if days == 7 else f"the last {days} days"
+
+
+def _forms_text(forms: list | tuple) -> str:
+    names = [_FORM_LABEL.get(f, f) for f in forms]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _filed(f: dict, link: bool = True) -> str:
+    form = f.get("form", "8-K")
+    label = _FORM_LABEL.get(form, form)
+    link = f"[{label}]({f['url']})" if link and f.get("url") else label
+    return f"{'an' if label[0] in 'A8' else 'a'} {link}"
+
+
 def render_market(mkt: dict) -> str:
     s = []
+    days = mkt.get("return_days", 7)
     spy = mkt["indices"].get("SPY")
     if spy:
         s.append(f"SPY {'is at' if mkt.get('intraday') else 'closed at'} ${spy['close']} ({spy['day_return'] * 100:.2f}% on the day).")
         if spy["week_return"] is not None:
-            s.append(f"SPY moved {spy['week_return'] * 100:.2f}% over the week.")
+            s.append(f"SPY moved {spy['week_return'] * 100:.2f}% over {_over(days)}.")
+    for t, row in mkt["indices"].items():
+        if t == "SPY":
+            continue
+        line = f"{_INDEX_LABEL.get(t, t)} {'is at' if mkt.get('intraday') else 'closed at'} ${row['close']} ({row['day_return'] * 100:.2f}% on the day)"
+        if row["week_return"] is not None:
+            line += f" and moved {row['week_return'] * 100:.2f}% over {_over(days)}"
+        s.append(line + ".")
     if "ten_year_yield" in mkt:
         bp = mkt.get("ten_year_change_5_observations_bp", mkt["ten_year_change_bp"])
         comparison = ("five observations ago" if "ten_year_change_5_observations_bp" in mkt
                       else "the previous observation")
+        if "ten_year_change_over_period_bp" in mkt:
+            bp, comparison = mkt["ten_year_change_over_period_bp"], mkt["ten_year_period_from"]
         move = ("unchanged" if bp == 0 else
                 f"{abs(bp)} basis points {'higher' if bp > 0 else 'lower'}")
         move += f" compared with {comparison}"
         s.append(f"The 10-year yield is {mkt['ten_year_yield'] * 100:.2f}%, {move}.")
+    for series, row in (mkt.get("other_yields") or {}).items():
+        bp = row.get("change_over_period_bp", row.get("change_5_observations_bp"))
+        line = f"The {_YIELD_LABEL.get(series, series)} yield is {row['yield'] * 100:.2f}%"
+        if bp is not None:
+            comparison = row.get("period_from") or "five observations ago"
+            line += ", unchanged" if bp == 0 else f", {abs(bp)} basis points {'higher' if bp > 0 else 'lower'}"
+            line += f" compared with {comparison}"
+        s.append(line + ".")
     return " ".join(s) or "I have no market data to report."
 
 
@@ -132,11 +198,15 @@ def render_portfolio(pf: dict) -> str:
         timing = f"in its latest price data ({r['price_date']})" if "price_date" in r else "today"
         s.append(f"{r['ticker']} moved {r['day_return'] * 100:.2f}% {timing} and is {r['weight'] * 100:.2f}% of the portfolio.")
         if r["week_return"] is not None:
-            s.append(f"{r['ticker']} moved {r['week_return'] * 100:.2f}% over the week ending at its latest close.")
+            over = "the week ending at its latest close" if pf.get("return_days", 7) == 7 else _over(pf["return_days"])
+            s.append(f"{r['ticker']} moved {r['week_return'] * 100:.2f}% over {over}.")
     for e in pf["upcoming_earnings"]:
         s.append(f"{e['ticker']} reports earnings on {e['date']}.")
+    if pf.get("earnings_window_days", 14) != 14:
+        s.append(f"That covers earnings in the next {pf['earnings_window_days']} days"
+                 + ("." if pf["upcoming_earnings"] else "; none of your holdings report in that time."))
     for f in pf["filings_8k"]:
-        s.append(f"{f['ticker']} filed an 8-K on {f['date']}{_headline(f)}.")
+        s.append(f"{f['ticker']} filed {_filed(f, link=False)} on {f['date']}{_headline(f)}.")
     return " ".join(s)
 
 
@@ -144,16 +214,21 @@ def render_ticker(tb: dict) -> str:
     t = tb["ticker"]
     s = [f"{t} {'is at' if tb.get('intraday') else 'closed at'} ${tb['close']} and moved {tb['day_return'] * 100:.2f}% today."]
     if tb["week_return"] is not None:
-        s.append(f"{t} moved {tb['week_return'] * 100:.2f}% over the week.")
+        s.append(f"{t} moved {tb['week_return'] * 100:.2f}% over {_over(tb.get('return_days', 7))}.")
     s.append(f"{t} is expected to report earnings on {tb['next_earnings']}." if tb["next_earnings"]
              else f"No earnings date for {t} was found in the data.")
+    forms = tb.get("filing_forms", ["8-K"])
+    window = tb.get("filings_window_days")
     for f in tb["filings_8k"]:
-        form = f"[8-K]({f['url']})" if f.get("url") else "8-K"
-        s.append(f"{t} filed an {form} on {f['date']}{_headline(f)}.")
-    if not tb["filings_8k"]:
-        window = tb.get("filings_window_days")
+        s.append(f"{t} filed {_filed(f)} on {f['date']}{_headline(f)}.")
+    if tb["filings_8k"]:
+        if window is not None and (window != 14 or list(forms) != ["8-K"]):
+            s.append(f"That is every {_forms_text(forms)} filing found for {t} in the last {window} days.")
+    else:
         period = f" in the last {window} days" if window is not None else ""
-        s.append(f"No 8-K filings for {t} were found{period}.")
+        s.append(f"No {_forms_text(forms)} filings for {t} were found{period}.")
+    if tb.get("filings_incomplete"):
+        s.append(f"The list for {t} may be incomplete: only its 200 most recent filings of those forms were checked.")
     return " ".join(s)
 
 
