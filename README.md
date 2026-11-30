@@ -20,14 +20,14 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Part | Location | State |
 |---|---|---|
 | Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. |
-| Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. |
+| Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. The horizon is read from the question (`infer_horizon`). When rule 4 applies, the answer shows both sides and reports which way the confidence-weighted vote leans ("on balance", never a verdict). |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
-| Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
+| Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`, plus "what has changed since I last looked". Reads live prices, rates, 8-Ks, Form 4s and earnings dates with `BRIEFER_DATA=live` (what `ask.py`, the API and the evaluation set); the default `mock` reads `data/mock/`. Reads the time window, filing forms and series from the question. |
 | Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E against the company's own history and a peer median, plus margins, returns, leverage, growth and price multiples (EV/EBITDA, P/FCF, P/S) from Mosaic's valuation engine, on SEC annual financials and yfinance prices. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
 | Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI), annualized volatility, maximum drawdown, and historical 95% one-day Value at Risk. Uses saved holdings and live adjusted prices. The `--mock` path uses fixed numbers. |
 | Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials`, `get_fundamentals` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
-| Evaluation | `evaluation/queries/questions_draft.csv` | Draft of 60 questions, 10 of them deliberate conflicts. |
+| Evaluation | `evaluation/` | 60 questions (10 deliberate conflicts) with a dated answer key, a runner and a scorer. Baselines: one no-data chatbot call, and a fixed pipeline that runs every specialist. The scorer checks routing, numbers, untraceable claims and conflict handling; conflict handling is scored from the resolver's own decision (`resolution` in each run record) unless a reviewer's judgement overrides it. |
 
 ## Built on Mosaic
 
@@ -105,6 +105,15 @@ python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/
 python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl --questions $questions
 python -m evaluation.run chatbot $snapshot $key data/cache/evaluation/chatbot.jsonl --questions $questions
 python -m evaluation.score $key data/cache/evaluation/committee.jsonl data/cache/evaluation/committee_scores.json --judgements data/cache/evaluation/committee_review.json
+```
+
+The committee and fixed-pipeline run records include the resolver's `resolution`, so `evaluation.score` marks each conflict question pass or fail with no hand review (`conflict_source` is `auto`). Rule 2 passes when the final answer has no untraceable claim left. Add `"conflict_pass": true` or `false` for a question in the judgements file to override it (`manual`). The chatbot has no resolver, so its conflict questions stay unscored until reviewed by hand.
+
+The non-LLM baselines (linear regression, ridge, lasso, XGBoost and an LSTM) use only price features and predict whether a stock closes higher 5 trading days later. They are scored walk-forward (expanding training window, a buffer of trading days, then a test window) on non-overlapping samples, with a Wilson interval on accuracy and a bootstrap interval on the Sharpe ratio of a long-or-flat strategy, next to buy-and-hold. The LSTM needs `torch`; without it that row is reported as skipped.
+
+```
+python -m evaluation.ml_baselines AAPL MSFT --period 10y --buffer 63
+python -m evaluation.ml_baselines --csv closes.csv --models linear ridge lasso xgboost
 ```
 
 Set `OPENAI_API_KEY` for the chatbot baseline and LLM-enabled committee. Both default to the same `OPENAI_MODEL`. Set `LLM_DISABLED=1` for a deterministic committee smoke test and add `--ids Q13 Q28 Q35` for a small run. Each output path must be new. The fixed baseline invokes all four specialists through the same checker and resolver with deterministic drafting. The chatbot makes one call per question without data or tools.
