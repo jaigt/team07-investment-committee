@@ -64,10 +64,18 @@ NOT_PROVIDED = {
     "dividend yield": "The valuation data does not provide dividend yield.",
     "market share": "The valuation data does not provide market-share figures.",
 }
-# Anything else in the question the analyst can answer, so it also gets a valuation.
-_ANSWERABLE = re.compile(r"cheap|expensive|valu|worth|overpriced|underpriced|p/e|\bpe\b|multiple|earnings"
-                         r"|revenue|sales|growth|margin|cash flow|profit|return on|debt|compare|versus|\bvs\b"
-                         r"|peers?\b|\bbuy\b|fundamental")
+# Anything else in the question the analyst can answer, so it also gets a valuation: one group per
+# kind of statement the summary can make. Bare "income", "ratio" and "cash" are left out because
+# "dividend income", "payout ratio" and "cash dividend" are dividend questions.
+_ANSWERABLE = re.compile(
+    r"cheap|expensive|pricey|valu|worth|over-?priced|under-?priced|\bbuy\b|invest"            # the view
+    r"|p/e|\bpe\b|p/b|p/s|p/fcf|price[- ]to|multiple|ebitda|enterprise value|\bev\b"          # multiples
+    r"|earnings|\beps\b|trailing|\bttm\b|net income|operating income|profit|\bloss"           # earnings
+    r"|revenue|sales|growth|growing|margin"                                                   # growth, margins
+    r"|cash flow|\bfcf\b|capex|capital spending|capital expenditure"                          # cash flow
+    r"|\bbook\b|return on|\broe\b|\broic\b"                                                   # book value, returns
+    r"|debt|leverage|balance sheet|net cash|quality|fundamental|financials|health"            # balance sheet, checks
+    r"|compar|versus|\bvs\b|peers?\b|competitors?|rivals?")                                   # comparisons
 
 
 def _div(a, b):

@@ -350,6 +350,37 @@ def test_a_mixed_dividend_question_gets_the_valuation_and_the_decline(log):
     assert res.dropped == [] and len(res.verified) >= 12
 
 
+@pytest.mark.parametrize("question", [
+    "What are ABC price to book and dividend yield?",
+    "What is ABC's P/B and dividend yield?",
+    "What is ABC's book value and dividend yield?",
+    "What are ABC's return on equity and dividend yield?",
+    "What is ABC's ROIC and its dividend yield?",
+    "How much debt does ABC have, and what is its dividend yield?",
+    "What is ABC's free cash flow and dividend yield?",
+    "What is ABC's EV/EBITDA and dividend yield?",
+    "Does ABC pass your quality checks, and what is its dividend yield?",
+    "What is ABC's trailing P/E and dividend yield?",
+    "Which multiples does ABC trade at, and what is its dividend yield?",
+    "What is ABC's FCF and market share?",
+    "Is ABC losing market share and are its margins falling?",
+])
+def test_every_kind_of_answerable_statement_keeps_the_valuation(question):
+    declines, only_those = va.not_provided(question)
+    assert declines and not only_those
+
+
+@pytest.mark.parametrize("question", [
+    "What is Costco's dividend yield?",
+    "What is Nvidia's market share in AI chips?",
+    "What dividend yield and payout ratio does KO have?",
+    "How much dividend income would KO's dividend yield give me?",
+    "Is KO's dividend yield paid as a cash dividend?",
+])
+def test_dividend_or_market_share_only_questions_stay_declined(question):
+    assert va.not_provided(question)[1] is True
+
+
 def test_a_missing_figure_inside_a_valuation_question_keeps_the_valuation(log):
     f = va.value_analyst(Request("Does AAA's market share justify its valuation?", "r1", tickers=["AAA"]), log)
     assert "24.0x" in f.summary and f.summary.endswith("does not provide market-share figures.")
