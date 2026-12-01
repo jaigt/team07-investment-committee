@@ -39,7 +39,7 @@ from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
 MAX_PEERS = 4
-MAX_TICKERS = 2    # a question comparing companies gets at most this many snapshots
+MAX_TICKERS = 3    # a question comparing companies gets at most this many snapshots; the rest are named as left out
 
 # Figures the data layer does not have. A question about one of them gets this sentence and no figure.
 NOT_PROVIDED = {
@@ -325,7 +325,9 @@ def value_analyst(req: Request, log) -> Finding:
     declines, only_those = not_provided(req.question)
     if only_those:
         return Finding("value", "neutral", 0.0, " ".join(declines))
-    tickers = req.tickers[:MAX_TICKERS]
+    tickers, left_out = req.tickers[:MAX_TICKERS], req.tickers[MAX_TICKERS:]
+    if left_out:
+        declines.insert(0, f"I compare at most three companies at a time, so I left out {_and(left_out)}.")
     if not tickers:
         return Finding("value", "neutral", 0.0, "I need a ticker to value.")
     snaps, missing = [], []
@@ -343,12 +345,19 @@ def value_analyst(req: Request, log) -> Finding:
     else:   # a comparison between companies is not a buy or sell view on either
         stance, conf = "neutral", 0.5
         priced = sorted((s for s in snaps if s["pe"]), key=lambda s: s["pe"])
-        if len(priced) == len(snaps):
+        if len(priced) == len(snaps) == 2:
             parts.append(f"On earnings, {priced[0]['ticker']} looks cheaper than {priced[-1]['ticker']}.")
+        elif len(priced) == len(snaps):
+            parts.append(f"On earnings, {priced[0]['ticker']} looks cheapest and {priced[-1]['ticker']} "
+                         f"most expensive, with {_and([s['ticker'] for s in priced[1:-1]])} in between.")
     parts += declines
     return Finding(agent="value", stance=stance, confidence=conf, summary=" ".join(parts),
                    evidence=_evidence(log, req.run_id, snaps),
                    would_change="The P/E moving back toward its own history and its peers.")
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def _evidence(log, run_id: str, snaps: list[dict]) -> list[int]:

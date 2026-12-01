@@ -243,3 +243,19 @@ def test_a_mixed_dividend_question_gets_the_valuation_and_the_decline(log):
 def test_a_missing_figure_inside_a_valuation_question_keeps_the_valuation(log):
     f = va.value_analyst(Request("Does AAA's market share justify its valuation?", "r1", tickers=["AAA"]), log)
     assert "24.0x" in f.summary and f.summary.endswith("does not provide market-share figures.")
+
+
+def test_three_tickers_are_all_valued_and_compared(log):
+    f = va.value_analyst(Request("Compare AAA, BBB and CCC", "r1", tickers=["AAA", "BBB", "CCC"]), log)
+    assert f.stance == "neutral"
+    assert {r["args"]["ticker"] for r in log.for_run("r1") if r["tool"] == "value_snapshot"} == {"AAA", "BBB", "CCC"}
+    assert f.summary.endswith("On earnings, BBB looks cheapest and AAA most expensive, with CCC in between.")
+    res = factcheck.check(f.summary, log.for_run("r1"), "r1")
+    assert res.dropped == [] and len(res.verified) >= 20
+
+
+def test_tickers_past_the_limit_are_named_not_dropped_silently(log):
+    f = va.value_analyst(Request("Compare them", "r1", tickers=["AAA", "BBB", "CCC", "DDD", "LLL"]), log)
+    assert "I compare at most three companies at a time, so I left out DDD and LLL." in f.summary
+    assert {r["args"]["ticker"] for r in log.for_run("r1") if r["tool"] == "value_snapshot"} == {"AAA", "BBB", "CCC"}
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
