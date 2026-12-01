@@ -78,6 +78,21 @@ def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
     return get_company(ticker, cache_dir)["cik"]
 
 
+def get_sic(cik: str, cache_dir: str = CACHE_DIR) -> int | None:
+    """The filer's SIC industry code from its submissions JSON (the file get_filings reads).
+    None when it cannot be read or is blank; callers treat that as "not known"."""
+    try:
+        sub = _sec_json(SUBMISSIONS_URL.format(cik=cik), f"sec_submissions_{cik}", cache_dir)
+        return int(sub["sic"]) if str(sub.get("sic") or "").isdigit() else None
+    except Exception:
+        return None
+
+
+def is_financial_sic(sic: int | None) -> bool:
+    """SIC 6000-6799: banks, credit, brokers, insurers, real estate and holding companies."""
+    return sic is not None and 6000 <= sic <= 6799
+
+
 def _failer(log: SqliteToolLog, tool: str, args: dict):
     def fail(msg: str):
         log.record(tool, args, None, source="sec_edgar", status="error", error=msg)

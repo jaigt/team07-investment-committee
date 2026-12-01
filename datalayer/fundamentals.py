@@ -93,11 +93,13 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
         parts = ttm_parts(gaap.get(tags["eps_diluted"], {}).get("units", {}).get("USD/shares", []), ends[-1])
         if parts:
             ttm["eps_diluted"] = parts
+    sic = edgar.get_sic(cik, cache_dir)
     log.record("get_fundamentals", args,
                {"ticker": ticker, "cik": cik, "fiscal_year_end": ends[-1],
-                "by_fiscal_year": by_year, "concepts_used": tags, "ttm": ttm},
+                "by_fiscal_year": by_year, "concepts_used": tags, "ttm": ttm,
+                "sic": sic, "financial": edgar.is_financial_sic(sic)},
                source="sec_edgar", as_of_date=ends[-1])
-    return {"ticker": ticker,
+    return {"ticker": ticker, "sic": sic, "financial": edgar.is_financial_sic(sic),
             "metrics": {k: [{"period_end": e, "value": v[e], "source_concept": tags[k],
                              **({"filed": filed[k][e]} if k in filed else {})}
                             for e in reversed(ends) if e in v]

@@ -136,6 +136,13 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
     pe_median = statistics.median(past_pes) if len(past_pes) >= 2 else None
     prior_growth = years[-2]["revenue_growth"] if len(years) > 1 else None
 
+    financial = bool(fin.get("financial"))
+    if financial:   # a bank's debt and cash flows are its business: EV, EBITDA and FCF multiples do not apply
+        for k in ("enterprise_value", "ev_ebitda", "p_fcf", "fcf_yield", "p_s"):
+            multiples.pop(k, None)
+    equity = latest.get("total_equity")
+    mcap = multiples.get("market_cap")
+
     checks = {
         "profitable": _test(last["net_income"], lambda v: v > 0),
         "positive_fcf": _test(last["free_cash_flow"], lambda v: v > 0),
@@ -144,8 +151,13 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
         "net_margin_not_falling": _test(_sub(last["net_margin"], first["net_margin"]) if len(years) > 1 else None,
                                         lambda v: v >= 0),
     }
+    if financial:
+        del checks["positive_fcf"]
     known = [v for v in checks.values() if v is not None]
     return {
+        "financial": financial,
+        "sic": fin.get("sic"),
+        "price_to_book": mcap / equity if mcap and equity and equity > 0 else None,
         "as_of": closes.index[-1].strftime("%Y-%m-%d"),
         "price": price,
         "pe": pe,
@@ -330,6 +342,22 @@ def summarize(s: dict) -> str:
         if last["operating_margin"] is not None:
             m += f"; operating margin is {_signed_pct(last['operating_margin'])}"
         out.append(m + ".")
+    if s.get("financial"):
+        out += _financial_lines(s)
+    else:
+        out += _cash_flow_lines(s)
+    labels = ", ".join(QUALITY_LABELS[k] for k in s["quality_detail"])
+    out.append(f"It passes {s['quality_passed']} of {s['quality_checks']} quality checks ({labels}).")
+    return " ".join(out)
+
+
+QUALITY_LABELS = {"profitable": "profitable", "positive_fcf": "positive free cash flow",
+                  "roe_at_least_10pct": "return on equity", "revenue_growing": "revenue growth",
+                  "net_margin_not_falling": "margin trend"}
+
+
+def _cash_flow_lines(s: dict) -> list[str]:
+    last, out = s["latest"], []
     if last["free_cash_flow"] is not None:
         f = f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}{_money(last['free_cash_flow'])}"
         if last["fcf_growth"] is not None:
@@ -348,9 +376,21 @@ def summarize(s: dict) -> str:
             out.append("It holds more cash than debt.")
         elif last["net_debt_to_ebitda"] is not None and last["net_debt_to_ebitda"] > 0:
             out.append(f"Net debt is {_r(last['net_debt_to_ebitda'], 1)} times EBITDA.")
-    out.append(f"It passes {s['quality_passed']} of {s['quality_checks']} quality checks "
-               f"(profitable, positive free cash flow, return on equity, revenue growth, margin trend).")
-    return " ".join(out)
+    return out
+
+
+def _financial_lines(s: dict) -> list[str]:
+    t, last, out = s["ticker"], s["latest"], []
+    if s["price_to_book"] is not None:
+        out.append(f"{t} is a financial company, so it is valued on book value: it trades at "
+                   f"{_r(s['price_to_book'], 1)}x book value.")
+    else:
+        out.append(f"{t} is a financial company, so it is valued on book value, which the filings do not give here.")
+    if last["roe"] is not None:
+        out.append(f"Return on equity is {_signed_pct(last['roe'])}.")
+    out.append("Free cash flow, EV/EBITDA, price to free cash flow and sales, and debt ratios are left out, "
+               "because a lender's debt and cash flows are its business.")
+    return out
 
 
 def not_provided(question: str) -> tuple[list[str], bool]:

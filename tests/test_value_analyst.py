@@ -11,7 +11,8 @@ from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
 CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8,
-        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12}
+        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12, "BNK": 13}
+SIC = {"AAA": "7372", "BNK": "6021"}     # SEC submissions JSON; the rest have none on file
 TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
@@ -47,6 +48,10 @@ FIN = {
             2025: dict(revenue=1000, net_income=100, eps=1.0)},
     "DIV": {2024: dict(revenue=800, net_income=80, eps=5.0),
             2025: dict(revenue=1000, net_income=100, eps=5.0)},
+    # a bank: it has the inputs for FCF, EV/EBITDA and ROIC, which must still be left out
+    "BNK": {2024: dict(revenue=1000, net_income=200, eps=2.0),
+            2025: dict(revenue=1100, net_income=220, eps=2.2, ocf=500, capex=50, operating_income=300,
+                       equity=2000, shares_out=100, ltd=5000, cash=300, da=20, pretax=280, tax=60)},
 }
 # DIV trades at 100 throughout and pays 2.0 on each ex-date; its fake frame carries yfinance's dividend-adjusted close.
 DIVIDENDS = {"DIV": {"2025-06-02": 2.0, "2026-06-01": 2.0}}
@@ -66,7 +71,8 @@ PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
          "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12},
          "SSS": {2023: 30, 2024: 40, 2026: 50},       # split-adjusted, as yfinance returns them
          "PPP": {2026: 40}, "TTT": {2024: 60, 2025: 80, 2026: 120}, "TSP": {2026: 88},
-         "TNL": {2024: 20, 2025: 20, 2026: 20}, "DIV": {2024: 100, 2025: 100, 2026: 100}}
+         "TNL": {2024: 20, 2025: 20, 2026: 20}, "DIV": {2024: 100, 2025: 100, 2026: 100},
+         "BNK": {2024: 20, 2025: 22, 2026: 30}}
 PERIOD_START = {"1mo": "2026-10-13", "1y": "2025-11-13", "2y": "2024-11-13"}
 
 
@@ -90,7 +96,7 @@ def _fake_sec(url, cache_name, cache_dir=None):
         return {str(c): {"cik_str": c, "ticker": t, "title": TITLES.get(t, t)} for t, c in CIKS.items()}
     for t, c in CIKS.items():
         if f"CIK{c:010d}" in url:
-            return _facts(t)
+            return {"sic": SIC.get(t, "")} if "submissions" in url else _facts(t)
     raise AssertionError(url)
 
 
@@ -365,6 +371,30 @@ def test_past_pes_use_closes_as_traded_not_dividend_adjusted(log):
     assert s["pe_history_median"] == pytest.approx(20.0) and s["pe"] == pytest.approx(20.0)
     assert s["history_closes_dividend_adjusted"] is False
     assert va.value_snapshot("AAA", log, "r2", with_peers=False)["history_closes_dividend_adjusted"] is True
+
+
+def test_a_bank_is_valued_on_book_value_without_cash_flow_or_ev_items(log):
+    f = va.value_analyst(Request("Is BNK cheap?", "r1", tickers=["BNK"]), log)
+    s = [r for r in log.for_run("r1") if r["tool"] == "value_snapshot"][0]["output"]
+    assert (s["financial"], s["sic"]) == (True, 6021)
+    assert s["price_to_book"] == pytest.approx(1.5)                       # 30 x 100 shares / 2000 equity
+    assert s["ev_ebitda"] is None and s["p_fcf"] is None and s["enterprise_value"] is None
+    assert "positive_fcf" not in s["quality_detail"] and (s["quality_passed"], s["quality_checks"]) == (4, 4)
+    assert "BNK trades at 13.6x its latest fiscal-year earnings." in f.summary
+    assert "it trades at 1.5x book value. Return on equity is 11.0%." in f.summary
+    for absent in ("Free cash flow was", "x EV/EBITDA", "x sales", "invested capital", "times EBITDA", "more cash than debt",
+                   "capital spending", "positive free cash flow"):
+        assert absent not in f.summary
+    assert f.summary.endswith("It passes 4 of 4 quality checks (profitable, return on equity, revenue growth, margin trend).")
+    res = factcheck.check(f.summary, log.for_run("r1"), "r1")
+    assert res.dropped == [] and len(res.verified) >= 8
+
+
+def test_sic_is_logged_and_a_non_financial_sic_changes_nothing(log):
+    s = va.value_snapshot("AAA", log, "r1", with_peers=False)
+    assert (s["financial"], s["sic"], s["ev_ebitda"] is not None) == (False, 7372, True)
+    raw = [r for r in log.for_run("r1") if r["tool"] == "get_fundamentals"][0]["output"]
+    assert (raw["sic"], raw["financial"]) == (7372, False)
 
 
 def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
