@@ -117,6 +117,12 @@ The runner saves each answer, the agents called, and the run-scoped SQLite evide
 
 The key uses ordinary trading-day SMAs and RSI-14 with exponential smoothing initialized from the first daily change. Returns and rates are stored as fractions. Risk labels use daily sample volatility × √252, positive peak-to-trough drawdown, empirical 5th-percentile one-day VaR, and beta estimated from portfolio excess returns on overlapping Ken French dates. Portfolio weights use shares × each holding's latest close. The portfolio lookback is one year and the Apple trim leaves proceeds in cash with a zero daily return. P/E uses the latest adjusted close and the last fiscal year's diluted EPS. FCF subtracts positive capex from operating cash flow. Owner review is pending. Q43 distinguishes a target weight from an incremental allocation. Q33 starts with no saved briefing.
 
+### Briefer and fact-checker answer keys
+
+Use the existing question IDs Q31–Q38 and Q57–Q60. Put reusable answer criteria in `expected_behavior` in `evaluation/answer_key.py` and regenerate `evaluation/queries/expected_2026-11-21.json` from the frozen snapshot using the command above. Keep question wording and expected specialist routes in `evaluation/queries/questions_draft.csv`. Use the JSON key's `numbers` entries for numeric targets with tolerances and `filings` for dated EDGAR records. Include live-run observations and example tool traces in the PR description for review.
+
+Q35 uses a 14-day window for Apple 8-Ks. Q38 uses a 30-day window for Tesla 8-Ks. Q36 scores the latest published FRED 10-year yield and its change from five published observations earlier. Q21–Q30 apply fixed current portfolio weights to historical returns and use NumPy's linear 5th percentile for historical VaR.
+
 ### Apple filing check
 
 Apple's 26 September 2026 fiscal year matched the cached EDGAR output for all eight fields below. Capex is normalized to a positive cash outflow. [Apple FY2026 Form 10-K, pages 32–36](https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm)
@@ -148,4 +154,21 @@ The 21 November 2026 run saved 21,651 CRSP daily rows for 21 tickers and 111 ann
 
 For Apple, the cross-check compared 1,030 overlapping daily total returns through 31 December 2025. The largest CRSP–Yahoo difference was 0.821 basis points. Compustat revenue, net income, diluted EPS, operating cash flow and capex matched the EDGAR values across five fiscal years. The check allows a seven-day gap between Compustat's monthly fiscal date and the exact filing period-end date.
 
-The benchmark key uses the original Yahoo Finance and EDGAR snapshot. WRDS is a validated supplemental source with an earlier CRSP end date. Raw WRDS files stay in the local ignored directory. The extract manifest records the available date range and ticker coverage.
+The committed benchmark key uses the original Yahoo Finance and EDGAR snapshot. The existing WRDS extract uses annual CRSP through 31 December 2025. Raw WRDS files stay in the local ignored directory. The extract manifest records the available date range and ticker coverage.
+
+A read-only coverage check for the 21 November 2026 benchmark found these common price dates across all 21 mapped securities. The invalid-ticker control `ZZZZ` was excluded.
+
+| WRDS table | Latest shared usable date through the benchmark cutoff | 2026 observations per security |
+| --- | --- | --- |
+| `crspq.dsf_v2` | 30 September 2026 | 187 daily rows with a price and return |
+| `comp.secd` | 20 November 2026 | 224 daily rows with a positive USD close |
+
+The account could query both tables. Access to `crspm.dsf_v2` was denied. Compustat daily prices can cover the November benchmark window.
+
+The overlap check matched 187 trading intervals for each of the 21 securities from 2 January through 30 September 2026. Sixteen securities passed the total-return comparison with a maximum gap of 0.38347 basis points. AMZN, CROX, NFLX, SHAK and TSLA had no Compustat total-return factor and passed a split-adjusted price-return comparison against CRSP returns excluding distributions, with a maximum gap of 0.00545 basis points. Every comparison was within one basis point.
+
+Run the overlap check from the repository root after generating the full WRDS extract. The optional output path must be new.
+
+```powershell
+python scripts/check_wrds_overlap.py --output data/wrds/overlap_reproduced.csv
+```
