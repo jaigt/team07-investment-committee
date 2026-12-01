@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from common.sqlite_log import SqliteToolLog, new_run
-from datalayer import earnings, edgar, factors, holdings, prices, rates
+from datalayer import earnings, edgar, factors, fundamentals, holdings, prices, rates
 
 QUESTIONS = Path("evaluation/queries/questions_draft.csv")
 PEER_FILE = Path("data/peer_groups.json")
@@ -38,6 +38,8 @@ def main():
     (root / "questions.csv").write_bytes(args.questions.read_bytes())
     tickers.update(peers)
     value_tickers = sectors | peers
+    valuation_filers = value_tickers - {"VTI", "QQQ", "SPY", "ZZZZ"}
+    banks = set(peer_config["groups"].get("banks", []))
     os.environ.update(EVALUATION_AS_OF=day, EVALUATION_CACHE=str(root), EVALUATION_CAPTURE="1")
     log = SqliteToolLog(str(root / "capture.sqlite"))
     new_run()
@@ -52,6 +54,7 @@ def main():
             else:
                 (root / f"{key}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
             availability[key] = "ok"
+            return result
         except prices.DataUnavailable as exc:
             availability[key] = str(exc)
             if required:
@@ -62,16 +65,34 @@ def main():
         if ticker != "ZZZZ":
             for period in ("1mo", "2y"):
                 collect(f"price_{ticker}_{period}", prices.get_prices, ticker, period)
-        if ticker in value_tickers - {"VTI", "TSM", "QQQ", "ZZZZ"}:
-            collect(f"price_{ticker}_5y", prices.get_prices, ticker, "5y")
+        if ticker in valuation_filers - {"TSM"}:
+            history = collect(f"price_{ticker}_5y", prices.get_prices, ticker, "5y")
+            if history is not None and "Dividends" not in history:
+                availability[f"price_{ticker}_5y"] = "Missing Dividends column"
+                failures.append(f"price_{ticker}_5y")
     for ticker in sorted(value_tickers - {"VTI"}):
         collect(f"financials_{ticker}", edgar.get_financials, ticker, years=5,
                 required=ticker not in {"TSM", "QQQ", "ZZZZ"})
+    for ticker in sorted(valuation_filers | {"AAPL", "TSLA"}):
+        forms = ("20-F", "6-K") if ticker == "TSM" else ("8-K",)
+        collect(f"filings_{ticker}", edgar.get_filings, ticker, forms=forms, limit=100)
+        if ticker in valuation_filers:
+            # The required annual export handles Exxon's predecessor CIK. The newer
+            # fundamentals reader can lack annual facts after the redomiciliation.
+            profile = collect(f"fundamentals_{ticker}", fundamentals.get_fundamentals,
+                              ticker, years=5, required=ticker != "XOM")
+            if profile is not None:
+                issue = None
+                if "foreign_filer" not in profile:
+                    issue = "Missing filer profile"
+                elif ticker in banks and not profile.get("financial"):
+                    issue = "Missing financial-sector SIC classification"
+                if issue:
+                    availability[f"fundamentals_{ticker}"] = issue
+                    failures.append(f"fundamentals_{ticker}")
     for ticker in ("AAPL", "TSLA", "TSM", "VTI"):
         collect(f"earnings_{ticker}", earnings.get_earnings_dates, ticker,
                 required=ticker == "AAPL")
-        if ticker in {"AAPL", "TSLA"}:
-            collect(f"filings_{ticker}", edgar.get_filings, ticker, forms=("8-K",), limit=100)
     collect("factors", factors.get_factors)
     collect("rates", rates.get_rates)
     holdings.import_holdings("data/sample_holdings.csv", portfolio="demo", log=log)

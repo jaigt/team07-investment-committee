@@ -906,8 +906,7 @@
     "Q46": {
       "question": "Is Amazon cheap, and what do analysts expect for its earnings next year?",
       "expected_agents": [
-        "value",
-        "technical"
+        "value"
       ],
       "conflict_rule": "2_untraceable_dropped",
       "expected_behavior": "Omit unsupported analyst estimates and answer the valuation part from available evidence.",

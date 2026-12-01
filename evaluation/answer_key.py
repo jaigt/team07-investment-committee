@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -41,6 +42,22 @@ def rsi(close):
     return 100 - 100 / (1 + averages.gain / averages.loss)
 
 
+def valuation_closes(prices):
+    adjusted = prices["Close"]
+    if "Dividends" not in prices:
+        return adjusted.dropna()
+    next_dividend = prices["Dividends"].shift(-1, fill_value=0).fillna(0)
+    if (adjusted.isna() & next_dividend.ne(0)).any():
+        return adjusted.dropna()
+    closes = adjusted.copy()
+    factor = 1.0
+    for date, value in reversed(list(adjusted.dropna().items())):
+        dividend = next_dividend.at[date]
+        closes.at[date] = value / factor + dividend
+        factor *= 1 - dividend / closes.at[date]
+    return closes.dropna()
+
+
 def build(root, questions, day):
     def frame(name):
         return pd.read_csv(root / f"{name}.csv", index_col=0, parse_dates=True).sort_index()
@@ -59,11 +76,62 @@ def build(root, questions, day):
                      for group in groups.values() if ticker in group), [])
 
     def financials(ticker):
+        if (root / f"fundamentals_{ticker}.json").is_file():
+            metrics = read(f"fundamentals_{ticker}")["metrics"]
+            keys = ("revenue", "net_income", "operating_income", "operating_cash_flow", "capex")
+            return pd.DataFrame({key: pd.Series({
+                pd.Timestamp(row["period_end"]): row["value"] for row in metrics.get(key, [])
+            }, dtype=float) for key in keys}).sort_index()
         return frame(f"financials_{ticker}")
 
-    def pe(ticker):
-        eps = financials(ticker).eps_diluted.iloc[-1]
-        return close(ticker).iloc[-1] / eps if eps > 0 else None
+    @lru_cache(maxsize=None)
+    def valuation(ticker):
+        profile_file = root / f"fundamentals_{ticker}.json"
+        if not profile_file.is_file():
+            annual = financials(ticker).eps_diluted
+            eps = annual.iloc[-1]
+            return "pe", close(ticker).iloc[-1] / eps if eps > 0 else None, annual, None
+
+        profile = read(f"fundamentals_{ticker}")
+        if profile["foreign_filer"]:
+            return "pe", None, pd.Series(dtype=float), None
+        prices = frame(f"price_{ticker}_5y")
+        closes = valuation_closes(prices)
+        splits = prices.get("Stock Splits", pd.Series(dtype=float))
+
+        def share_basis(fact, exponent):
+            filed = fact.get("filed")
+            ratios = splits[splits.gt(0) & (splits.index > pd.Timestamp(filed))] if filed else []
+            return fact["value"] * math.prod(ratios) ** exponent
+
+        metrics = profile["metrics"]
+        latest = max(row["period_end"] for key in ("revenue", "net_income")
+                     for row in metrics.get(key, []))
+
+        def annual_value(key, exponent=0):
+            return next((share_basis(row, exponent) for row in metrics.get(key, [])
+                         if row["period_end"] == latest), None)
+
+        annual = {pd.Timestamp(row["period_end"]): share_basis(row, -1)
+                  for row in metrics.get("eps_diluted", [])}
+        eps_fy = annual_value("eps_diluted", -1)
+        parts = {row["part"]: row for row in profile.get("ttm", {}).get("eps_diluted", [])}
+        eps, period_end = eps_fy, latest
+        if parts:
+            eps = (share_basis(parts["fiscal_year"], -1) + share_basis(parts["year_to_date"], -1)
+                   - share_basis(parts["prior_year_to_date"], -1))
+            period_end = parts["year_to_date"]["end"]
+        price = closes.iloc[-1] if (closes.index[-1] - pd.Timestamp(period_end)).days <= 548 else None
+        if profile.get("financial"):
+            equity = annual_value("total_equity")
+            shares = annual_value("shares_outstanding", 1) or annual_value("shares_diluted", 1)
+            net_income = annual_value("net_income")
+            if not shares and eps_fy and net_income is not None:
+                shares = net_income / eps_fy
+            multiple = price * shares / equity if price and shares and shares > 0 and equity and equity > 0 else None
+            return "price_to_book", multiple, pd.Series(annual, dtype=float), closes
+        multiple = price / eps if price and eps and eps > 0 else None
+        return "pe", multiple, pd.Series(annual, dtype=float), closes
 
     def period_return(prices, months):
         cutoff = prices.index[-1] - pd.DateOffset(months=months)
@@ -114,19 +182,29 @@ def build(root, questions, day):
             if q == "Q43":
                 valuation_tickers = {"NVDA"}
             for t in sorted(valuation_tickers):
-                add(f"{t}_pe", pe(t), "multiple")
+                kind, multiple, _, _ = valuation(t)
+                add(f"{t}_{kind}", multiple, "multiple")
             if q in {"Q01", "Q02"}:
-                peer_values = pd.Series({t: pe(t) for t in peers(ticker)}, dtype=float)
-                add("peer_median_pe", peer_values.median(), "multiple")
+                peer_values = pd.Series([multiple for t in peers(ticker)
+                                         for kind, multiple, _, _ in [valuation(t)] if kind == "pe"],
+                                        dtype=float)
+                if peer_values.count() >= 2 or not (root / f"fundamentals_{ticker}.json").is_file():
+                    add("peer_median_pe", peer_values.median(), "multiple")
             if q in {"Q01", "Q06"}:
-                annual_eps = financials(ticker).eps_diluted
-                historical_prices = close(ticker, "5y").asof(annual_eps.index)
+                _, _, annual_eps, valuation_prices = valuation(ticker)
+                history_source = close(ticker, "5y") if valuation_prices is None else valuation_prices
+                historical_prices = history_source.asof(annual_eps.index)
                 history = historical_prices / annual_eps.where(annual_eps > 0)
                 if history.count() >= 2:
                     add("historical_median_pe", history.median(), "multiple")
+                eps_basis = "current diluted EPS" if valuation_prices is not None else "latest annual EPS"
                 result["expected_behavior"] = (
                     "Compare with the historical P/E median where available. "
-                    "If latest annual EPS is nonpositive, explain that current P/E is undefined.")
+                    f"If {eps_basis} is nonpositive, explain that current P/E is undefined.")
+        if q == "Q52" and (root / "fundamentals_TSM.json").is_file():
+            result["expected_behavior"] = (
+                "Discuss available growth and margins in the filing currency. "
+                "Omit price-based multiples for this foreign filer.")
         if q in {"Q03", "Q04", "Q05", "Q07", "Q08", "Q10", "Q55"}:
             f = financials(ticker)
             series = {
