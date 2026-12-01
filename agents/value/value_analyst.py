@@ -181,13 +181,15 @@ def peers_of(ticker: str) -> list[str]:
 def _peer_pe(ticker: str, log) -> float | None:
     try:
         fin = get_fundamentals(ticker, years=1, log=log)
-        prices = get_prices(ticker, period="1mo", log=log)
+        prices = get_prices(ticker, period="5y", log=log)
     except DataUnavailable:
         return None
-    split_adjust(fin, splits_in(prices))   # the 1mo window only catches a split in the last month
-    closes = prices["Close"]
-    eps = (fin["metrics"].get("eps_diluted") or [{}])[0].get("value")
-    return float(closes.dropna().iloc[-1]) / eps if eps and eps > 0 else None
+    latest = (fin["metrics"].get("eps_diluted") or [{}])[0]
+    if latest.get("filed", "9999") < prices.index[0].strftime("%Y-%m-%d"):
+        return None     # a split between the filing and the first price would go unseen
+    split_adjust(fin, splits_in(prices))
+    eps = latest.get("value")
+    return float(prices["Close"].dropna().iloc[-1]) / eps if eps and eps > 0 else None
 
 
 def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:

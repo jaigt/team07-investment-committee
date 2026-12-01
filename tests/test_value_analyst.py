@@ -10,7 +10,7 @@ from common.contract import Request
 from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
-CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6}
+CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
         "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted",
@@ -36,12 +36,16 @@ FIN = {
     # SSS split 10-for-1 on 2024-06-10. Its 2023 figures were filed before that and are still per old share.
     "SSS": {2023: dict(revenue=900, net_income=200, eps=20.0, shares_out=10),
             2024: dict(revenue=1000, net_income=250, eps=2.5, shares_out=100)},
+    # PPP filed its 2025 10-K on 2026-02-01 and split 4-for-1 on 2026-03-02, months before the last price.
+    "PPP": {2025: dict(revenue=500, net_income=50, eps=8.0)},
 }
-SPLITS = {"SSS": {"2024-06-10": 10.0}}
+SPLITS = {"SSS": {"2024-06-10": 10.0}, "PPP": {"2026-03-02": 4.0}}
 # close during each calendar year
 PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
          "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12},
-         "SSS": {2023: 30, 2024: 40, 2026: 50}}       # split-adjusted, as yfinance returns them
+         "SSS": {2023: 30, 2024: 40, 2026: 50},       # split-adjusted, as yfinance returns them
+         "PPP": {2026: 40}}
+PERIOD_START = {"1mo": "2026-10-13", "1y": "2025-11-13", "2y": "2024-11-13"}
 
 
 def _facts(ticker):
@@ -74,7 +78,7 @@ def _fake_download(ticker, period, cache_dir):
         df["Stock Splits"] = 0.0
         for day, ratio in SPLITS[ticker].items():
             df.loc[pd.Timestamp(day), "Stock Splits"] = ratio
-    return df
+    return df[df.index >= PERIOD_START.get(period, "2000-01-01")]
 
 
 @pytest.fixture
@@ -215,6 +219,12 @@ def test_per_share_figures_filed_before_a_split_are_put_on_todays_share_basis(lo
     assert s["split_adjusted_years"] == ["2023-12-31"]
     raw = [r for r in log.for_run("r1") if r["tool"] == "get_fundamentals"][0]["output"]["by_fiscal_year"]
     assert raw["2023-12-31"]["eps_diluted"] == 20.0                        # the logged SEC row stays as filed
+
+
+def test_a_peer_split_after_its_last_filing_is_caught_even_months_back(log):
+    rid = new_run()
+    assert va._peer_pe("PPP", log) == pytest.approx(20.0)                # 40 / (8.0 / 4), not 40 / 8.0
+    assert [r["args"]["period"] for r in log.for_run(rid) if r["tool"] == "get_prices"] == ["5y"]
 
 
 def test_no_split_column_means_no_adjustment(log):
