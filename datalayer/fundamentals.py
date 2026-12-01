@@ -14,6 +14,8 @@ XBRL tags is wider (mosaic/taxonomy.py). Every call is logged.
 """
 from __future__ import annotations
 
+import re
+
 from common.sqlite_log import SqliteToolLog
 from datalayer import edgar
 from datalayer.prices import DataUnavailable
@@ -21,6 +23,20 @@ from mosaic.taxonomy import BALANCE, PER_SHARE_KEYS, SHARE_COUNT_KEYS, TAXONOMY
 
 
 SHARE_BASED_KEYS = PER_SHARE_KEYS | SHARE_COUNT_KEYS
+
+# Funds the SEC name test below misses: VTI and QQQ are not in the SEC's company ticker list,
+# and commodity trusts like GLD have no fund word in their name.
+KNOWN_FUNDS = frozenset({"SPY", "VOO", "IVV", "VTI", "QQQ", "DIA", "IWM", "VEA", "VWO", "VXUS", "VT",
+                         "BND", "AGG", "TLT", "GLD", "IAU", "SLV", "XLF", "XLK", "XLE", "XLV", "ARKK"})
+_FUND_NAME = re.compile(r"\b(ETF|ETN|FUND|INDEX)\b", re.IGNORECASE)
+
+
+class NotACompany(DataUnavailable):
+    """The ticker is a fund or trust, which files no company financial statements."""
+
+
+def is_fund(ticker: str, sec_title: str = "") -> bool:
+    return ticker.upper() in KNOWN_FUNDS or bool(_FUND_NAME.search(sec_title))
 
 
 def _unit(key: str) -> str:
@@ -32,9 +48,22 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
     log = log or SqliteToolLog()
     args = {"ticker": ticker, "years": years}
     fail = edgar._failer(log, "get_fundamentals", args)
+
+    def not_a_company():
+        msg = f"{ticker} is a fund, which files no company financial statements"
+        log.record("get_fundamentals", args, None, source="sec_edgar", status="error", error=msg)
+        raise NotACompany(msg)
+
+    if is_fund(ticker):
+        not_a_company()
     try:
-        cik = edgar.get_cik(ticker, cache_dir)
+        company = edgar.get_company(ticker, cache_dir)
+        if is_fund(ticker, company["title"]):
+            not_a_company()
+        cik = company["cik"]
         facts = edgar._sec_json(edgar.FACTS_URL.format(cik=cik), f"sec_facts_{cik}", cache_dir)
+    except NotACompany:
+        raise
     except DataUnavailable as e:
         fail(str(e))
     except Exception as e:

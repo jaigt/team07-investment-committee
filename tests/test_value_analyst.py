@@ -10,7 +10,8 @@ from common.contract import Request
 from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
-CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7}
+CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8}
+TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
         "equity": "StockholdersEquity", "eps": "EarningsPerShareDiluted",
@@ -62,7 +63,7 @@ def _facts(ticker):
 
 def _fake_sec(url, cache_name, cache_dir=None):
     if "company_tickers" in url:
-        return {str(c): {"cik_str": c, "ticker": t, "title": t} for t, c in CIKS.items()}
+        return {str(c): {"cik_str": c, "ticker": t, "title": TITLES.get(t, t)} for t, c in CIKS.items()}
     for t, c in CIKS.items():
         if f"CIK{c:010d}" in url:
             return _facts(t)
@@ -181,6 +182,16 @@ def test_unknown_ticker_gives_a_neutral_finding_and_an_error_row(log):
     assert (f.stance, f.confidence, f.evidence) == ("neutral", 0.0, [])
     assert "could not get SEC financials for ZZZ" in f.summary
     assert [r["status"] for r in log.for_run("r1")] == ["error"]
+
+
+@pytest.mark.parametrize("ticker", ["SPY", "FFF"])     # a known fund ticker; a fund by its SEC name
+def test_a_fund_is_named_as_a_fund_without_raw_error_text(log, ticker):
+    f = va.value_analyst(Request(f"Is {ticker} cheap?", "r1", tickers=[ticker]), log)
+    assert (f.stance, f.confidence, f.evidence) == ("neutral", 0.0, [])
+    assert f.summary == (f"{ticker} is a fund, not a company: it files no company financial statements, "
+                         f"so there is no valuation of it here.")
+    rows = log.for_run("r1")
+    assert [(r["tool"], r["status"]) for r in rows] == [("get_fundamentals", "error")]   # no price pull either
 
 
 def test_ticker_without_a_peer_group_says_so(log):

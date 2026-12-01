@@ -31,7 +31,7 @@ import pandas as pd
 
 from common import sqlite_log
 from common.contract import Finding, Request
-from datalayer.fundamentals import get_fundamentals
+from datalayer.fundamentals import NotACompany, get_fundamentals
 from datalayer.prices import DataUnavailable, get_prices, splits_in
 from mosaic import engine
 from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
@@ -336,6 +336,9 @@ def value_analyst(req: Request, log) -> Finding:
     for t in tickers:
         try:
             snaps.append(value_snapshot(t, log, req.run_id))
+        except NotACompany:
+            missing.append(f"{t} is a fund, not a company: it files no company financial statements, "
+                           f"so there is no valuation of it here.")
         except DataUnavailable as e:
             missing.append(f"I could not get SEC financials for {t}, so I cannot value it ({e}).")
     if not snaps:

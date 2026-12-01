@@ -64,13 +64,18 @@ def _sec_json(url: str, cache_name: str, cache_dir: str = CACHE_DIR) -> dict:
     return data
 
 
-def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+def get_company(ticker: str, cache_dir: str = CACHE_DIR) -> dict:
+    """{"cik": zero-padded CIK, "title": the SEC's name for the filer}."""
     data = _sec_json(TICKERS_URL, "sec_tickers", cache_dir)
     t = ticker.upper().replace(".", "-")
     for row in data.values():
         if row["ticker"].upper() == t:
-            return f"{int(row['cik_str']):010d}"
+            return {"cik": f"{int(row['cik_str']):010d}", "title": row.get("title", "")}
     raise DataUnavailable(f"Ticker {ticker} not found in the SEC ticker list (not an SEC filer?)")
+
+
+def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+    return get_company(ticker, cache_dir)["cik"]
 
 
 def _failer(log: SqliteToolLog, tool: str, args: dict):
