@@ -189,6 +189,7 @@ def score_predictions(y, pred, fwd, horizon: int, seed: int = 0) -> dict:
     return {"n": int(len(y)), "accuracy": hits / len(y) if len(y) else 0.0,
             "acc_lo": acc_lo, "acc_hi": acc_hi,
             "always_up_accuracy": float(y.mean()) if len(y) else 0.0,
+            "fraction_long": float((pred == 1).mean()) if len(pred) else 0.0,
             "sharpe": _sharpe(strategy, horizon), "sharpe_lo": s_lo, "sharpe_hi": s_hi,
             "bh_sharpe": _sharpe(fwd, horizon)}
 
@@ -259,15 +260,15 @@ def main(argv=None):
         results[name] = walk_forward(close, args.horizon, args.buffer, args.models,
                                      args.train_min, args.test_len)
     print(f"{args.horizon}-day direction, {args.buffer}-day buffer; strategy is long when the model says up")
-    print("| Series | Model | n | Accuracy (95% CI) | Always-up | Sharpe (95% CI) | Buy-and-hold Sharpe |")
-    print("|---|---|---:|---|---:|---|---:|")
+    print("| Series | Model | n | Accuracy (95% CI) | Always-up | Fraction long | Sharpe (95% CI) | Buy-and-hold Sharpe |")
+    print("|---|---|---:|---|---:|---:|---|---:|")
     for name, rows in results.items():
         for r in rows:
             if "skipped" in r:
-                print(f"| {name} | {r['model']} | | skipped: {r['skipped']} | | | |")
+                print(f"| {name} | {r['model']} | | skipped: {r['skipped']} | | | | |")
                 continue
             print(f"| {name} | {r['model']} | {r['n']} | {r['accuracy']:.1%} ({r['acc_lo']:.1%}, {r['acc_hi']:.1%}) "
-                  f"| {r['always_up_accuracy']:.1%} | {r['sharpe']:.2f} ({r['sharpe_lo']:.2f}, {r['sharpe_hi']:.2f}) "
+                  f"| {r['always_up_accuracy']:.1%} | {r['fraction_long']:.0%} | {r['sharpe']:.2f} ({r['sharpe_lo']:.2f}, {r['sharpe_hi']:.2f}) "
                   f"| {r['bh_sharpe']:.2f} |")
     if args.out:
         with open(args.out, "x") as f:

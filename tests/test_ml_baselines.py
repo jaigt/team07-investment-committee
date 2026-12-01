@@ -135,3 +135,10 @@ def test_lstm_runs_when_torch_is_installed():
     train, test = table.iloc[:450], table.iloc[500:540]
     pred = mb.MODELS["lstm"](epochs=3).fit_predict(train, test)
     assert len(pred) == len(test) and set(np.unique(pred)) <= {0, 1}
+
+
+def test_fraction_long_is_the_share_of_up_predictions():
+    y = np.array([1, 0, 1, 1]); pred = np.array([1, 1, 0, 0]); fwd = np.array([0.01, -0.01, 0.02, 0.01])
+    m = mb.score_predictions(y, pred, fwd, horizon=5)
+    assert m["fraction_long"] == 0.5
+    assert mb.score_predictions(y, np.ones(4, dtype=int), fwd, horizon=5)["fraction_long"] == 1.0
