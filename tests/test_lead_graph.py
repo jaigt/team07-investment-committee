@@ -222,3 +222,71 @@ def test_keyword_router_still_reads_rsi_and_valued_as_words():
     route = lambda q: sorted(lead_graph.keyword_router(Request(question=q, run_id="r")))
     assert route("What is Microsoft's RSI?") == ["technical"]
     assert route("Is Apple reasonably valued?") == ["value"]
+
+
+# ---- ticker extraction: acronyms, filing forms and case ----
+@pytest.mark.parametrize("question, tickers", [
+    ("Is the S&P 500 expensive?", ["SPY"]),
+    ("Has the S&P 500 ETF (SPY) had a golden cross or a death cross recently?", ["SPY"]),
+    ("Did Apple file a 10-K or 8-K recently?", ["AAPL"]),
+    ("Is the U.S. market overbought?", []),
+    ("What is Apple's EPS and FCF?", ["AAPL"]),
+    ("How is Apple's ROE vs MSFT?", ["AAPL", "MSFT"]),
+    ("Is NVDA a BUY?", ["NVDA"]),
+    ("IS APPLE CHEAP?", ["AAPL"]),
+    ("IS NVDA OVEREXTENDED?", ["NVDA"]),
+    ("is aapl cheap?", ["AAPL"]),
+    ("what is the cost of Apple?", ["AAPL"]),            # COST the symbol needs capitals in a mixed-case question
+    ("What is the price target for Apple?", ["AAPL"]),   # not Target Corp
+    ("Is Meta cheap?", ["META"]),
+    ("Is Alphabet cheap?", ["GOOGL"]),
+    ("Is Disney overvalued?", ["DIS"]),
+    ("Is Lululemon cheaper than Nike?", ["LULU", "NKE"]),
+    ("Is Berkshire (BRK.B) cheap?", ["BRK.B"]),
+    ("Is PLTR cheap?", ["PLTR"]),                        # unknown symbol, mixed-case question
+    ("Is ZZZZ Corp a good buy?", ["ZZZZ"]),
+    ("IS ZZZZ CHEAP?", []),                              # unknown words are never tickers in an all-caps question
+    ("Is COST cheap?", ["COST"]),
+    ("Is Toyota above its 200-day moving average?", ["7203.T"]),
+])
+def test_extract_tickers(question, tickers):
+    assert lead_graph.extract_tickers(question) == tickers
+
+
+def test_every_peer_group_member_resolves_in_any_case():
+    import json, pathlib
+    groups = json.loads((pathlib.Path(lead_graph.__file__).parents[2] / "data" / "peer_groups.json").read_text())["groups"]
+    for t in [t for members in groups.values() for t in members]:
+        assert lead_graph.extract_tickers(f"Is {t} cheap?") == [t]
+        if t not in lead_graph._AMBIGUOUS:
+            assert lead_graph.extract_tickers(f"is {t.lower()} cheap?") == [t]
+            assert lead_graph.extract_tickers(f"IS {t} CHEAP?") == [t]
+
+
+# ---- keyword routing: stock questions, and words that must not pull in the briefer ----
+@pytest.mark.parametrize("question, tickers, portfolio, plan", [
+    ("Should I sell AAPL?", ["AAPL"], None, ["technical", "value"]),
+    ("Is Tesla risky?", ["TSLA"], None, ["technical", "value"]),
+    ("Is NVDA a BUY?", ["NVDA"], None, ["technical", "value"]),
+    ("Should I put another 10% of my portfolio into Nvidia?", ["NVDA"], "demo", ["risk", "technical", "value"]),
+    ("Should I sell my Tesla position?", ["TSLA"], "demo", ["risk", "technical", "value"]),
+    ("I retire in a year. JPMorgan looks cheap but its price is falling. Is it still a good buy?",
+     ["JPM"], None, ["risk", "technical", "value"]),
+    ("Apple looks reasonably valued. Should I add 100 more shares to my portfolio?", ["AAPL"], "demo", ["risk", "value"]),
+    ("What if I sell all my TSM and buy VTI with the proceeds?", ["TSM", "VTI"], "demo", ["risk"]),
+    ("If I add 50 shares of NVDA, does my portfolio get riskier?", ["NVDA"], "demo", ["risk"]),
+    ("Should I trim tech?", [], None, ["risk"]),
+    ("Is AAPL cheap today?", ["AAPL"], None, ["value"]),
+    ("Briefly, is Costco expensive?", ["COST"], None, ["value"]),
+    ("Give me a weekly briefing on Apple.", ["AAPL"], None, ["briefer"]),
+    ("Brief me on the market.", [], None, ["briefer"]),
+])
+def test_keyword_router_stock_decisions_and_stray_words(question, tickers, portfolio, plan):
+    req = Request(question=question, run_id="r", tickers=tickers, portfolio=portfolio)
+    assert sorted(lead_graph.keyword_router(req)) == plan
+
+
+def test_an_llm_plan_with_no_specialists_is_recorded_in_plan_source(ask, monkeypatch):
+    monkeypatch.setattr(lead_graph.llm_steps, "plan", lambda q: {"agents": [], "tickers": []})
+    r = ask("hello there", use_llm=True)
+    assert r["plan"] == [] and r["plan_source"] == "llm (no specialist matched)"
