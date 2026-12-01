@@ -220,3 +220,26 @@ def test_per_share_figures_filed_before_a_split_are_put_on_todays_share_basis(lo
 def test_no_split_column_means_no_adjustment(log):
     s = va.value_snapshot("AAA", log, "r1", with_peers=False)
     assert s["split_adjusted_years"] == [] and s["pe"] == pytest.approx(24.0)
+
+
+@pytest.mark.parametrize("question, ticker, sentence", [
+    ("What is Costco's dividend yield?", "COST", "The valuation data does not provide dividend yield."),
+    ("What is Nvidia's market share in AI chips?", "NVDA", "The valuation data does not provide market-share figures."),
+])
+def test_a_question_only_about_a_missing_figure_is_declined_without_data_pulls(log, question, ticker, sentence):
+    f = va.value_analyst(Request(question, "r1", tickers=[ticker]), log)
+    assert (f.stance, f.confidence, f.summary, f.evidence) == ("neutral", 0.0, sentence, [])
+    assert log.for_run("r1") == []
+
+
+def test_a_mixed_dividend_question_gets_the_valuation_and_the_decline(log):
+    f = va.value_analyst(Request("Is AAA cheap and what is its dividend yield?", "r1", tickers=["AAA"]), log)
+    assert f.summary.startswith("AAA trades at 24.0x") and (f.stance, f.confidence) == ("bearish", 0.8)
+    assert f.summary.endswith("The valuation data does not provide dividend yield.")
+    res = factcheck.check(f.summary, log.for_run("r1"), "r1")
+    assert res.dropped == [] and len(res.verified) >= 12
+
+
+def test_a_missing_figure_inside_a_valuation_question_keeps_the_valuation(log):
+    f = va.value_analyst(Request("Does AAA's market share justify its valuation?", "r1", tickers=["AAA"]), log)
+    assert "24.0x" in f.summary and f.summary.endswith("does not provide market-share figures.")

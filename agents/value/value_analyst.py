@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import statistics
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -39,6 +40,16 @@ _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
 MAX_PEERS = 4
 MAX_TICKERS = 2    # a question comparing companies gets at most this many snapshots
+
+# Figures the data layer does not have. A question about one of them gets this sentence and no figure.
+NOT_PROVIDED = {
+    "dividend yield": "The valuation data does not provide dividend yield.",
+    "market share": "The valuation data does not provide market-share figures.",
+}
+# Anything else in the question the analyst can answer, so it also gets a valuation.
+_ANSWERABLE = re.compile(r"cheap|expensive|valu|worth|overpriced|underpriced|p/e|\bpe\b|multiple|earnings"
+                         r"|revenue|sales|growth|margin|cash flow|profit|return on|debt|compare|versus|\bvs\b"
+                         r"|peers?\b|\bbuy\b|fundamental")
 
 
 def _div(a, b):
@@ -299,12 +310,21 @@ def summarize(s: dict) -> str:
     return " ".join(out)
 
 
+def not_provided(question: str) -> tuple[list[str], bool]:
+    """Sentences for the figures asked about that the data does not have, and whether
+    the question asks only about those (then it gets no valuation)."""
+    q = question.lower()
+    found = [phrase for phrase in NOT_PROVIDED if phrase in q]
+    rest = q
+    for phrase in found:
+        rest = rest.replace(phrase, " ")
+    return [NOT_PROVIDED[p] for p in found], bool(found) and not _ANSWERABLE.search(rest)
+
+
 def value_analyst(req: Request, log) -> Finding:
-    question = req.question.lower()
-    if "dividend yield" in question:
-        return Finding("value", "neutral", 0.0, "The valuation data does not provide dividend yield.")
-    if "market share" in question:
-        return Finding("value", "neutral", 0.0, "The valuation data does not provide market-share figures.")
+    declines, only_those = not_provided(req.question)
+    if only_those:
+        return Finding("value", "neutral", 0.0, " ".join(declines))
     tickers = req.tickers[:MAX_TICKERS]
     if not tickers:
         return Finding("value", "neutral", 0.0, "I need a ticker to value.")
@@ -315,7 +335,7 @@ def value_analyst(req: Request, log) -> Finding:
         except DataUnavailable as e:
             missing.append(f"I could not get SEC financials for {t}, so I cannot value it ({e}).")
     if not snaps:
-        return Finding("value", "neutral", 0.0, " ".join(missing))
+        return Finding("value", "neutral", 0.0, " ".join(missing + declines))
 
     parts = [summarize(s) for s in snaps] + missing
     if len(snaps) == 1:
@@ -325,6 +345,7 @@ def value_analyst(req: Request, log) -> Finding:
         priced = sorted((s for s in snaps if s["pe"]), key=lambda s: s["pe"])
         if len(priced) == len(snaps):
             parts.append(f"On earnings, {priced[0]['ticker']} looks cheaper than {priced[-1]['ticker']}.")
+    parts += declines
     return Finding(agent="value", stance=stance, confidence=conf, summary=" ".join(parts),
                    evidence=_evidence(log, req.run_id, snaps),
                    would_change="The P/E moving back toward its own history and its peers.")
