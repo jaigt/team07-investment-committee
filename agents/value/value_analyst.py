@@ -189,6 +189,7 @@ def compute_metrics(fin: dict, closes: pd.Series | None) -> dict:
         "financial": financial,
         "sic": fin.get("sic"),
         "price_to_book": mcap / equity if mcap and equity and equity > 0 else None,
+        "book_value": equity,
         "foreign_filer": bool(fin.get("foreign_filer")),
         "reporting_currency": fin.get("reporting_currency", "USD"),
         "accounting_standard": fin.get("accounting_standard", "us-gaap"),
@@ -402,8 +403,7 @@ def summarize(s: dict) -> str:
             m += f"; operating margin is {_signed_pct(last['operating_margin'])}"
         out.append(m + ".")
     if s.get("foreign_filer"):
-        if last["roe"] is not None:
-            out.append(f"Return on equity is {_signed_pct(last['roe'])}.")
+        out += _roe_line(s)
         if not s.get("financial"):
             out += _cash_flow_lines(s)
     elif s.get("financial"):
@@ -454,6 +454,13 @@ def _foreign_line(s: dict) -> str:
             f"P/E, EV/EBITDA, P/S, P/FCF or market cap, and give no cheap-or-expensive view.")
 
 
+def _roe_line(s: dict) -> list[str]:
+    roe, book = s["latest"]["roe"], s.get("book_value")
+    if roe is None or (book is not None and book <= 0):   # a ratio over negative equity reads as nonsense
+        return []
+    return [f"Return on equity is {_signed_pct(roe)}."]
+
+
 def _financial_lines(s: dict) -> list[str]:
     t, last, out = s["ticker"], s["latest"], []
     if s["price_to_book"] is not None:
@@ -462,10 +469,12 @@ def _financial_lines(s: dict) -> list[str]:
     elif s.get("stale_financials"):
         out.append(f"{t} is a financial company, valued on book value, but with figures this old there is no "
                    f"price-to-book either.")
+    elif s.get("book_value") is not None and s["book_value"] <= 0:
+        out.append(f"{t} is a financial company, valued on book value, but its book value is "
+                   f"{'zero' if s['book_value'] == 0 else 'negative'}, so price-to-book is not meaningful.")
     else:
         out.append(f"{t} is a financial company, so it is valued on book value, which the filings do not give here.")
-    if last["roe"] is not None:
-        out.append(f"Return on equity is {_signed_pct(last['roe'])}.")
+    out += _roe_line(s)
     out.append("Free cash flow, EV/EBITDA, price to free cash flow and sales, and debt ratios are left out, "
                "because a lender's debt and cash flows are its business.")
     return out

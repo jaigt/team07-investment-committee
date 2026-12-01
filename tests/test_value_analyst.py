@@ -474,6 +474,19 @@ def test_a_bank_is_valued_on_book_value_without_cash_flow_or_ev_items(log):
     assert res.dropped == [] and len(res.verified) >= 8
 
 
+@pytest.mark.parametrize("equity, word", [(-100, "negative"), (0, "zero")])
+def test_a_bank_with_no_positive_book_value_says_price_to_book_is_not_meaningful(log, equity, word):
+    FIN["BNK"][2025]["equity"] = equity
+    try:
+        f = va.value_analyst(Request("Is BNK cheap?", "r1", tickers=["BNK"]), log)
+    finally:
+        FIN["BNK"][2025]["equity"] = 2000
+    assert (f"BNK is a financial company, valued on book value, but its book value is {word}, "
+            f"so price-to-book is not meaningful.") in f.summary
+    assert "do not give" not in f.summary and "Return on equity is" not in f.summary
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
 def test_sic_is_logged_and_a_non_financial_sic_changes_nothing(log):
     s = va.value_snapshot("AAA", log, "r1", with_peers=False)
     assert (s["financial"], s["sic"], s["ev_ebitda"] is not None) == (False, 7372, True)
