@@ -64,13 +64,33 @@ def _sec_json(url: str, cache_name: str, cache_dir: str = CACHE_DIR) -> dict:
     return data
 
 
-def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+def get_company(ticker: str, cache_dir: str = CACHE_DIR) -> dict:
+    """{"cik": zero-padded CIK, "title": the SEC's name for the filer}."""
     data = _sec_json(TICKERS_URL, "sec_tickers", cache_dir)
     t = ticker.upper().replace(".", "-")
     for row in data.values():
         if row["ticker"].upper() == t:
-            return f"{int(row['cik_str']):010d}"
+            return {"cik": f"{int(row['cik_str']):010d}", "title": row.get("title", "")}
     raise DataUnavailable(f"Ticker {ticker} not found in the SEC ticker list (not an SEC filer?)")
+
+
+def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+    return get_company(ticker, cache_dir)["cik"]
+
+
+def get_sic(cik: str, cache_dir: str = CACHE_DIR) -> int | None:
+    """The filer's SIC industry code from its submissions JSON (the file get_filings reads).
+    None when it cannot be read or is blank; callers treat that as "not known"."""
+    try:
+        sub = _sec_json(SUBMISSIONS_URL.format(cik=cik), f"sec_submissions_{cik}", cache_dir)
+        return int(sub["sic"]) if str(sub.get("sic") or "").isdigit() else None
+    except Exception:
+        return None
+
+
+def is_financial_sic(sic: int | None) -> bool:
+    """SIC 6000-6799: banks, credit, brokers, insurers, real estate and holding companies."""
+    return sic is not None and 6000 <= sic <= 6799
 
 
 def _failer(log: SqliteToolLog, tool: str, args: dict):
@@ -127,14 +147,15 @@ def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
     return tag, {k: v[1] for k, v in best.items()}
 
 
-def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool):
-    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}."""
+def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool, forms: tuple[str, ...] = ("10-K",)):
+    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}.
+    forms: the annual report forms to read (foreign filers use 20-F or 40-F)."""
     best_tag, best = None, {}
     for tag in tags:
         entries = gaap.get(tag, {}).get("units", {}).get(unit, [])
         series = {}
         for e in entries:
-            if not str(e.get("form", "")).startswith("10-K") or not e.get("end"):
+            if not str(e.get("form", "")).startswith(forms) or not e.get("end"):
                 continue
             if flow:
                 if not e.get("start"):

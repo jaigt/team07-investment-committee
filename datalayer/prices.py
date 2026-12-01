@@ -21,7 +21,8 @@ def _download(ticker: str, period: str, cache_dir: str) -> pd.DataFrame:
         return pd.read_csv(path, index_col=0, parse_dates=True)
     df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
     if df is not None and not df.empty:
-        df = df[[c for c in ("Open", "High", "Low", "Close", "Volume", "Stock Splits") if c in df.columns]].copy()
+        df = df[[c for c in ("Open", "High", "Low", "Close", "Volume", "Dividends", "Stock Splits")
+                 if c in df.columns]].copy()
         df.index = df.index.tz_localize(None).normalize()
         df.index.name = "Date"
         df.to_csv(path)
@@ -35,6 +36,31 @@ def splits_in(df: pd.DataFrame) -> list[tuple[str, float]]:
         return []
     s = df["Stock Splits"].dropna()
     return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in s[s > 0].sort_index().items()]
+
+
+def unadjusted_closes(df: pd.DataFrame) -> pd.Series | None:
+    """Closes as traded (still split-adjusted), undoing the dividend adjustment in "Close".
+
+    yfinance's auto-adjusted close multiplies every day before an ex-dividend date d by
+    1 - D / raw close the day before d, so walking back from the last day (where adjusted
+    equals raw) the raw close is recovered exactly: raw = adjusted / later factors, and on
+    the day before an ex-date raw = adjusted / later factors + D. None when the frame has
+    no "Dividends" column (older cache files, frozen snapshots)."""
+    if "Dividends" not in df.columns:
+        return None
+    close = df["Close"].dropna().sort_index()
+    divs = df["Dividends"].reindex(close.index).fillna(0.0)
+    raw, factor, pending = [], 1.0, 0.0
+    for day in reversed(close.index):
+        adj = float(close[day])
+        if pending:     # this is the last trading day before an ex-date carrying `pending`
+            r = adj / factor + pending
+            factor *= 1 - pending / r
+        else:
+            r = adj / factor
+        raw.append(r)
+        pending = float(divs[day])
+    return pd.Series(list(reversed(raw)), index=close.index, name="Close")
 
 
 def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,
