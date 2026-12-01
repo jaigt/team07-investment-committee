@@ -366,7 +366,7 @@ def route(question, portfolio=None):
     ("Should I buy T-bills or Apple?", ["AAPL"], ["technical", "value"]),
     ("Is T-Mobile cheap?", ["TMUS"], ["value"]),
     ("Is Nvidia due for a V-shaped recovery?", ["NVDA"], ["technical", "value"]),
-    ("Is Apple above its 50-day MA?", ["AAPL"], ["technical", "value"]),
+    ("Is Apple above its 50-day MA?", ["AAPL"], ["technical"]),
     ("Does Microsoft own MS Office?", ["MSFT"], ["technical", "value"]),
     ("What's in TSMC's latest 20-F?", ["TSM"], ["technical", "value"]),
     ("What's in Berkshire's 13-F?", ["BRK.B"], ["technical", "value"]),
