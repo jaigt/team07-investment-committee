@@ -11,7 +11,7 @@ from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
 CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8,
-        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12, "BNK": 13}
+        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12, "BNK": 13, "TSMX": 14, "CANX": 15}
 SIC = {"AAA": "7372", "BNK": "6021"}     # SEC submissions JSON; the rest have none on file
 TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
@@ -96,8 +96,43 @@ def _fake_sec(url, cache_name, cache_dir=None):
         return {str(c): {"cik_str": c, "ticker": t, "title": TITLES.get(t, t)} for t, c in CIKS.items()}
     for t, c in CIKS.items():
         if f"CIK{c:010d}" in url:
-            return {"sic": SIC.get(t, "")} if "submissions" in url else _facts(t)
+            if "submissions" in url:
+                return {"sic": SIC.get(t, "")}
+            return RAW_FACTS[t] if t in RAW_FACTS else _facts(t)
     raise AssertionError(url)
+
+
+def _fact(year, val, form="20-F", instant=False):
+    e = {"end": f"{year}-12-31", "val": val, "form": form, "filed": f"{year + 1}-04-15", "fy": year, "fp": "FY"}
+    if not instant:
+        e["start"] = f"{year}-01-01"
+    return e
+
+
+# Synthetic companyfacts in the SEC's schema for foreign private issuers (no real IFRS file is cached).
+# TSMX: IFRS in TWD on Form 20-F, with a one-year US-dollar convenience translation of revenue.
+# CANX: US GAAP in CAD on Form 40-F.
+RAW_FACTS = {
+    "TSMX": {"facts": {"dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+                 _fact(2025, 25_900_000_000, instant=True)]}}},
+             "ifrs-full": {
+        "Revenue": {"units": {"TWD": [_fact(2024, 2.9e12), _fact(2025, 3.8e12)],
+                              "USD": [_fact(2025, 1.2e11)]}},
+        "ProfitLossAttributableToOwnersOfParent": {"units": {"TWD": [_fact(2024, 1.17e12), _fact(2025, 1.71e12)]}},
+        "ProfitLoss": {"units": {"TWD": [_fact(2024, 1.18e12), _fact(2025, 1.72e12)]}},
+        "ProfitLossFromOperatingActivities": {"units": {"TWD": [_fact(2025, 1.9e12)]}},
+        "DilutedEarningsLossPerShare": {"units": {"TWD/shares": [_fact(2024, 45.25), _fact(2025, 66.0)]}},
+        "EquityAttributableToOwnersOfParent": {"units": {"TWD": [_fact(2025, 4.5e12, instant=True)]}},
+        "CashFlowsFromUsedInOperatingActivities": {"units": {"TWD": [_fact(2024, 1.82e12), _fact(2025, 2.3e12)]}},
+        "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities": {"units": {"TWD": [
+            _fact(2024, 0.98e12), _fact(2025, 1.2e12)]}},
+    }}},
+    "CANX": {"facts": {"us-gaap": {
+        "Revenues": {"units": {"CAD": [_fact(2024, 9e9, "40-F"), _fact(2025, 1e10, "40-F")]}},
+        "NetIncomeLoss": {"units": {"CAD": [_fact(2024, 1e9, "40-F"), _fact(2025, 1.3e9, "40-F")]}},
+        "EarningsPerShareDiluted": {"units": {"CAD/shares": [_fact(2025, 6.0, "40-F")]}},
+    }}},
+}
 
 
 def _fake_download(ticker, period, cache_dir):
@@ -395,6 +430,50 @@ def test_sic_is_logged_and_a_non_financial_sic_changes_nothing(log):
     assert (s["financial"], s["sic"], s["ev_ebitda"] is not None) == (False, 7372, True)
     raw = [r for r in log.for_run("r1") if r["tool"] == "get_fundamentals"][0]["output"]
     assert (raw["sic"], raw["financial"]) == (7372, False)
+
+
+def test_an_ifrs_filer_gets_currency_free_figures_and_no_price_multiples(log, tmp_path, monkeypatch):
+    peers = tmp_path / "foreign_peers.json"
+    peers.write_text(json.dumps({"groups": {"foundries": ["TSMX", "AAA"]}}))
+    monkeypatch.setattr(va, "_PEER_FILE", peers)
+    f = va.value_analyst(Request("Is TSMX cheap?", "r1", tickers=["TSMX"]), log)
+    rows = log.for_run("r1")
+    assert [r["tool"] for r in rows] == ["get_fundamentals", "value_snapshot"]     # no price, no peers
+    s = rows[-1]["output"]
+    assert (s["foreign_filer"], s["accounting_standard"], s["reporting_currency"], s["annual_form"]) == \
+        (True, "ifrs-full", "TWD", "20-F")
+    for k in ("price", "pe", "market_cap", "enterprise_value", "ev_ebitda", "p_fcf", "p_s", "fcf_yield",
+              "pe_history_median", "pe_vs_peers"):
+        assert s[k] is None, k
+    assert all(y["pe"] is None and y["close"] is None for y in s["years"])
+    assert (f.stance, f.confidence) == ("neutral", 0.3)
+    assert f.summary.startswith(
+        "TSMX is a foreign filer (Form 20-F, IFRS): its accounts are in TWD while its US listing is priced in "
+        "dollars and may stand for a different number of ordinary shares (an ADR), so I do not compute P/E, "
+        "EV/EBITDA, P/S, P/FCF or market cap, and give no cheap-or-expensive view.")
+    assert "Revenue grew 31.0% in the latest fiscal year and net income grew 46.2%." in f.summary
+    assert "Net margin is 45.0%, up from 40.3% 1 fiscal year earlier; operating margin is 50.0%." in f.summary
+    assert "Return on equity is 38.0%." in f.summary
+    assert ("Free cash flow was TWD 1.1 trillion, up 31.0% on the year before, "
+            "and operating cash flow covers capital spending 1.9 times.") in f.summary
+    assert "$" not in f.summary
+    assert f.summary.endswith("It passes 5 of 5 quality checks (profitable, positive free cash flow, "
+                              "return on equity, revenue growth, margin trend).")
+    res = factcheck.check(f.summary, rows, "r1")
+    assert res.dropped == [] and len(res.verified) >= 9
+
+
+def test_a_us_gaap_40f_filer_is_read_in_its_reporting_currency(log):
+    s = va.value_snapshot("CANX", log, "r1", with_peers=False)
+    assert (s["foreign_filer"], s["accounting_standard"], s["reporting_currency"], s["annual_form"]) == \
+        (True, "us-gaap", "CAD", "40-F")
+    assert s["pe"] is None and s["latest"]["revenue_growth"] == pytest.approx(1e10 / 9e9 - 1)
+    assert "(Form 40-F, US GAAP): its accounts are in CAD" in va.summarize(s)
+
+
+def test_a_domestic_filer_keeps_its_us_dollar_profile(log):
+    s = va.value_snapshot("AAA", log, "r1", with_peers=False)
+    assert (s["foreign_filer"], s["reporting_currency"], s["annual_form"]) == (False, "USD", "10-K")
 
 
 def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():

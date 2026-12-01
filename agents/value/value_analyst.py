@@ -90,9 +90,10 @@ def split_adjust(fin: dict, splits: list[tuple[str, float]]) -> list[str]:
     return sorted(changed)
 
 
-def compute_metrics(fin: dict, closes: pd.Series) -> dict:
-    """fin: Mosaic's financials shape (get_fundamentals). closes: daily closes."""
-    closes = closes.dropna().sort_index()
+def compute_metrics(fin: dict, closes: pd.Series | None) -> dict:
+    """fin: Mosaic's financials shape (get_fundamentals). closes: daily closes, or None for a
+    foreign filer, whose figures get no price-based multiple at all."""
+    closes = closes.dropna().sort_index() if closes is not None else None
     pivot = engine.by_period(fin)
     m = engine.compute_metrics(fin)
     years = []
@@ -101,7 +102,7 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
         prev = years[-1] if years else {}
         eps = p.get("eps_diluted")
         ts = pd.Timestamp(end)
-        close = _clean(closes.asof(ts)) if len(closes) and ts >= closes.index[0] else None
+        close = _clean(closes.asof(ts)) if closes is not None and len(closes) and ts >= closes.index[0] else None
         years.append({
             "fiscal_year_end": end,
             "revenue": p.get("revenue"), "net_income": p.get("net_income"), "eps_diluted": eps,
@@ -118,12 +119,12 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
         })
 
     last, first = years[-1], years[0]
-    price = float(closes.iloc[-1])
+    price = float(closes.iloc[-1]) if closes is not None else None
     eps_fy = last["eps_diluted"]
     parts = (fin.get("ttm") or {}).get("eps_diluted")
     eps_ttm = ttm_value(parts) if parts else None
     eps, basis = (eps_ttm, "ttm") if eps_ttm is not None else (eps_fy, "fiscal_year")
-    pe = price / eps if eps and eps > 0 else None
+    pe = price / eps if price and eps and eps > 0 else None
     latest = pivot[last["fiscal_year_end"]]
     shares = latest.get("shares_outstanding") or latest.get("shares_diluted")
     shares_estimated = not shares
@@ -158,14 +159,18 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
         "financial": financial,
         "sic": fin.get("sic"),
         "price_to_book": mcap / equity if mcap and equity and equity > 0 else None,
-        "as_of": closes.index[-1].strftime("%Y-%m-%d"),
+        "foreign_filer": bool(fin.get("foreign_filer")),
+        "reporting_currency": fin.get("reporting_currency", "USD"),
+        "accounting_standard": fin.get("accounting_standard", "us-gaap"),
+        "annual_form": fin.get("annual_form", "10-K"),
+        "as_of": closes.index[-1].strftime("%Y-%m-%d") if closes is not None else last["fiscal_year_end"],
         "price": price,
         "pe": pe,
         "pe_basis": basis,               # "ttm" or "fiscal_year": which diluted EPS the headline P/E uses
         "eps_used": eps,
         "eps_ttm": eps_ttm,
         "ttm_period_end": parts[0]["end"] if parts else None,
-        "pe_fiscal_year": price / eps_fy if eps_fy and eps_fy > 0 else None,
+        "pe_fiscal_year": price / eps_fy if price and eps_fy and eps_fy > 0 else None,
         "earnings_negative": bool(eps is not None and eps <= 0),
         "pe_history_median": pe_median,
         "pe_history_years": len(past_pes),
@@ -211,6 +216,8 @@ def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
     """(P/E, "ttm" or "fiscal_year"), on trailing-twelve-month EPS when the filings give it."""
     try:
         fin = get_fundamentals(ticker, years=1, log=log)
+        if fin.get("foreign_filer"):
+            return None     # EPS in another currency and per ordinary share, against a US price
         prices = get_prices(ticker, period="5y", log=log)
     except DataUnavailable:
         return None
@@ -228,15 +235,21 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
     """Compute and log one ticker's valuation. Raises DataUnavailable (already logged by the data layer)."""
     sqlite_log.use_run(run_id)   # the data layer logs under the current run, not an explicit run_id
     fin = get_fundamentals(ticker, years=5, log=log)
-    prices = get_prices(ticker, period="5y", log=log)
-    adjusted = split_adjust(fin, splits_in(prices))
-    raw = unadjusted_closes(prices)
-    out = {"ticker": ticker, **compute_metrics(fin, prices["Close"] if raw is None else raw),
-           "split_adjusted_years": adjusted, "history_closes_dividend_adjusted": raw is None}
+    if fin.get("foreign_filer"):
+        # The US price is for an ADR or a share quoted in dollars against accounts in another
+        # currency and share count, so no price is read and no multiple is computed.
+        out = {"ticker": ticker, **compute_metrics(fin, None), "split_adjusted_years": [],
+               "history_closes_dividend_adjusted": None}
+    else:
+        prices = get_prices(ticker, period="5y", log=log)
+        adjusted = split_adjust(fin, splits_in(prices))
+        raw = unadjusted_closes(prices)
+        out = {"ticker": ticker, **compute_metrics(fin, prices["Close"] if raw is None else raw),
+               "split_adjusted_years": adjusted, "history_closes_dividend_adjusted": raw is None}
 
     out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
     out["peer_pe_basis"] = {}
-    if with_peers:
+    if with_peers and not out["foreign_filer"]:
         out["peers"] = peers_of(ticker)
         pes = {p: _peer_pe(p, log) for p in out["peers"]}
         out["peer_pes"] = {p: v[0] for p, v in pes.items() if v is not None}
@@ -279,11 +292,14 @@ def _signed_pct(x: float) -> str:
     return ("-" if x < 0 else "") + _pct(x)
 
 
-def _money(x: float) -> str:
+def _money(x: float, currency: str = "USD") -> str:
+    """$1.2 billion, or TWD 1.2 billion in another reporting currency. The fact checker matches
+    the number and its scale word, not the currency, so the code here is the only currency check."""
+    sign = "$" if currency == "USD" else f"{currency} "
     for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
         if abs(x) >= scale:
-            return f"${_r(abs(x) / scale, 1)} {word}"
-    return f"${_r(abs(x), 0)}"
+            return f"{sign}{_r(abs(x) / scale, 1)} {word}"
+    return f"{sign}{_r(abs(x), 0)}"
 
 
 def _moved(x: float, up: str, down: str) -> str:
@@ -303,7 +319,9 @@ def _peer_basis(basis: dict) -> str:
 def summarize(s: dict) -> str:
     t, last, out = s["ticker"], s["latest"], []
     ttm = s.get("pe_basis") == "ttm"
-    if s["earnings_negative"]:
+    if s.get("foreign_filer"):
+        out.append(_foreign_line(s))
+    elif s["earnings_negative"]:
         when = (f"over the twelve months to {s['ttm_period_end']}" if ttm else "in its latest fiscal year")
         out.append(f"{t} lost money {when} (diluted EPS of -${_r(abs(s['eps_used']), 2)}), "
                    f"so a P/E ratio is not meaningful.")
@@ -342,7 +360,12 @@ def summarize(s: dict) -> str:
         if last["operating_margin"] is not None:
             m += f"; operating margin is {_signed_pct(last['operating_margin'])}"
         out.append(m + ".")
-    if s.get("financial"):
+    if s.get("foreign_filer"):
+        if last["roe"] is not None:
+            out.append(f"Return on equity is {_signed_pct(last['roe'])}.")
+        if not s.get("financial"):
+            out += _cash_flow_lines(s)
+    elif s.get("financial"):
         out += _financial_lines(s)
     else:
         out += _cash_flow_lines(s)
@@ -359,7 +382,8 @@ QUALITY_LABELS = {"profitable": "profitable", "positive_fcf": "positive free cas
 def _cash_flow_lines(s: dict) -> list[str]:
     last, out = s["latest"], []
     if last["free_cash_flow"] is not None:
-        f = f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}{_money(last['free_cash_flow'])}"
+        f = (f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}"
+             f"{_money(last['free_cash_flow'], s.get('reporting_currency', 'USD'))}")
         if last["fcf_growth"] is not None:
             f += f", {_moved(last['fcf_growth'], 'up', 'down')} {_pct(last['fcf_growth'])} on the year before"
         if last["capex_coverage"] is not None:
@@ -377,6 +401,16 @@ def _cash_flow_lines(s: dict) -> list[str]:
         elif last["net_debt_to_ebitda"] is not None and last["net_debt_to_ebitda"] > 0:
             out.append(f"Net debt is {_r(last['net_debt_to_ebitda'], 1)} times EBITDA.")
     return out
+
+
+def _foreign_line(s: dict) -> str:
+    standard = "IFRS" if s["accounting_standard"] == "ifrs-full" else "US GAAP"
+    cur = s["reporting_currency"]
+    where = (f"its accounts are in {cur} while its US listing is priced in dollars and may stand for a different "
+             f"number of ordinary shares (an ADR)" if cur != "USD" else
+             "its US listing may stand for a different number of ordinary shares (an ADR)")
+    return (f"{s['ticker']} is a foreign filer (Form {s['annual_form']}, {standard}): {where}, so I do not compute "
+            f"P/E, EV/EBITDA, P/S, P/FCF or market cap, and give no cheap-or-expensive view.")
 
 
 def _financial_lines(s: dict) -> list[str]:

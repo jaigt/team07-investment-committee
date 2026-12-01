@@ -147,14 +147,15 @@ def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
     return tag, {k: v[1] for k, v in best.items()}
 
 
-def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool):
-    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}."""
+def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool, forms: tuple[str, ...] = ("10-K",)):
+    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}.
+    forms: the annual report forms to read (foreign filers use 20-F or 40-F)."""
     best_tag, best = None, {}
     for tag in tags:
         entries = gaap.get(tag, {}).get("units", {}).get(unit, [])
         series = {}
         for e in entries:
-            if not str(e.get("form", "")).startswith("10-K") or not e.get("end"):
+            if not str(e.get("form", "")).startswith(forms) or not e.get("end"):
                 continue
             if flow:
                 if not e.get("start"):
