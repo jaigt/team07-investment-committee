@@ -46,7 +46,7 @@ _KEYWORDS = {
                   r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
     "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if|how much (?:could|can|might) i lose",
     "briefer": (r"what happened|\bbrief(?:ing)?\b|moved|news|this week"
-                r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
+                r"|report earnings|reports earnings|earnings date|\b(?:8|10)-[kq]\b|\bfil(?:e|es|ed|ing|ings)\b|interest rates?|10-year|treasury"),
 }
 # "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
 # Without this the word "portfolio" would also send them to the risk specialist.
@@ -131,7 +131,7 @@ def extract_tickers(question: str) -> list[str]:
     question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
     mixed = any(c.islower() for c in question) and any(c.isupper() for c in question)
     # three or more capitalised words in a row is shouting ("IS MSFT A GOOD BUY RIGHT NOW"), not symbols
-    shouted = [r.span() for r in re.finditer(r"(?<![\w.])[A-Z]+(?: +[A-Z]+){2,}(?!\w)", question)]
+    shouted = [r.span() for r in re.finditer(r"(?<![\w.])[A-Z]+(?:['’][A-Z]+)*(?: +[A-Z]+(?:['’][A-Z]+)*){2,}(?!\w)", question)]
     for m in _SECURITY_NAMES.finditer(question):
         text = m.group("name") or m.group("sym")
         if m.group("name"):

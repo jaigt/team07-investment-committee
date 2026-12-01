@@ -83,6 +83,21 @@ def test_llm_wording_is_used_and_sees_findings_and_conclusion(ask):
     assert "Conclusion: The specialists disagree, so both views are shown." in sent
 
 
+@pytest.mark.parametrize("question, agents", [
+    ("Is AAPL cheap?", ["value"]),
+    ("Is AAPL cheap, and is it overbought?", ["value", "technical"]),   # the stubs disagree here, see the test above
+])
+def test_no_conclusion_line_when_there_is_nothing_to_conclude(ask, question, agents):
+    fake = FakeLLM(plan={"agents": agents, "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.")
+    ask(question, fake)
+    sent = fake.calls[1][1]
+    if len(agents) == 1:
+        assert "Conclusion" not in sent and "do not disagree" not in sent
+    else:
+        assert "Conclusion: The specialists disagree" in sent
+    assert "Never mention the committee" in fake.calls[1][0]
+
+
 def test_a_number_the_llm_invents_is_dropped(ask):
     fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]},
                    answer="AAPL trades at 31.2x earnings. Analysts expect EPS of $9.15 next year.")

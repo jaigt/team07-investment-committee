@@ -280,6 +280,10 @@ def test_every_peer_group_member_resolves_in_any_case():
     ("Briefly, is Costco expensive?", ["COST"], None, ["value"]),
     ("Give me a weekly briefing on Apple.", ["AAPL"], None, ["briefer"]),
     ("Brief me on the market.", [], None, ["briefer"]),
+    ("Did Apple file a 10-K?", ["AAPL"], None, ["briefer"]),
+    ("Has Apple filed its latest 10-Q?", ["AAPL"], None, ["briefer"]),
+    ("Which companies file 8-Ks late?", [], None, ["briefer"]),
+    ("Is Apple's profile of growth good?", ["AAPL"], None, ["value"]),
 ])
 def test_keyword_router_stock_decisions_and_stray_words(question, tickers, portfolio, plan):
     req = Request(question=question, run_id="r", tickers=tickers, portfolio=portfolio)
@@ -300,6 +304,7 @@ def test_keyword_router_stock_decisions_and_stray_words(question, tickers, portf
     ("Did Apple file a 10-K?", ["AAPL"]),
     ("Isn't Apple cheap?", ["AAPL"]),
     ("DON'T BUY Apple now", ["AAPL"]),
+    ("I DON'T KNOW if AAPL is cheap", ["AAPL"]),
 ])
 def test_extract_tickers_shouting_and_single_letters(question, tickers):
     assert lead_graph.extract_tickers(question) == tickers
