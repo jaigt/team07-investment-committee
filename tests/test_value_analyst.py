@@ -582,6 +582,25 @@ def test_a_dividend_that_cannot_be_undone_falls_back_to_adjusted_closes_and_says
     assert s["years"][0]["close"] == pytest.approx(100 * 0.98 * 0.98)   # the adjusted close, flagged as such
 
 
+def test_zero_trailing_eps_is_break_even_not_a_loss(log, monkeypatch):
+    monkeypatch.setitem(QUARTERS, "TNL", [("2026-01-01", "2026-06-30", -0.5, "2026-08-01"),
+                                          ("2025-01-01", "2025-06-30", 0.5, "2026-08-01")])   # 1.0 - 0.5 - 0.5
+    f = va.value_analyst(Request("Is TNL cheap?", "r1", tickers=["TNL"]), log)
+    assert f.summary.startswith("TNL broke even over the twelve months to 2026-06-30 (diluted EPS rounds to zero), "
+                                "so a P/E ratio is not meaningful.")
+    assert "lost money" not in f.summary and "$0.00" not in f.summary
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def test_zero_fiscal_year_eps_is_break_even_not_a_loss(log, monkeypatch):
+    monkeypatch.setitem(FIN, "LLL", {2024: dict(revenue=400, net_income=40, eps=1.0),
+                                     2025: dict(revenue=380, net_income=0, eps=0.0)})
+    f = va.value_analyst(Request("Is LLL cheap?", "r1", tickers=["LLL"]), log)
+    assert f.summary.startswith("LLL broke even in its latest fiscal year (diluted EPS rounds to zero), "
+                                "so a P/E ratio is not meaningful.")
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
 def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
     from datalayer.fundamentals import ttm_parts
     fy = {"start": "2025-01-01", "end": "2025-12-31", "val": 4.0, "form": "10-K", "filed": "2026-02-01"}

@@ -365,8 +365,11 @@ def summarize(s: dict) -> str:
                    f"cheap-or-expensive view; the figures below are from that period.")
     elif s["earnings_negative"]:
         when = (f"over the twelve months to {s['ttm_period_end']}" if ttm else "in its latest fiscal year")
-        out.append(f"{t} lost money {when} (diluted EPS of -${_r(abs(s['eps_used']), 2)}), "
-                   f"so a P/E ratio is not meaningful.")
+        cents = _r(abs(s["eps_used"]), 2)
+        if cents == "0.00":
+            out.append(f"{t} broke even {when} (diluted EPS rounds to zero), so a P/E ratio is not meaningful.")
+        else:
+            out.append(f"{t} lost money {when} (diluted EPS of -${cents}), so a P/E ratio is not meaningful.")
     elif s["pe"]:
         if ttm:
             out.append(f"{t} trades at {_r(s['pe'], 1)}x its trailing-twelve-month diluted EPS of "
