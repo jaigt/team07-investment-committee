@@ -286,6 +286,38 @@ def test_keyword_router_stock_decisions_and_stray_words(question, tickers, portf
     assert sorted(lead_graph.keyword_router(req)) == plan
 
 
+@pytest.mark.parametrize("question, tickers", [
+    ("Is MSFT A GOOD BUY RIGHT NOW?", ["MSFT"]),
+    ("Is PLTR overbought?", ["PLTR"]),
+    ("Compare PLTR and SNOW", ["PLTR", "SNOW"]),
+    ("Compare PLTR SNOW", ["PLTR", "SNOW"]),
+    ("Is AT&T cheap?", ["T"]),
+    ("is at&t cheap?", ["T"]),
+    ("Is T cheap?", ["T"]),
+    ("Is F a buy?", ["F"]),
+    ("Is I a ticker?", []),
+    ("Is A cheap?", []),
+    ("Did Apple file a 10-K?", ["AAPL"]),
+    ("Isn't Apple cheap?", ["AAPL"]),
+    ("DON'T BUY Apple now", ["AAPL"]),
+])
+def test_extract_tickers_shouting_and_single_letters(question, tickers):
+    assert lead_graph.extract_tickers(question) == tickers
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("I own AAPL. Is it risky to hold?", ["risk", "technical", "value"]),
+    ("I'm holding AAPL, is it cheap?", ["risk", "value"]),
+    ("I already own AAPL. Should I sell?", ["risk", "technical", "value"]),
+    ("Who owns Apple?", ["technical", "value"]),
+    ("Is Apple a hold?", ["technical", "value"]),
+    ("Should I hold Apple for 10 years?", ["technical", "value"]),
+])
+def test_owning_a_stock_is_personal_but_the_word_hold_alone_is_not(question, plan):
+    req = Request(question=question, run_id="r", tickers=["AAPL"])
+    assert sorted(lead_graph.keyword_router(req)) == plan
+
+
 def test_an_llm_plan_with_no_specialists_is_recorded_in_plan_source(ask, monkeypatch):
     monkeypatch.setattr(lead_graph.llm_steps, "plan", lambda q: {"agents": [], "tickers": []})
     r = ask("hello there", use_llm=True)

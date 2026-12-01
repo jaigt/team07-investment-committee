@@ -55,7 +55,9 @@ _CHANGES = (r"what has changed|what have changed|what changed|changed since|sinc
 # The risk specialist only reads the user's saved portfolio, so a risk word about a named stock with
 # nothing personal in the question (Is Tesla risky? Should I sell AAPL?) is a stock question, not a risk run.
 _PERSONAL = r"\bmy\b|\bour\b|portfolio|holdings?\b|position|\bshares\b|retire|savings|% of"
-_WHAT_IF = r"what if|what happens|riskier|less risky|\bif i (?:add|buy|sell|trim)"
+# "I own/hold X" (not "should I hold", "who owns", or the analyst rating "a hold").
+_OWNS = r"(?<!should )(?<!could )(?<!would )\bi(?:'m| am)? (?:already |currently |still )?(?:own|hold|holding|bought)\b"
+_WHAT_IF =r"what if|what happens|riskier|less risky|\bif i (?:add|buy|sell|trim)"
 _DECISION = (r"\bshould i\b.*\b(?:buy|sell|add|trim|hold|invest|put)\b|\b(?:good|bad) (?:buy|sell)\b|\ba (?:buy|sell)\b"
              r"|\bwould you (?:buy|sell|add|hold|trim)\b")
 
@@ -65,7 +67,7 @@ _NOT_TICKERS = frozenset((
     "VAR BUY SELL HOLD LONG SHORT USD EUR GBP JPY CAD AND OR NOT THE FOR ASAP FAQ Q PM AM DD DIY NEW OLD IS BE DO IF "
     "ALL ANY CAN HOW WHY WHO WHAT WHEN").split())
 # Real symbols that are also ordinary words or letters: accepted only as capitals inside a mixed-case question.
-_AMBIGUOUS = frozenset(("COST", "DECK", "COP", "META", "F", "C", "V", "MA", "MS"))
+_AMBIGUOUS = frozenset(("COST", "DECK", "COP", "META", "F", "C", "V", "T", "MA", "MS"))
 _ETFS = ("SPY", "QQQ", "VTI", "VOO")
 _COMPANY_TICKERS = {
     "Apple": "AAPL", "Microsoft": "MSFT", "Amazon": "AMZN", "Google": "GOOGL", "Alphabet": "GOOGL",
@@ -82,7 +84,7 @@ _COMPANY_TICKERS = {
     "Salesforce": "CRM", "Oracle": "ORCL", "Cisco": "CSCO", "IBM": "IBM", "Boeing": "BA",
     "Home Depot": "HD", "McDonald's": "MCD", "Starbucks": "SBUX", "UnitedHealth": "UNH",
     "Procter & Gamble": "PG", "Palantir": "PLTR", "Uber": "UBER", "Airbnb": "ABNB", "PayPal": "PYPL",
-    "Spotify": "SPOT", "ASML": "ASML", "TSMC": "TSM", "Toyota": "7203.T", "Shake Shack": "SHAK",
+    "AT&T": "T", "Spotify": "SPOT", "ASML": "ASML", "TSMC": "TSM", "Toyota": "7203.T", "Shake Shack": "SHAK",
     "S&P 500": "SPY", "S&P500": "SPY", "Nasdaq 100": "QQQ",
 }
 # Names that are also everyday words ("the price target") count only when capitalised.
@@ -128,6 +130,8 @@ def extract_tickers(question: str) -> list[str]:
     seen = []
     question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
     mixed = any(c.islower() for c in question) and any(c.isupper() for c in question)
+    # three or more capitalised words in a row is shouting ("IS MSFT A GOOD BUY RIGHT NOW"), not symbols
+    shouted = [r.span() for r in re.finditer(r"(?<![\w.])[A-Z]+(?: +[A-Z]+){2,}(?!\w)", question)]
     for m in _SECURITY_NAMES.finditer(question):
         text = m.group("name") or m.group("sym")
         if m.group("name"):
@@ -137,12 +141,14 @@ def extract_tickers(question: str) -> list[str]:
             t = _ALIASES[text.lower()]
         else:
             t, typed_caps = text.upper(), text.isupper() and mixed
-            if t in _NOT_TICKERS:
+            if t in _NOT_TICKERS or len(t) == 1 and question[max(m.start() - 1, 0)] in "'’":
                 continue
             if t in _KNOWN_SYMBOLS:
                 if t in _AMBIGUOUS and not typed_caps:
                     continue
-            elif not t[0].isdigit() and (not typed_caps or len(t) < 2 or "." in t and len(t) < 4):
+            elif not t[0].isdigit() and (not typed_caps or len(t) < 2 or "." in t and len(t) < 4
+                                         or any(a <= m.start() < b for a, b in shouted)
+                                         or re.match(r"['’][A-Za-z]", question[m.end():])):
                 continue
         if t not in seen:
             seen.append(t)
@@ -156,9 +162,15 @@ def keyword_router(req: Request) -> list[str]:
     if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
         return ["technical"]
     plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
-    personal = bool(req.portfolio) or bool(re.search(_PERSONAL, q))
+    owns = bool(req.tickers) and bool(re.search(_OWNS, q))
+    personal = owns or bool(req.portfolio) or bool(re.search(_PERSONAL, q))
     if "risk" in plan and req.tickers and not personal:
         plan.remove("risk")
+    if owns:
+        if "risk" not in plan:
+            plan.append("risk")
+        if "value" not in plan and "technical" not in plan:
+            plan += ["value", "technical"]
     if req.tickers and re.search(_DECISION, q) and not re.search(_WHAT_IF, q):
         if "value" not in plan and "technical" not in plan:
             plan += ["value", "technical"]
