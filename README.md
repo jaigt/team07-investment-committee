@@ -107,7 +107,7 @@ python -m evaluation.run chatbot $snapshot $key data/cache/evaluation/chatbot.js
 python -m evaluation.score $key data/cache/evaluation/committee.jsonl data/cache/evaluation/committee_scores.json --judgements data/cache/evaluation/committee_review.json
 ```
 
-The committee and fixed-pipeline run records include the resolver's `resolution`, so `evaluation.score` marks each conflict question pass or fail with no hand review (`conflict_source` is `auto`). Rule 2 passes when the final answer has no untraceable claim left. Add `"conflict_pass": true` or `false` for a question in the judgements file to override it (`manual`). The chatbot has no resolver, so its conflict questions stay unscored until reviewed by hand.
+The committee and fixed-pipeline run records include the resolver's `resolution`, so `evaluation.score` marks each conflict question pass or fail with no hand review (`conflict_source` is `auto`). Rule 2 passes when the final answer has no untraceable claim left. A question labelled `1_breach_recorded` (a limit breach with no disagreeing agent, such as Q42 on the dated snapshot) passes when the resolver recorded the breach; `1_risk_limits_win` still needs a real override. Add `"conflict_pass": true` or `false` for a question in the judgements file to override it (`manual`). The chatbot has no resolver, so its conflict questions stay unscored until reviewed by hand.
 
 The non-LLM baselines (linear regression, ridge, lasso, XGBoost and an LSTM) use only price features and predict whether a stock closes higher 5 trading days later. They are scored walk-forward (expanding training window, a buffer of trading days, then a test window) on non-overlapping samples, with a Wilson interval on accuracy and a bootstrap interval on the Sharpe ratio of a long-or-flat strategy, next to buy-and-hold. The LSTM needs `torch`; without it that row is reported as skipped. The table also shows how often each model was long. On some Macs, loading XGBoost and torch in one process crashes, so run `--models lstm` as its own command.
 
@@ -120,7 +120,7 @@ python -m evaluation.ml_baselines AAPL MSFT --period 10y --save-prices frozen_pr
 python -m evaluation.ml_baselines --csv frozen_prices/AAPL.csv frozen_prices/MSFT.csv
 ```
 
-`--save-prices` writes one CSV per ticker plus a `manifest.json` (fetch time, period, row counts, file hashes) to a new folder.
+`--save-prices` writes one CSV per ticker plus a `manifest.json` (fetch time, period, row counts, file hashes) to a new folder. The baselines run on saved Yahoo closes rather than the dated benchmark snapshot, because the snapshot holds only about two years of prices, fewer than the 504-day minimum training window plus the buffer and a test window need. Samples are taken as every 5th row of the whole table, so no two kept 5-day returns overlap, including across test-window boundaries.
 
 Set `OPENAI_API_KEY` for the chatbot baseline and LLM-enabled committee. Both default to the same `OPENAI_MODEL`. Set `LLM_DISABLED=1` for a deterministic committee smoke test and add `--ids Q13 Q28 Q35` for a small run. Each output path must be new. The fixed baseline invokes all four specialists through the same checker and resolver with deterministic drafting. The chatbot makes one call per question without data or tools.
 

@@ -220,7 +220,7 @@ def walk_forward(close: pd.Series, horizon: int = 5, buffer: int = 63, models=No
             for tr, te in splits:
                 train, test = table.iloc[tr], table.iloc[te]
                 p = MODELS[name]().fit_predict(train, test)
-                keep = slice(None, None, horizon)                      # non-overlapping samples
+                keep = te % horizon == 0      # every horizon-th row of the whole table, so samples never overlap, even across windows
                 y.append(test["y"].to_numpy()[keep])
                 pred.append(p[keep])
                 fwd.append(test["fwd_ret"].to_numpy()[keep])

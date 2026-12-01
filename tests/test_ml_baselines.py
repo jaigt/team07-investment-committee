@@ -171,3 +171,20 @@ def test_cli_can_rerun_from_frozen_files_with_the_same_result(tmp_path, capsys, 
     mb.main(["--csv", str(tmp_path / "f" / "AAA.csv"), "--models", "linear", "--train-min", "300", "--test-len", "63"])
     second = capsys.readouterr().out.splitlines()
     assert first[-1] == second[-1]
+
+
+def test_samples_stay_a_full_horizon_apart_even_across_test_windows():
+    # 63-row windows are not a multiple of 5, so sampling inside each window left a 3-row gap at the seam
+    horizon = 5
+    kept = []
+    for _, te in mb.walk_forward_splits(900, train_min=300, test_len=63, buffer=63):
+        kept += list(te[te % horizon == 0])
+    assert len(kept) > 20 and min(np.diff(kept)) >= horizon
+
+
+def test_walk_forward_scores_the_same_samples_the_seam_check_keeps(monkeypatch):
+    close = prices(n=900, seed=5)
+    rows = mb.walk_forward(close, horizon=5, buffer=63, models=["linear"], train_min=300, test_len=63)
+    table = mb.build_table(close, 5)
+    expected = sum(int((te % 5 == 0).sum()) for _, te in mb.walk_forward_splits(len(table), 300, 63, 63))
+    assert rows[0]["n"] == expected

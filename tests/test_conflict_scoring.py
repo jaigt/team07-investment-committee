@@ -74,3 +74,17 @@ def test_questions_without_a_conflict_rule_are_not_applicable():
     row = score.review(run(), {"expected_agents": ["value", "technical"], "numbers": {}},
                        {}, score.load_checker())
     assert row["conflict_applicable"] is False and row["conflict_pass"] is None
+
+
+def test_breach_recorded_label_passes_when_a_breach_is_recorded_without_an_override():
+    run = {"answer": "Apple would be 71.25% of the portfolio.", "error": None,
+           "resolution": {"stance": "bearish", "rule": None, "show_both_sides": False,
+                          "risk_flags": ["single_stock_limit"]}}
+    assert score.auto_conflict("1_breach_recorded", run, []) is True
+    assert score.auto_conflict("1_risk_limits_win", run, []) is False      # strict label still needs a real override
+
+
+def test_breach_recorded_label_fails_without_a_recorded_breach_and_is_unscored_without_a_resolver():
+    run = {"answer": "x", "error": None, "resolution": {"stance": "neutral", "rule": None, "show_both_sides": False}}
+    assert score.auto_conflict("1_breach_recorded", run, []) is False
+    assert score.auto_conflict("1_breach_recorded", {"answer": "x", "error": None, "resolution": None}, []) is None

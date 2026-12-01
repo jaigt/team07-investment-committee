@@ -77,8 +77,10 @@ def resolve(findings, horizon=None) -> dict:
                    if not f.risk_flags and f.stance != "bearish"]
         if dissent:
             return {"stance": "bearish", "rule": 1, "show_both_sides": False,
+                    "risk_flags": flags,
                     "trace": f"risk limit breached ({', '.join(flags)}); overrides {', '.join(dissent)}"}
         return {"stance": "bearish", "rule": None, "show_both_sides": False,
+                "risk_flags": flags,
                 "trace": f"risk limit breached ({', '.join(flags)}); no agent disagrees"}
 
     if not _split(findings):

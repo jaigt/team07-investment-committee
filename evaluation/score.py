@@ -17,16 +17,28 @@ def load_checker():
     return module
 
 
+# A risk limit was breached and no agent disagreed, so there was nothing for Rule 1 to override.
+# Use this label for a question like Q42 on a snapshot where every finding is already bearish;
+# keep "1_risk_limits_win" for questions where the override really happens.
+BREACH_RECORDED = "1_breach_recorded"
+
+
 def auto_conflict(rule_label, run, untraceable):
     """Score conflict handling from the resolver's own decision, with no hand review.
 
     Rules 1, 3 and 4 pass when the lead graph's resolution used that rule (rule 4 also
-    has to show both sides). Rule 2 passes when an answer came back with no untraceable
+    has to show both sides). A "1_breach_recorded" label passes when the resolver recorded a risk
+    breach and stayed bearish, whether or not anyone disagreed. Rule 2 passes when an answer came back with no untraceable
     claim left in it. Returns None when the system has no resolver (the chatbot).
     """
-    number = int(str(rule_label).split("_", 1)[0])
     if run.get("error"):
         return False
+    if rule_label == BREACH_RECORDED:
+        resolution = run.get("resolution")
+        if resolution is None:
+            return None
+        return bool(resolution.get("risk_flags")) and resolution["stance"] == "bearish"
+    number = int(str(rule_label).split("_", 1)[0])
     if number == 2:
         return bool(run["answer"].strip()) and not untraceable
     resolution = run.get("resolution")
