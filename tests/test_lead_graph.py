@@ -478,3 +478,13 @@ def test_a_good_peer_file_adds_its_members(tmp_path):
     path = tmp_path / "peer_groups.json"
     path.write_text('{"groups": {"x": ["ZZTP", "BRK.B"]}}')
     assert "ZZTP" in routing._known_symbols(path)
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("What is Apple's EPS and FCF?", ["value"]),
+    ("How is Apple's ROE vs MSFT?", ["value"]),
+    ("Is Apple above its 50-day MA?", ["technical"]),
+])
+def test_abbreviated_metrics_route_to_one_specialist(question, plan):
+    req = Request(question=question, run_id="r", tickers=lead_graph.extract_tickers(question))
+    assert sorted(lead_graph.keyword_router(req)) == plan
