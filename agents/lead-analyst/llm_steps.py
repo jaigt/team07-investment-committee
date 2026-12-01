@@ -42,7 +42,7 @@ _PLAN_SYSTEM = (
     "3. An open buy, sell, add, hold or trade question about a stock, or whether it is a good setup or entry, "
     "gets value and technical. If the question already states its view on one aspect as a given before asking "
     "(it looks cheap, it is in an uptrend), use the specialists for the aspects it mentions. Add risk only when "
-    "the user's own money is part of the question: their portfolio, position size, holdings or retirement.\n"
+    "the user's own money is part of the question: their portfolio, position size, holdings or retirement; 'would you add it' or a time horizon alone is not.\n"
     "4. Risk, volatility or drawdown of one named stock or fund with no portfolio of the user's mentioned is "
     "technical (value and technical when the question is whether it is risky overall), never risk.\n"
     "5. A question that combines aspects gets each aspect's specialist; parts no specialist covers (analyst "
