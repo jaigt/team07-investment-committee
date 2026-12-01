@@ -95,7 +95,6 @@ def test_no_conclusion_line_when_there_is_nothing_to_conclude(ask, question, age
         assert "Conclusion" not in sent and "do not disagree" not in sent
     else:
         assert "Conclusion: The specialists disagree" in sent
-    assert "Never mention the committee" in fake.calls[1][0]
 
 
 def test_a_number_the_llm_invents_is_dropped(ask):

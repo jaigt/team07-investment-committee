@@ -19,11 +19,9 @@ and returning {"stance", "rule", "show_both_sides", "trace"}.
 """
 from __future__ import annotations
 
-import json
 import operator
 import re
 from dataclasses import replace
-from pathlib import Path
 from typing import Annotated, Callable, TypedDict
 
 from langchain_core.runnables import RunnableConfig
@@ -36,79 +34,8 @@ from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
+from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
-
-_KEYWORDS = {
-    # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
-    "value": (r"cheap|expensive|valu(?!e at risk)|worth|overpriced|underpriced|p/e|earnings multiple"
-              r"|revenue|net income|growth|margin|cash flow|profitab|capital spending|capex|dividend|market share"),
-    "technical": (r"trend|overextended|momentum|\brsi\b|moving average|overbought|oversold|chart"
-                  r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
-    "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if|how much (?:could|can|might) i lose",
-    "briefer": (r"what happened|\bbrief(?:ing)?\b|moved|news|this week"
-                r"|report earnings|reports earnings|earnings date|\b(?:8|10)-[kq]\b|\bfil(?:e|es|ed|ing|ings)\b|interest rates?|10-year|treasury"),
-}
-# "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
-# Without this the word "portfolio" would also send them to the risk specialist.
-_CHANGES = (r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
-            r"|what moved in my portfolio|what happened in my portfolio")
-# The risk specialist only reads the user's saved portfolio, so a risk word about a named stock with
-# nothing personal in the question (Is Tesla risky? Should I sell AAPL?) is a stock question, not a risk run.
-_PERSONAL = r"\bmy\b|\bour\b|portfolio|holdings?\b|position|\bshares\b|retire|savings|% of"
-# "I own/hold X" (not "should I hold", "who owns", or the analyst rating "a hold").
-_OWNS = r"(?<!should )(?<!could )(?<!would )\bi(?:'m| am)? (?:already |currently |still )?(?:own|hold|holding|bought)\b"
-_WHAT_IF =r"what if|what happens|riskier|less risky|\bif i (?:add|buy|sell|trim)"
-_DECISION = (r"\bshould i\b.*\b(?:buy|sell|add|trim|hold|invest|put)\b|\b(?:good|bad) (?:buy|sell)\b|\ba (?:buy|sell)\b"
-             r"|\bwould you (?:buy|sell|add|hold|trim)\b")
-
-_NOT_TICKERS = frozenset((
-    "I A AI IT OK UP US USA UK EU UN ETF ETFS ETN REIT IPO SEC CEO CFO COO CTO CPI PPI GDP FOMC FED YTD YOY QOQ MOM TTM LTM "
-    "EPS FCF ROE ROA ROIC ROI EBIT EBITDA PE PB PS PEG DCF WACC CAGR NAV AUM ATH RSI MACD SMA EMA BPS GAAP IFRS XBRL EDGAR "
-    "VAR BUY SELL HOLD LONG SHORT USD EUR GBP JPY CAD AND OR NOT THE FOR ASAP FAQ Q PM AM DD DIY NEW OLD IS BE DO IF "
-    "ALL ANY CAN HOW WHY WHO WHAT WHEN").split())
-# Real symbols that are also ordinary words or letters: accepted only as capitals inside a mixed-case question.
-_AMBIGUOUS = frozenset(("COST", "DECK", "COP", "META", "F", "C", "V", "T", "MA", "MS"))
-_ETFS = ("SPY", "QQQ", "VTI", "VOO")
-_COMPANY_TICKERS = {
-    "Apple": "AAPL", "Microsoft": "MSFT", "Amazon": "AMZN", "Google": "GOOGL", "Alphabet": "GOOGL",
-    "Meta": "META", "Facebook": "META", "Nvidia": "NVDA", "AMD": "AMD", "Broadcom": "AVGO",
-    "Qualcomm": "QCOM", "Intel": "INTC", "Costco": "COST", "Walmart": "WMT", "Target": "TGT",
-    "BJ's": "BJ", "Kroger": "KR", "Coca-Cola": "KO", "Coke": "KO", "PepsiCo": "PEP", "Pepsi": "PEP",
-    "Keurig Dr Pepper": "KDP", "Monster Beverage": "MNST", "Johnson & Johnson": "JNJ", "Pfizer": "PFE",
-    "Merck": "MRK", "AbbVie": "ABBV", "Eli Lilly": "LLY", "Lilly": "LLY", "Crocs": "CROX", "Nike": "NKE",
-    "Deckers": "DECK", "Lululemon": "LULU", "Exxon": "XOM", "ExxonMobil": "XOM", "Chevron": "CVX",
-    "ConocoPhillips": "COP", "Occidental": "OXY", "Tesla": "TSLA", "General Motors": "GM", "Ford": "F",
-    "JPMorgan": "JPM", "Bank of America": "BAC", "Citigroup": "C", "Wells Fargo": "WFC",
-    "Goldman Sachs": "GS", "Morgan Stanley": "MS", "Berkshire": "BRK.B", "Berkshire Hathaway": "BRK.B",
-    "Visa": "V", "Mastercard": "MA", "Disney": "DIS", "Netflix": "NFLX", "Adobe": "ADBE",
-    "Salesforce": "CRM", "Oracle": "ORCL", "Cisco": "CSCO", "IBM": "IBM", "Boeing": "BA",
-    "Home Depot": "HD", "McDonald's": "MCD", "Starbucks": "SBUX", "UnitedHealth": "UNH",
-    "Procter & Gamble": "PG", "Palantir": "PLTR", "Uber": "UBER", "Airbnb": "ABNB", "PayPal": "PYPL",
-    "AT&T": "T", "Spotify": "SPOT", "ASML": "ASML", "TSMC": "TSM", "Toyota": "7203.T", "Shake Shack": "SHAK",
-    "S&P 500": "SPY", "S&P500": "SPY", "Nasdaq 100": "QQQ",
-}
-# Names that are also everyday words ("the price target") count only when capitalised.
-_WORDLIKE_NAMES = frozenset(("target", "ford", "meta", "visa", "oracle", "coke", "lilly"))
-
-
-def _known_symbols() -> frozenset[str]:
-    symbols = set(_COMPANY_TICKERS.values()) | set(_ETFS)
-    try:
-        groups = json.loads((Path(__file__).resolve().parents[2] / "data" / "peer_groups.json").read_text())["groups"]
-        symbols.update(t for members in groups.values() for t in members)
-    except (OSError, ValueError, KeyError):
-        pass
-    return frozenset(symbols)
-
-
-_KNOWN_SYMBOLS = _known_symbols()
-_SECURITY_NAMES = re.compile(
-    r"(?<![\w.&])(?P<name>" + "|".join(sorted(map(re.escape, _COMPANY_TICKERS), key=len, reverse=True))
-    + r")(?![\w&])|(?<![\w.])(?P<sym>[0-9]{4}\.T|[A-Za-z]{1,5}(?:\.[A-Za-z])?)(?!\w)",
-    re.IGNORECASE,
-)
-_ALIASES = {name.lower(): ticker for name, ticker in _COMPANY_TICKERS.items()}
-
 
 class State(TypedDict, total=False):
     request: Request
@@ -122,63 +49,6 @@ class State(TypedDict, total=False):
     draft_source: str
     answer: str
     dropped: list[str]
-
-
-def extract_tickers(question: str) -> list[str]:
-    """Tickers in the order named. Company names and known symbols resolve in any case; an unknown
-    symbol is accepted only as capitals inside a mixed-case question (PLTR)."""
-    seen = []
-    question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
-    mixed = any(c.islower() for c in question) and any(c.isupper() for c in question)
-    # three or more capitalised words in a row is shouting ("IS MSFT A GOOD BUY RIGHT NOW"), not symbols
-    shouted = [r.span() for r in re.finditer(r"(?<![\w.])[A-Z]+(?:['’][A-Z]+)*(?: +[A-Z]+(?:['’][A-Z]+)*){2,}(?!\w)", question)]
-    for m in _SECURITY_NAMES.finditer(question):
-        text = m.group("name") or m.group("sym")
-        if m.group("name"):
-            if text.lower() in _WORDLIKE_NAMES and (
-                    not text[0].isupper() or question[:m.start()].lower().endswith("price ")):
-                continue
-            t = _ALIASES[text.lower()]
-        else:
-            t, typed_caps = text.upper(), text.isupper() and mixed
-            if t in _NOT_TICKERS or len(t) == 1 and question[max(m.start() - 1, 0)] in "'’":
-                continue
-            if t in _KNOWN_SYMBOLS:
-                if t in _AMBIGUOUS and not typed_caps:
-                    continue
-            elif not t[0].isdigit() and (not typed_caps or len(t) < 2 or "." in t and len(t) < 4
-                                         or any(a <= m.start() < b for a, b in shouted)
-                                         or re.match(r"['’][A-Za-z]", question[m.end():])):
-                continue
-        if t not in seen:
-            seen.append(t)
-    return seen
-
-
-def keyword_router(req: Request) -> list[str]:
-    q = req.question.lower()
-    if re.search(_CHANGES, q):
-        return ["briefer"]
-    if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
-        return ["technical"]
-    plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
-    owns = bool(req.tickers) and bool(re.search(_OWNS, q))
-    personal = owns or bool(req.portfolio) or bool(re.search(_PERSONAL, q))
-    if "risk" in plan and req.tickers and not personal:
-        plan.remove("risk")
-    if owns:
-        if "risk" not in plan:
-            plan.append("risk")
-        if "value" not in plan and "technical" not in plan:
-            plan += ["value", "technical"]
-    if req.tickers and re.search(_DECISION, q) and not re.search(_WHAT_IF, q):
-        if "value" not in plan and "technical" not in plan:
-            plan += ["value", "technical"]
-        if personal and "risk" not in plan:
-            plan.append("risk")
-    if not plan and req.tickers:
-        plan = ["value", "technical"]
-    return plan
 
 
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
