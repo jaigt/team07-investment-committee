@@ -123,7 +123,8 @@ RAW_FACTS = {
                  _fact(2025, 25_900_000_000, instant=True)]}}},
              "ifrs-full": {
         "Revenue": {"units": {"TWD": [_fact(2024, 2.9e12), _fact(2025, 3.8e12)],
-                              "USD": [_fact(2025, 1.2e11)]}},
+                              # plus one US-dollar quarter repeated across five 20-F/6-K-era filings
+                              "USD": [_fact(2025, 1.2e11)] + [{**_fact(2025, 3e10), "start": "2025-10-01"}] * 5}},
         "ProfitLossAttributableToOwnersOfParent": {"units": {"TWD": [_fact(2024, 1.17e12), _fact(2025, 1.71e12)]}},
         "ProfitLoss": {"units": {"TWD": [_fact(2024, 1.18e12), _fact(2025, 1.72e12)]}},
         "ProfitLossFromOperatingActivities": {"units": {"TWD": [_fact(2025, 1.9e12)]}},

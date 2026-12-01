@@ -28,6 +28,22 @@ def test_a_same_day_10q_amendment_wins(quarters):
     assert ttm_value(ttm_parts([FY, *quarters, PRIOR], "2025-12-31")) == pytest.approx(4.0 + 3.5 - 1.5)
 
 
+def test_reporting_currency_counts_distinct_full_years_only():
+    from datalayer.fundamentals import IFRS_TAXONOMY, reporting_currency
+
+    def fact(start, end, val):
+        return {"start": start, "end": end, "val": val, "form": "20-F", "filed": "2026-04-15"}
+    twd = [fact(f"{y}-01-01", f"{y}-12-31", 1e12) for y in (2024, 2025)]
+    usd_quarters = [fact("2025-10-01", "2025-12-31", 1e10)] * 5        # one quarter repeated in five filings
+    ns = {"Revenue": {"units": {"TWD": twd, "USD": usd_quarters}},
+          "ProfitLossAttributableToOwnersOfParent": {"units": {"TWD": twd, "USD": usd_quarters}}}
+    assert reporting_currency(ns, IFRS_TAXONOMY) == ("TWD", "20-F")
+    usd_year = [fact("2025-01-01", "2025-12-31", 3e10)] * 4              # a convenience translation, repeated
+    ns["Revenue"]["units"]["USD"] = usd_year
+    ns["ProfitLossAttributableToOwnersOfParent"]["units"]["USD"] = usd_year
+    assert reporting_currency(ns, IFRS_TAXONOMY)[0] == "TWD"
+
+
 def test_a_later_filing_still_beats_a_same_day_amendment():
     later = eps("2025-01-01", "2025-12-31", 5.0, "10-K", "2026-03-01")
     assert ttm_value(ttm_parts([FY_A, later, YTD, PRIOR], "2025-12-31")) == pytest.approx(6.5)

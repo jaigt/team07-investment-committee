@@ -165,9 +165,10 @@ def _anchor(series: dict) -> list[str]:
 
 def reporting_currency(ns: dict, taxonomy: dict) -> tuple[str | None, str | None]:
     """(currency, form) a foreign filer reports revenue and net income in on its 20-F or 40-F.
-    The currency with the most annual facts wins, so a one-year US-dollar convenience
-    translation does not displace the reporting currency."""
-    counts, forms = {}, {}
+    The currency with the most distinct full-year periods wins, so a one-year US-dollar
+    convenience translation, quarterly figures, or one period repeated across filings do
+    not displace the reporting currency."""
+    periods, forms = {}, {}
     for key in ("revenue", "net_income"):
         for concept in taxonomy[key][1]:
             for unit, entries in ns.get(concept, {}).get("units", {}).items():
@@ -175,12 +176,13 @@ def reporting_currency(ns: dict, taxonomy: dict) -> tuple[str | None, str | None
                     continue
                 for e in entries:
                     form = str(e.get("form", ""))
-                    if form.startswith(FOREIGN_FORMS):
-                        counts[unit] = counts.get(unit, 0) + 1
-                        forms[form[:4]] = forms.get(form[:4], 0) + 1
-    if not counts:
+                    if (form.startswith(FOREIGN_FORMS) and e.get("start") and e.get("end")
+                            and 350 <= _days(e["start"], e["end"]) <= 380):
+                        periods.setdefault(unit, set()).add((key, e["start"], e["end"]))
+                        forms.setdefault(form[:4], set()).add((key, e["start"], e["end"]))
+    if not periods:
         return None, None
-    return max(counts, key=counts.get), max(forms, key=forms.get)
+    return (max(periods, key=lambda u: len(periods[u])), max(forms, key=lambda f: len(forms[f])))
 
 
 def _days(a: str, b: str) -> int:
