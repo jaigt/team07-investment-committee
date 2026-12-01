@@ -4,8 +4,8 @@
     value_snapshot(ticker, log, run_id) -> dict # one ticker; logged as a derived row
     compute_metrics(fin, closes) -> dict        # pure math, no I/O
 
-Python computes every number. Annual figures come from SEC filings
-(datalayer.fundamentals), prices from yfinance (datalayer.prices).
+Python computes every number. Annual figures and the trailing-twelve-month EPS
+come from SEC filings (datalayer.fundamentals), prices from yfinance (datalayer.prices).
 Everything in the Finding's summary is in the logged value_snapshot row.
 
 Built on Mosaic (mosaic/engine.py, copied unchanged): per-year margins, returns,
@@ -14,10 +14,22 @@ P/FCF, P/S, FCF yield) come from its engine. Added here: P/E against the
 company's own history and against peers, the view, the wording and the logging.
 Mosaic's DCF is computed by the engine but not reported.
 
+The headline and peer P/Es use trailing-twelve-month diluted EPS when the latest
+10-Q gives it, else the latest fiscal year's; past P/Es are fiscal-year-end close
+over that year's EPS. Financial companies (SIC 6000-6799) get price-to-book and
+return on equity in place of the cash-flow, EV and debt items. Foreign filers
+(20-F / 40-F) get no price-based figure at all, and funds get no valuation.
+
 Known limits:
-- P/E uses the latest fiscal year's diluted EPS, not trailing twelve months.
-- Historical closes are dividend-adjusted, so past P/Es of dividend payers read slightly low.
 - Peers come from data/peer_groups.json, a hand-written list.
+- Market cap and price-to-book use the share count at the last fiscal year end, and
+  price-to-book uses total shareholders' equity (preferred stock included).
+- Past closes are dividend-adjusted when the cached price frame has no Dividends
+  column (files cached before that column was kept); history_closes_dividend_adjusted says so.
+- A company is treated as non-financial when its SEC submissions file cannot be read.
+- Funds are recognised by a short list of tickers and by fund words in the SEC name.
+- The IFRS concept list (datalayer.fundamentals.IFRS_TAXONOMY) has not been checked
+  against a real IFRS filing.
 """
 from __future__ import annotations
 
