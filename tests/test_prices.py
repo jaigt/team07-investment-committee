@@ -56,6 +56,33 @@ def test_dividend_adjustment_is_undone_exactly():
     assert prices.unadjusted_closes(df[["Close"]]) is None          # no dividend column: cannot undo it
 
 
+def _adjusted(raw, divs):
+    adj, factor = list(raw), 1.0
+    for i in range(len(raw) - 1, -1, -1):
+        adj[i] = raw[i] * factor
+        if i and divs[i]:
+            factor *= 1 - divs[i] / raw[i - 1]
+    return adj
+
+
+def test_a_missing_ex_date_close_keeps_its_dividend():
+    days = pd.bdate_range("2025-01-01", periods=4)
+    adj = _adjusted([100.0, 200.0, 190.0, 195.0], [0, 0, 10.0, 0])
+    adj[2] = float("nan")
+    df = pd.DataFrame({"Close": adj, "Dividends": [0, 0, 10.0, 0]}, index=days)
+    out = prices.unadjusted_closes(df)
+    assert out.index.tolist() == [days[0], days[1], days[3]]
+    assert out.tolist() == pytest.approx([100.0, 200.0, 195.0])
+
+
+def test_a_missing_close_before_an_ex_date_cannot_be_inverted():
+    days = pd.bdate_range("2025-01-01", periods=4)
+    adj = _adjusted([100.0, 200.0, 190.0, 195.0], [0, 0, 10.0, 0])
+    adj[1] = float("nan")
+    df = pd.DataFrame({"Close": adj, "Dividends": [0, 0, 10.0, 0]}, index=days)
+    assert prices.unadjusted_closes(df) is None
+
+
 def test_dividends_are_kept_in_the_cached_frame(tmp_path, monkeypatch):
     class WithDividends(FakeTicker):
         def history(self, period, auto_adjust):

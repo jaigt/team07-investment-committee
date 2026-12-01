@@ -44,23 +44,27 @@ def unadjusted_closes(df: pd.DataFrame) -> pd.Series | None:
     yfinance's auto-adjusted close multiplies every day before an ex-dividend date d by
     1 - D / raw close the day before d, so walking back from the last day (where adjusted
     equals raw) the raw close is recovered exactly: raw = adjusted / later factors, and on
-    the day before an ex-date raw = adjusted / later factors + D. None when the frame has
-    no "Dividends" column (older cache files, frozen snapshots)."""
+    the day before an ex-date raw = adjusted / later factors + D. Rows with no close keep
+    their dividend. None when the frame has no "Dividends" column (older cache files, frozen
+    snapshots), or when the day before an ex-date has no close, since the factor yfinance
+    applied cannot then be recovered; callers fall back to the adjusted close."""
     if "Dividends" not in df.columns:
         return None
-    close = df["Close"].dropna().sort_index()
-    divs = df["Dividends"].reindex(close.index).fillna(0.0)
-    raw, factor, pending = [], 1.0, 0.0
-    for day in reversed(close.index):
-        adj = float(close[day])
-        if pending:     # this is the last trading day before an ex-date carrying `pending`
-            r = adj / factor + pending
-            factor *= 1 - pending / r
+    df = df.sort_index()
+    divs = df["Dividends"].fillna(0.0)
+    raw, factor, pending = {}, 1.0, 0.0
+    for day in reversed(df.index):
+        adj = df.at[day, "Close"]
+        if pd.isna(adj):
+            if pending:
+                return None
+        elif pending:   # this is the trading day before an ex-date carrying `pending`
+            raw[day] = float(adj) / factor + pending
+            factor *= 1 - pending / raw[day]
         else:
-            r = adj / factor
-        raw.append(r)
+            raw[day] = float(adj) / factor
         pending = float(divs[day])
-    return pd.Series(list(reversed(raw)), index=close.index, name="Close")
+    return pd.Series(raw, name="Close").sort_index()
 
 
 def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,

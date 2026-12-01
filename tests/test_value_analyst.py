@@ -527,6 +527,17 @@ def test_a_domestic_filer_keeps_its_us_dollar_profile(log):
     assert (s["foreign_filer"], s["reporting_currency"], s["annual_form"]) == (False, "USD", "10-K")
 
 
+def test_a_dividend_that_cannot_be_undone_falls_back_to_adjusted_closes_and_says_so(log, monkeypatch):
+    def gappy(ticker, period, cache_dir):
+        df = _fake_download(ticker, period, cache_dir)
+        df.loc[pd.Timestamp("2025-05-30"), "Close"] = float("nan")     # the day before an ex-date
+        return df
+    monkeypatch.setattr(prices, "_download", gappy)
+    s = va.value_snapshot("DIV", log, "r1", with_peers=False)
+    assert s["history_closes_dividend_adjusted"] is True
+    assert s["years"][0]["close"] == pytest.approx(100 * 0.98 * 0.98)   # the adjusted close, flagged as such
+
+
 def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
     from datalayer.fundamentals import ttm_parts
     fy = {"start": "2025-01-01", "end": "2025-12-31", "val": 4.0, "form": "10-K", "filed": "2026-02-01"}
