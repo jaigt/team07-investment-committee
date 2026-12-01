@@ -18,7 +18,8 @@ The headline and peer P/Es use trailing-twelve-month diluted EPS when the latest
 10-Q gives it, else the latest fiscal year's; past P/Es are fiscal-year-end close
 over that year's EPS. Financial companies (SIC 6000-6799) get price-to-book and
 return on equity in place of the cash-flow, EV and debt items. Foreign filers
-(20-F / 40-F) get no price-based figure at all, and funds get no valuation.
+(20-F / 40-F) get no price-based figure at all, nor does a company whose latest
+reported period ended more than STALE_DAYS before the latest price; funds get no valuation.
 
 Known limits:
 - Peers come from data/peer_groups.json, a hand-written list.
@@ -51,6 +52,11 @@ from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"
 MAX_PEERS = 4
+# Latest reported period older than this before the latest price: no P/E or other multiple.
+# A filer that is up to date is at most about 16 months behind (12-month year plus up to
+# 4 months to file a 20-F; 60-90 days for a 10-K); 18 months leaves room for a late or
+# extended filing and still catches a company whose filings stopped or were not read.
+STALE_DAYS = 548
 MAX_TICKERS = 3    # a question comparing companies gets at most this many snapshots; the rest are named as left out
 
 # Figures the data layer does not have. A question about one of them gets this sentence and no figure.
@@ -136,14 +142,18 @@ def compute_metrics(fin: dict, closes: pd.Series | None) -> dict:
     parts = (fin.get("ttm") or {}).get("eps_diluted")
     eps_ttm = ttm_value(parts) if parts else None
     eps, basis = (eps_ttm, "ttm") if eps_ttm is not None else (eps_fy, "fiscal_year")
-    pe = price / eps if price and eps and eps > 0 else None
+    period_end = parts[0]["end"] if parts else last["fiscal_year_end"]
+    age = (closes.index[-1] - pd.Timestamp(period_end)).days if closes is not None else None
+    stale = age is not None and age > STALE_DAYS
+    priced = None if stale else price      # stale figures get no price-based multiple
+    pe = priced / eps if priced and eps and eps > 0 else None
     latest = pivot[last["fiscal_year_end"]]
     shares = latest.get("shares_outstanding") or latest.get("shares_diluted")
     shares_estimated = not shares
     if shares_estimated:      # no share count tagged: back it out of net income and diluted EPS
         est = _div(last["net_income"], eps_fy) if eps_fy else None
         shares = est if est and est > 0 else None
-    multiples = dict(engine.compute_valuation(fin, price=price, shares_outstanding=shares)["multiples"])
+    multiples = dict(engine.compute_valuation(fin, price=priced, shares_outstanding=shares)["multiples"])
     multiples.pop("pe", None)   # ours is price / diluted EPS, so the history and peer P/Es use one definition
     past_pes = [y["pe"] for y in years if y["pe"] is not None]
     pe_median = statistics.median(past_pes) if len(past_pes) >= 2 else None
@@ -182,7 +192,9 @@ def compute_metrics(fin: dict, closes: pd.Series | None) -> dict:
         "eps_used": eps,
         "eps_ttm": eps_ttm,
         "ttm_period_end": parts[0]["end"] if parts else None,
-        "pe_fiscal_year": price / eps_fy if price and eps_fy and eps_fy > 0 else None,
+        "pe_fiscal_year": priced / eps_fy if priced and eps_fy and eps_fy > 0 else None,
+        "stale_financials": stale,
+        "financials_age_days": age,      # latest price date minus the end of the latest period used
         "earnings_negative": bool(eps is not None and eps <= 0),
         "pe_history_median": pe_median,
         "pe_history_years": len(past_pes),
@@ -238,9 +250,13 @@ def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
     filed = min([r.get("filed") or "9999" for r in [latest, *parts]])
     if filed < prices.index[0].strftime("%Y-%m-%d"):
         return None     # a split between the filing and the first price would go unseen
+    closes = prices["Close"].dropna()
+    period_end = parts[0]["end"] if parts else latest.get("period_end")
+    if not period_end or (closes.index[-1] - pd.Timestamp(period_end)).days > STALE_DAYS:
+        return None
     split_adjust(fin, splits_in(prices))
     eps, basis = (ttm_value(parts), "ttm") if parts else (latest.get("value"), "fiscal_year")
-    return (float(prices["Close"].dropna().iloc[-1]) / eps, basis) if eps and eps > 0 else None
+    return (float(closes.iloc[-1]) / eps, basis) if eps and eps > 0 else None
 
 
 def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:
@@ -261,7 +277,7 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
 
     out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
     out["peer_pe_basis"] = {}
-    if with_peers and not out["foreign_filer"]:
+    if with_peers and not out["foreign_filer"] and not out["stale_financials"]:
         out["peers"] = peers_of(ticker)
         pes = {p: _peer_pe(p, log) for p in out["peers"]}
         out["peer_pes"] = {p: v[0] for p, v in pes.items() if v is not None}
@@ -333,6 +349,11 @@ def summarize(s: dict) -> str:
     ttm = s.get("pe_basis") == "ttm"
     if s.get("foreign_filer"):
         out.append(_foreign_line(s))
+    elif s.get("stale_financials"):
+        end = s["ttm_period_end"] or last["fiscal_year_end"]
+        out.append(f"{t}'s latest reported period ended {end}, more than 18 months before the latest price "
+                   f"({s['as_of']}), so I do not compute a P/E or other price multiples from it and give no "
+                   f"cheap-or-expensive view; the figures below are from that period.")
     elif s["earnings_negative"]:
         when = (f"over the twelve months to {s['ttm_period_end']}" if ttm else "in its latest fiscal year")
         out.append(f"{t} lost money {when} (diluted EPS of -${_r(abs(s['eps_used']), 2)}), "
@@ -430,6 +451,9 @@ def _financial_lines(s: dict) -> list[str]:
     if s["price_to_book"] is not None:
         out.append(f"{t} is a financial company, so it is valued on book value: it trades at "
                    f"{_r(s['price_to_book'], 1)}x book value.")
+    elif s.get("stale_financials"):
+        out.append(f"{t} is a financial company, valued on book value, but with figures this old there is no "
+                   f"price-to-book either.")
     else:
         out.append(f"{t} is a financial company, so it is valued on book value, which the filings do not give here.")
     if last["roe"] is not None:

@@ -11,7 +11,8 @@ from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
 CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8,
-        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12, "BNK": 13, "TSMX": 14, "CANX": 15}
+        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12, "BNK": 13, "TSMX": 14, "CANX": 15,
+        "MIXD": 16, "SWCH": 17, "OLD": 18}
 SIC = {"AAA": "7372", "BNK": "6021"}     # SEC submissions JSON; the rest have none on file
 TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
@@ -48,6 +49,10 @@ FIN = {
             2025: dict(revenue=1000, net_income=100, eps=1.0)},
     "DIV": {2024: dict(revenue=800, net_income=80, eps=5.0),
             2025: dict(revenue=1000, net_income=100, eps=5.0)},
+    # OLD's last 10-K is for 2023: too old to price against a November 2026 close
+    "OLD": {2022: dict(revenue=800, net_income=80, eps=4.0),
+            2023: dict(revenue=1000, net_income=100, eps=5.0, ocf=200, capex=50, equity=900, shares_out=20,
+                       operating_income=150, ltd=100, cash=50)},
     # a bank: it has the inputs for FCF, EV/EBITDA and ROIC, which must still be left out
     "BNK": {2024: dict(revenue=1000, net_income=200, eps=2.0),
             2025: dict(revenue=1100, net_income=220, eps=2.2, ocf=500, capex=50, operating_income=300,
@@ -72,7 +77,8 @@ PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
          "SSS": {2023: 30, 2024: 40, 2026: 50},       # split-adjusted, as yfinance returns them
          "PPP": {2026: 40}, "TTT": {2024: 60, 2025: 80, 2026: 120}, "TSP": {2026: 88},
          "TNL": {2024: 20, 2025: 20, 2026: 20}, "DIV": {2024: 100, 2025: 100, 2026: 100},
-         "BNK": {2024: 20, 2025: 22, 2026: 30}}
+         "BNK": {2024: 20, 2025: 22, 2026: 30}, "OLD": {2022: 40, 2023: 50, 2024: 60, 2025: 70, 2026: 80},
+         "MIXD": {2026: 50}, "SWCH": {2026: 50}}
 PERIOD_START = {"1mo": "2026-10-13", "1y": "2025-11-13", "2y": "2024-11-13"}
 
 
@@ -132,6 +138,17 @@ RAW_FACTS = {
         "NetIncomeLoss": {"units": {"CAD": [_fact(2024, 1e9, "40-F"), _fact(2025, 1.3e9, "40-F")]}},
         "EarningsPerShareDiluted": {"units": {"CAD/shares": [_fact(2025, 6.0, "40-F")]}},
     }}},
+    # MIXD filed 10-Ks to 2022, then moved to 20-F (IFRS, EUR); SWCH did the reverse.
+    "MIXD": {"facts": {
+        "us-gaap": {"Revenues": {"units": {"USD": [_fact(2021, 5e9, "10-K"), _fact(2022, 6e9, "10-K")]}},
+                    "NetIncomeLoss": {"units": {"USD": [_fact(2022, 1e9, "10-K")]}},
+                    "EarningsPerShareDiluted": {"units": {"USD/shares": [_fact(2022, 2.0, "10-K")]}}},
+        "ifrs-full": {"Revenue": {"units": {"EUR": [_fact(2024, 7e9), _fact(2025, 8e9)]}},
+                      "ProfitLossAttributableToOwnersOfParent": {"units": {"EUR": [_fact(2025, 1.5e9)]}}}}},
+    "SWCH": {"facts": {
+        "us-gaap": {"Revenues": {"units": {"USD": [_fact(2024, 5e9, "10-K"), _fact(2025, 6e9, "10-K")]}},
+                    "NetIncomeLoss": {"units": {"USD": [_fact(2025, 1e9, "10-K")]}}},
+        "ifrs-full": {"Revenue": {"units": {"EUR": [_fact(2020, 4e9), _fact(2021, 4.5e9)]}}}}},
 }
 
 
@@ -469,6 +486,39 @@ def test_a_us_gaap_40f_filer_is_read_in_its_reporting_currency(log):
         (True, "us-gaap", "CAD", "40-F")
     assert s["pe"] is None and s["latest"]["revenue_growth"] == pytest.approx(1e10 / 9e9 - 1)
     assert "(Form 40-F, US GAAP): its accounts are in CAD" in va.summarize(s)
+
+
+@pytest.mark.parametrize("ticker, foreign, currency, latest", [
+    ("MIXD", True, "EUR", "2025-12-31"),       # newer 20-F accounts beat old 10-K facts
+    ("SWCH", False, "USD", "2025-12-31"),      # newer 10-K accounts beat old 20-F facts
+])
+def test_domestic_or_foreign_is_chosen_by_the_latest_annual_period(log, ticker, foreign, currency, latest):
+    s = va.value_snapshot(ticker, log, "r1", with_peers=False)
+    assert (s["foreign_filer"], s["reporting_currency"], s["latest"]["fiscal_year_end"]) == (foreign, currency, latest)
+    if foreign:
+        assert s["pe"] is None and s["price"] is None
+
+
+def test_stale_financials_get_no_price_multiples_and_say_why(log, tmp_path, monkeypatch):
+    peers = tmp_path / "old_peers.json"
+    peers.write_text(json.dumps({"groups": {"g": ["OLD", "BBB", "CCC"]}}))
+    monkeypatch.setattr(va, "_PEER_FILE", peers)
+    f = va.value_analyst(Request("Is OLD cheap?", "r1", tickers=["OLD"]), log)
+    rows = log.for_run("r1")
+    s = rows[-1]["output"]
+    assert s["stale_financials"] is True and s["financials_age_days"] > va.STALE_DAYS
+    for k in ("pe", "pe_fiscal_year", "market_cap", "enterprise_value", "ev_ebitda", "p_fcf", "p_s", "pe_vs_history"):
+        assert s[k] is None, k
+    assert {r["args"]["ticker"] for r in rows} == {"OLD"}                     # peers not fetched
+    assert f.summary.startswith("OLD's latest reported period ended 2023-12-31, more than 18 months before the "
+                                "latest price (2026-11-13), so I do not compute a P/E or other price multiples")
+    assert "x its" not in f.summary and "On other multiples" not in f.summary
+    assert (f.stance, f.confidence) == ("neutral", 0.3)
+    assert factcheck.check(f.summary, rows, "r1").dropped == []
+
+
+def test_a_peer_with_stale_financials_is_left_out(log):
+    assert va._peer_pe("OLD", log) is None
 
 
 def test_a_domestic_filer_keeps_its_us_dollar_profile(log):

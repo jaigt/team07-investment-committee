@@ -81,17 +81,19 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
     profile = {"accounting_standard": "us-gaap", "reporting_currency": "USD", "annual_form": "10-K",
                "foreign_filer": False}
     series, tags, filed = _extract(gaap, TAXONOMY, "USD", ("10-K",))
-    if not _anchor(series):
-        # A foreign private issuer: annual reports on 20-F or 40-F, under IFRS or US GAAP,
-        # in its own reporting currency.
-        for standard, ns, taxonomy in (("ifrs-full", ifrs, IFRS_TAXONOMY), ("us-gaap", gaap, TAXONOMY)):
-            currency, form = reporting_currency(ns, taxonomy)
-            if currency:
-                series, tags, filed = _extract(ns, taxonomy, currency, FOREIGN_FORMS)
-                if _anchor(series):
-                    profile = {"accounting_standard": standard, "reporting_currency": currency,
-                               "annual_form": form, "foreign_filer": True}
-                    break
+    # A foreign private issuer files annual reports on 20-F or 40-F, under IFRS or US GAAP, in its
+    # own reporting currency. A company can have both kinds of history (it switched forms), so the
+    # one with the later annual period is used.
+    for standard, ns, taxonomy in (("ifrs-full", ifrs, IFRS_TAXONOMY), ("us-gaap", gaap, TAXONOMY)):
+        currency, form = reporting_currency(ns, taxonomy)
+        if not currency:
+            continue
+        found = _extract(ns, taxonomy, currency, FOREIGN_FORMS)
+        if _anchor(found[0]) and (not _anchor(series) or _anchor(found[0])[-1] > _anchor(series)[-1]):
+            series, tags, filed = found
+            profile = {"accounting_standard": standard, "reporting_currency": currency,
+                       "annual_form": form, "foreign_filer": True}
+            break
     anchor = _anchor(series)
     if not anchor:
         fail(f"No annual revenue or net income found for {ticker}")
