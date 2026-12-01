@@ -186,7 +186,12 @@ def _days(a: str, b: str) -> int:
 
 
 def _latest_filed(entries: list[dict]) -> dict | None:
-    return max(entries, key=lambda e: e.get("filed", ""), default=None)
+    """Same choice as the annual extraction (edgar.filing_rank, a full tie to the later fact)."""
+    best = None
+    for e in entries:
+        if best is None or edgar.filing_rank(e) >= edgar.filing_rank(best):
+            best = e
+    return best
 
 
 def ttm_parts(entries: list[dict], fy_end: str) -> list[dict] | None:

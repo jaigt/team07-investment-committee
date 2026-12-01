@@ -147,13 +147,20 @@ def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
     return tag, {k: v[1] for k, v in best.items()}
 
 
+def filing_rank(e: dict) -> tuple[str, bool]:
+    """Which of two facts for the same period wins: the later filing, and on the same day the
+    amendment (10-K/A, 10-Q/A). Callers let a full tie go to the later fact in the list, so
+    every reader of companyfacts picks the same figure."""
+    return e.get("filed", ""), str(e.get("form", "")).endswith("/A")
+
+
 def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool, forms: tuple[str, ...] = ("10-K",)):
     """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}.
     forms: the annual report forms to read (foreign filers use 20-F or 40-F)."""
     best_tag, best = None, {}
     for tag in tags:
         entries = gaap.get(tag, {}).get("units", {}).get(unit, [])
-        series = {}
+        series, ranks = {}, {}
         for e in entries:
             if not str(e.get("form", "")).startswith(forms) or not e.get("end"):
                 continue
@@ -165,9 +172,8 @@ def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool, forms: tup
                     continue
             elif e.get("start"):
                 continue
-            prev = series.get(e["end"])
-            if prev is None or e.get("filed", "") >= prev[0]:   # latest filing wins (restatements)
-                series[e["end"]] = (e.get("filed", ""), float(e["val"]))
+            if e["end"] not in ranks or filing_rank(e) >= ranks[e["end"]]:   # latest filing wins (restatements)
+                series[e["end"]], ranks[e["end"]] = (e.get("filed", ""), float(e["val"])), filing_rank(e)
         if series and (not best or max(series) > max(best)):
             best_tag, best = tag, series
     return best_tag, best
