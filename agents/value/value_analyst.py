@@ -32,7 +32,7 @@ import pandas as pd
 from common import sqlite_log
 from common.contract import Finding, Request
 from datalayer.fundamentals import NotACompany, get_fundamentals, ttm_value
-from datalayer.prices import DataUnavailable, get_prices, splits_in
+from datalayer.prices import DataUnavailable, get_prices, splits_in, unadjusted_closes
 from mosaic import engine
 from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 
@@ -218,7 +218,9 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
     fin = get_fundamentals(ticker, years=5, log=log)
     prices = get_prices(ticker, period="5y", log=log)
     adjusted = split_adjust(fin, splits_in(prices))
-    out = {"ticker": ticker, **compute_metrics(fin, prices["Close"]), "split_adjusted_years": adjusted}
+    raw = unadjusted_closes(prices)
+    out = {"ticker": ticker, **compute_metrics(fin, prices["Close"] if raw is None else raw),
+           "split_adjusted_years": adjusted, "history_closes_dividend_adjusted": raw is None}
 
     out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
     out["peer_pe_basis"] = {}

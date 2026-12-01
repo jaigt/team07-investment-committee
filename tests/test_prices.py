@@ -39,3 +39,29 @@ def test_empty_ticker_logs_error(tmp_path, monkeypatch):
     rows = log.for_run(rid)
     assert rows[0]["status"] == "error"
     assert "ZZZZ" in rows[0]["error"]
+
+
+def test_dividend_adjustment_is_undone_exactly():
+    days = pd.bdate_range("2025-01-01", periods=6)
+    raw = pd.Series([100.0, 101.0, 99.0, 98.0, 97.0, 96.0], index=days)
+    divs = pd.Series([0.0, 0.0, 2.0, 0.0, 1.0, 0.0], index=days)   # ex-dates on days 2 and 4
+    adj, factor = raw.copy(), 1.0
+    for i in range(len(days) - 1, -1, -1):   # yfinance: each day before an ex-date times 1 - D / raw close that day
+        adj.iloc[i] = raw.iloc[i] * factor
+        if i and divs.iloc[i]:
+            factor *= 1 - divs.iloc[i] / raw.iloc[i - 1]
+    df = pd.DataFrame({"Close": adj, "Dividends": divs})
+    assert adj.iloc[0] < raw.iloc[0]
+    assert prices.unadjusted_closes(df).tolist() == pytest.approx(raw.tolist())
+    assert prices.unadjusted_closes(df[["Close"]]) is None          # no dividend column: cannot undo it
+
+
+def test_dividends_are_kept_in_the_cached_frame(tmp_path, monkeypatch):
+    class WithDividends(FakeTicker):
+        def history(self, period, auto_adjust):
+            df = super().history(period, auto_adjust)
+            df["Dividends"], df["Stock Splits"] = 0.0, 0.0
+            return df
+    monkeypatch.setattr(prices.yf, "Ticker", WithDividends)
+    df = prices.get_prices("AAA", log=SqliteToolLog(str(tmp_path / "t.db")), cache_dir=str(tmp_path))
+    assert {"Dividends", "Stock Splits"} <= set(df.columns)

@@ -11,7 +11,7 @@ from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
 CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8,
-        "TTT": 9, "TSP": 10, "TNL": 11}
+        "TTT": 9, "TSP": 10, "TNL": 11, "DIV": 12}
 TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
@@ -45,7 +45,11 @@ FIN = {
     "TSP": {2025: dict(revenue=1000, net_income=100, eps=8.0)},
     "TNL": {2024: dict(revenue=800, net_income=80, eps=1.0),
             2025: dict(revenue=1000, net_income=100, eps=1.0)},
+    "DIV": {2024: dict(revenue=800, net_income=80, eps=5.0),
+            2025: dict(revenue=1000, net_income=100, eps=5.0)},
 }
+# DIV trades at 100 throughout and pays 2.0 on each ex-date; its fake frame carries yfinance's dividend-adjusted close.
+DIVIDENDS = {"DIV": {"2025-06-02": 2.0, "2026-06-01": 2.0}}
 # 10-Q diluted EPS: (start, end, value, filed). Each 10-Q repeats the year-earlier period as a comparative.
 QUARTERS = {
     "TTT": [("2026-01-01", "2026-03-31", 1.4, "2026-05-01"), ("2025-01-01", "2025-03-31", 0.7, "2026-05-01"),
@@ -62,7 +66,7 @@ PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
          "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12},
          "SSS": {2023: 30, 2024: 40, 2026: 50},       # split-adjusted, as yfinance returns them
          "PPP": {2026: 40}, "TTT": {2024: 60, 2025: 80, 2026: 120}, "TSP": {2026: 88},
-         "TNL": {2024: 20, 2025: 20, 2026: 20}}
+         "TNL": {2024: 20, 2025: 20, 2026: 20}, "DIV": {2024: 100, 2025: 100, 2026: 100}}
 PERIOD_START = {"1mo": "2026-10-13", "1y": "2025-11-13", "2y": "2024-11-13"}
 
 
@@ -99,6 +103,12 @@ def _fake_download(ticker, period, cache_dir):
         df["Stock Splits"] = 0.0
         for day, ratio in SPLITS[ticker].items():
             df.loc[pd.Timestamp(day), "Stock Splits"] = ratio
+    if ticker in DIVIDENDS:
+        df["Dividends"] = 0.0
+        for day, amount in DIVIDENDS[ticker].items():
+            df.loc[pd.Timestamp(day), "Dividends"] = amount
+            before = df.index < pd.Timestamp(day)
+            df.loc[before, "Close"] *= 1 - amount / 100.0     # 100 = the raw close the day before
     return df[df.index >= PERIOD_START.get(period, "2000-01-01")]
 
 
@@ -347,6 +357,14 @@ def test_a_trailing_loss_is_worded_as_one_and_logged(log):
                                 "so a P/E ratio is not meaningful.")
     assert f.stance == "neutral"
     assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def test_past_pes_use_closes_as_traded_not_dividend_adjusted(log):
+    s = va.value_snapshot("DIV", log, "r1", with_peers=False)
+    assert [y["close"] for y in s["years"]] == pytest.approx([100.0, 100.0])   # adjusted: 96.04 and 98.0
+    assert s["pe_history_median"] == pytest.approx(20.0) and s["pe"] == pytest.approx(20.0)
+    assert s["history_closes_dividend_adjusted"] is False
+    assert va.value_snapshot("AAA", log, "r2", with_peers=False)["history_closes_dividend_adjusted"] is True
 
 
 def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
