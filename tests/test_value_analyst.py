@@ -10,7 +10,8 @@ from common.contract import Request
 from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import edgar, prices
 
-CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8}
+CIKS = {"AAA": 1, "BBB": 2, "CCC": 3, "DDD": 4, "LLL": 5, "SSS": 6, "PPP": 7, "FFF": 8,
+        "TTT": 9, "TSP": 10, "TNL": 11}
 TITLES = {"FFF": "SPDR FAKE INDEX ETF TRUST"}
 TAGS = {"revenue": "Revenues", "net_income": "NetIncomeLoss", "operating_income": "OperatingIncomeLoss",
         "ocf": "NetCashProvidedByUsedInOperatingActivities", "capex": "PaymentsToAcquirePropertyPlantAndEquipment",
@@ -39,13 +40,29 @@ FIN = {
             2024: dict(revenue=1000, net_income=250, eps=2.5, shares_out=100)},
     # PPP filed its 2025 10-K on 2026-02-01 and split 4-for-1 on 2026-03-02, months before the last price.
     "PPP": {2025: dict(revenue=500, net_income=50, eps=8.0)},
+    "TTT": {2024: dict(revenue=800, net_income=80, eps=3.0),
+            2025: dict(revenue=1000, net_income=100, eps=4.0)},
+    "TSP": {2025: dict(revenue=1000, net_income=100, eps=8.0)},
+    "TNL": {2024: dict(revenue=800, net_income=80, eps=1.0),
+            2025: dict(revenue=1000, net_income=100, eps=1.0)},
 }
-SPLITS = {"SSS": {"2024-06-10": 10.0}, "PPP": {"2026-03-02": 4.0}}
+# 10-Q diluted EPS: (start, end, value, filed). Each 10-Q repeats the year-earlier period as a comparative.
+QUARTERS = {
+    "TTT": [("2026-01-01", "2026-03-31", 1.4, "2026-05-01"), ("2025-01-01", "2025-03-31", 0.7, "2026-05-01"),
+            ("2026-01-01", "2026-06-30", 3.0, "2026-08-01"), ("2025-01-01", "2025-06-30", 1.5, "2026-08-01"),
+            ("2026-04-01", "2026-06-30", 1.6, "2026-08-01"), ("2025-04-01", "2025-06-30", 0.8, "2026-08-01")],
+    # TSP split 2-for-1 on 2026-06-15: its 10-K and Q1 10-Q are per old share, its Q2 10-Q per new share.
+    "TSP": [("2026-01-01", "2026-03-31", 2.4, "2026-05-01"), ("2025-01-01", "2025-03-31", 2.0, "2026-05-01"),
+            ("2026-01-01", "2026-06-30", 2.6, "2026-08-01"), ("2025-01-01", "2025-06-30", 2.2, "2026-08-01")],
+    "TNL": [("2026-01-01", "2026-06-30", -2.0, "2026-08-01"), ("2025-01-01", "2025-06-30", 0.5, "2026-08-01")],
+}
+SPLITS = {"SSS": {"2024-06-10": 10.0}, "PPP": {"2026-03-02": 4.0}, "TSP": {"2026-06-15": 2.0}}
 # close during each calendar year
 PRICE = {"AAA": {2022: 80, 2023: 90, 2024: 100, 2025: 110, 2026: 120},
          "BBB": {2026: 150}, "CCC": {2026: 100}, "DDD": {2026: 40}, "LLL": {2024: 30, 2025: 20, 2026: 12},
          "SSS": {2023: 30, 2024: 40, 2026: 50},       # split-adjusted, as yfinance returns them
-         "PPP": {2026: 40}}
+         "PPP": {2026: 40}, "TTT": {2024: 60, 2025: 80, 2026: 120}, "TSP": {2026: 88},
+         "TNL": {2024: 20, 2025: 20, 2026: 20}}
 PERIOD_START = {"1mo": "2026-10-13", "1y": "2025-11-13", "2y": "2024-11-13"}
 
 
@@ -58,6 +75,9 @@ def _facts(ticker):
                 e["start"] = f"{year}-01-01"
             unit = UNITS.get(name, "USD")
             gaap.setdefault(TAGS[name], {"units": {unit: []}})["units"][unit].append(e)
+    for start, end, v, filed in QUARTERS.get(ticker, []):
+        gaap[TAGS["eps"]]["units"]["USD/shares"].append(
+            {"start": start, "end": end, "val": v, "form": "10-Q", "filed": filed})
     return {"facts": {"us-gaap": gaap}}
 
 
@@ -234,7 +254,7 @@ def test_per_share_figures_filed_before_a_split_are_put_on_todays_share_basis(lo
 
 def test_a_peer_split_after_its_last_filing_is_caught_even_months_back(log):
     rid = new_run()
-    assert va._peer_pe("PPP", log) == pytest.approx(20.0)                # 40 / (8.0 / 4), not 40 / 8.0
+    assert va._peer_pe("PPP", log) == (pytest.approx(20.0), "fiscal_year")   # 40 / (8.0 / 4), not 40 / 8.0
     assert [r["args"]["period"] for r in log.for_run(rid) if r["tool"] == "get_prices"] == ["5y"]
 
 
@@ -280,3 +300,64 @@ def test_tickers_past_the_limit_are_named_not_dropped_silently(log):
     assert "I compare at most three companies at a time, so I left out DDD and LLL." in f.summary
     assert {r["args"]["ticker"] for r in log.for_run("r1") if r["tool"] == "value_snapshot"} == {"AAA", "BBB", "CCC"}
     assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def _ttm_peers(tmp_path, monkeypatch):
+    peers = tmp_path / "ttm_peers.json"
+    peers.write_text(json.dumps({"groups": {"g": ["TTT", "TSP", "BBB"]}}))
+    monkeypatch.setattr(va, "_PEER_FILE", peers)
+
+
+def test_ttm_eps_is_fiscal_year_plus_ytd_minus_the_year_earlier_ytd(log):
+    s = va.value_snapshot("TTT", log, "r1", with_peers=False)
+    assert (s["pe_basis"], s["ttm_period_end"]) == ("ttm", "2026-06-30")
+    assert s["eps_ttm"] == pytest.approx(5.5)                   # 4.0 + 3.0 - 1.5; the Q1 and 3-month facts are ignored
+    assert s["pe"] == pytest.approx(120 / 5.5)
+    assert s["pe_fiscal_year"] == pytest.approx(30.0)           # 120 / 4.0, logged for comparison
+    assert s["pe_history_median"] == pytest.approx(20.0)        # FY-end P/Es stay on fiscal-year EPS: 60/3, 80/4
+    raw = [r for r in log.for_run("r1") if r["tool"] == "get_fundamentals"][0]["output"]["ttm"]["eps_diluted"]
+    assert [(p["part"], p["value"]) for p in raw] == [("year_to_date", 3.0), ("prior_year_to_date", 1.5),
+                                                      ("fiscal_year", 4.0)]
+
+
+def test_each_ttm_part_is_split_adjusted_by_its_own_filing_date(log):
+    s = va.value_snapshot("TSP", log, "r1", with_peers=False)
+    assert s["eps_ttm"] == pytest.approx(8.0 / 2 + 2.6 - 2.2)   # the 10-K figure predates the split, the 10-Q ones do not
+    assert s["pe"] == pytest.approx(20.0)
+
+
+def test_ttm_summary_says_so_and_every_number_is_logged(log, tmp_path, monkeypatch):
+    _ttm_peers(tmp_path, monkeypatch)
+    f = va.value_analyst(Request("Is TTT cheap?", "r1", tickers=["TTT"]), log)
+    assert f.summary.startswith("TTT trades at 21.8x its trailing-twelve-month diluted EPS of $5.50 "
+                                "(the four quarters to 2026-06-30).")
+    assert "That is 9% above its own median of 20.0x over the last 2 fiscal years." in f.summary
+    assert ("Its peers (TSP, BBB) have a median P/E of 17.5x (trailing twelve months for TSP, "
+            "latest fiscal year for BBB), so TTT is 25% above them.") in f.summary
+    rows = log.for_run("r1")
+    res = factcheck.check(f.summary, rows, "r1")
+    assert res.dropped == [] and len(res.verified) >= 8
+    snap = [r for r in rows if r["tool"] == "value_snapshot"][0]
+    assert snap["output"]["peer_pe_basis"] == {"TSP": "ttm", "BBB": "fiscal_year"}
+
+
+def test_a_trailing_loss_is_worded_as_one_and_logged(log):
+    f = va.value_analyst(Request("Is TNL cheap?", "r1", tickers=["TNL"]), log)
+    assert f.summary.startswith("TNL lost money over the twelve months to 2026-06-30 (diluted EPS of -$1.50), "
+                                "so a P/E ratio is not meaningful.")
+    assert f.stance == "neutral"
+    assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
+
+
+def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
+    from datalayer.fundamentals import ttm_parts
+    fy = {"start": "2025-01-01", "end": "2025-12-31", "val": 4.0, "form": "10-K", "filed": "2026-02-01"}
+    ytd = {"start": "2026-01-01", "end": "2026-06-30", "val": 3.0, "form": "10-Q", "filed": "2026-08-01"}
+    assert ttm_parts([fy], "2025-12-31") is None
+    assert ttm_parts([fy, ytd], "2025-12-31") is None
+    # 52-53 week years: the comparative ends 364 days earlier, not on the same calendar date
+    fy53 = {"start": "2024-09-29", "end": "2025-09-27", "val": 7.46, "form": "10-K", "filed": "2025-10-31"}
+    cur = {"start": "2025-09-28", "end": "2026-03-28", "val": 4.85, "form": "10-Q", "filed": "2026-05-01"}
+    prev = {"start": "2024-09-29", "end": "2025-03-29", "val": 4.05, "form": "10-Q", "filed": "2026-05-01"}
+    parts = ttm_parts([fy53, cur, prev], "2025-09-27")
+    assert [p["value"] for p in parts] == [4.85, 4.05, 7.46]

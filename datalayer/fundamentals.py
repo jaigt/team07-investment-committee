@@ -15,6 +15,7 @@ XBRL tags is wider (mosaic/taxonomy.py). Every call is logged.
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from common.sqlite_log import SqliteToolLog
 from datalayer import edgar
@@ -87,12 +88,61 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
     ends = anchor[-years:]
 
     by_year = {e: {k: v[e] for k, v in series.items() if e in v} for e in ends}
+    ttm = {}
+    if "eps_diluted" in tags:
+        parts = ttm_parts(gaap.get(tags["eps_diluted"], {}).get("units", {}).get("USD/shares", []), ends[-1])
+        if parts:
+            ttm["eps_diluted"] = parts
     log.record("get_fundamentals", args,
                {"ticker": ticker, "cik": cik, "fiscal_year_end": ends[-1],
-                "by_fiscal_year": by_year, "concepts_used": tags},
+                "by_fiscal_year": by_year, "concepts_used": tags, "ttm": ttm},
                source="sec_edgar", as_of_date=ends[-1])
     return {"ticker": ticker,
             "metrics": {k: [{"period_end": e, "value": v[e], "source_concept": tags[k],
                              **({"filed": filed[k][e]} if k in filed else {})}
                             for e in reversed(ends) if e in v]
-                        for k, v in series.items() if any(e in v for e in ends)}}
+                        for k, v in series.items() if any(e in v for e in ends)},
+            "ttm": ttm}
+
+
+def _days(a: str, b: str) -> int:
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+def _latest_filed(entries: list[dict]) -> dict | None:
+    return max(entries, key=lambda e: e.get("filed", ""), default=None)
+
+
+def ttm_parts(entries: list[dict], fy_end: str) -> list[dict] | None:
+    """The three facts behind a trailing-twelve-month figure for a flow, newest quarter first:
+    the fiscal year ending fy_end, the current year-to-date from the latest 10-Q, and the same
+    year-to-date a year earlier. TTM = fiscal_year + year_to_date - prior_year_to_date.
+
+    Facts are picked by their start and end dates, not by fp/fy: the SEC labels a 10-Q's
+    prior-year comparative with the filing's fiscal period (MSFT's Jul-Sep 2025 quarter is
+    tagged "Q1 2027" in its 2027 10-Q). None when the latest filing is the 10-K itself, or
+    when a year-to-date or its comparative is missing."""
+    dated = [e for e in entries if e.get("start") and e.get("end")]
+    fy = _latest_filed([e for e in dated if e["end"] == fy_end and str(e.get("form", "")).startswith("10-K")
+                        and 350 <= _days(e["start"], e["end"]) <= 380])
+    if not fy:
+        return None
+    ytds = [e for e in dated if str(e.get("form", "")).startswith("10-Q") and e["end"] > fy_end
+            and 0 < _days(fy_end, e["start"]) <= 4 and _days(e["start"], e["end"]) < 350]
+    if not ytds:
+        return None
+    ytd = _latest_filed([e for e in ytds if e["end"] == max(x["end"] for x in ytds)])
+    length = _days(ytd["start"], ytd["end"])
+    prior = _latest_filed([e for e in dated if abs(_days(fy["start"], e["start"])) <= 3
+                           and abs(_days(e["end"], ytd["end"]) - 364) <= 7
+                           and abs(_days(e["start"], e["end"]) - length) <= 7])
+    if not prior:
+        return None
+    return [{"part": name, "start": e["start"], "end": e["end"], "value": float(e["val"]),
+             "form": e.get("form"), "filed": e.get("filed", "")}
+            for name, e in (("year_to_date", ytd), ("prior_year_to_date", prior), ("fiscal_year", fy))]
+
+
+def ttm_value(parts: list[dict]) -> float:
+    by = {p["part"]: p["value"] for p in parts}
+    return by["fiscal_year"] + by["year_to_date"] - by["prior_year_to_date"]

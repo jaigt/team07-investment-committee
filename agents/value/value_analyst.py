@@ -31,7 +31,7 @@ import pandas as pd
 
 from common import sqlite_log
 from common.contract import Finding, Request
-from datalayer.fundamentals import NotACompany, get_fundamentals
+from datalayer.fundamentals import NotACompany, get_fundamentals, ttm_value
 from datalayer.prices import DataUnavailable, get_prices, splits_in
 from mosaic import engine
 from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
@@ -65,19 +65,28 @@ def split_adjust(fin: dict, splits: list[tuple[str, float]]) -> list[str]:
 
     Prices from yfinance are already split-adjusted, but EDGAR keeps a figure as filed unless a
     later 10-K repeats the year. NVDA's fiscal 2022 EPS is still 3.85 per pre-split share, which
-    read as a P/E of 6 instead of 59. Returns the fiscal year ends that were changed."""
+    read as a P/E of 6 instead of 59. The trailing-twelve-month parts are adjusted the same way,
+    each by its own filing date. Returns the fiscal year ends that were changed."""
+    def factor(r):
+        f = 1.0
+        for day, ratio in splits:
+            if r.get("filed") and r["filed"] < day:
+                f *= ratio
+        return f
+
     changed = set()
     for key, rows in fin["metrics"].items():
         if key not in PER_SHARE_KEYS and key not in SHARE_COUNT_KEYS:
             continue
         for r in rows:
-            factor = 1.0
-            for day, ratio in splits:
-                if r.get("filed") and r["filed"] < day:
-                    factor *= ratio
-            if factor != 1.0:
-                r["value"] = r["value"] / factor if key in PER_SHARE_KEYS else r["value"] * factor
+            f = factor(r)
+            if f != 1.0:
+                r["value"] = r["value"] / f if key in PER_SHARE_KEYS else r["value"] * f
                 changed.add(r["period_end"])
+    for key, parts in (fin.get("ttm") or {}).items():
+        if key in PER_SHARE_KEYS:
+            for r in parts:
+                r["value"] = r["value"] / factor(r)
     return sorted(changed)
 
 
@@ -110,13 +119,16 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
 
     last, first = years[-1], years[0]
     price = float(closes.iloc[-1])
-    eps = last["eps_diluted"]
+    eps_fy = last["eps_diluted"]
+    parts = (fin.get("ttm") or {}).get("eps_diluted")
+    eps_ttm = ttm_value(parts) if parts else None
+    eps, basis = (eps_ttm, "ttm") if eps_ttm is not None else (eps_fy, "fiscal_year")
     pe = price / eps if eps and eps > 0 else None
     latest = pivot[last["fiscal_year_end"]]
     shares = latest.get("shares_outstanding") or latest.get("shares_diluted")
     shares_estimated = not shares
     if shares_estimated:      # no share count tagged: back it out of net income and diluted EPS
-        est = _div(last["net_income"], eps) if eps else None
+        est = _div(last["net_income"], eps_fy) if eps_fy else None
         shares = est if est and est > 0 else None
     multiples = dict(engine.compute_valuation(fin, price=price, shares_outstanding=shares)["multiples"])
     multiples.pop("pe", None)   # ours is price / diluted EPS, so the history and peer P/Es use one definition
@@ -137,6 +149,11 @@ def compute_metrics(fin: dict, closes: pd.Series) -> dict:
         "as_of": closes.index[-1].strftime("%Y-%m-%d"),
         "price": price,
         "pe": pe,
+        "pe_basis": basis,               # "ttm" or "fiscal_year": which diluted EPS the headline P/E uses
+        "eps_used": eps,
+        "eps_ttm": eps_ttm,
+        "ttm_period_end": parts[0]["end"] if parts else None,
+        "pe_fiscal_year": price / eps_fy if eps_fy and eps_fy > 0 else None,
         "earnings_negative": bool(eps is not None and eps <= 0),
         "pe_history_median": pe_median,
         "pe_history_years": len(past_pes),
@@ -178,18 +195,21 @@ def peers_of(ticker: str) -> list[str]:
     return []
 
 
-def _peer_pe(ticker: str, log) -> float | None:
+def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
+    """(P/E, "ttm" or "fiscal_year"), on trailing-twelve-month EPS when the filings give it."""
     try:
         fin = get_fundamentals(ticker, years=1, log=log)
         prices = get_prices(ticker, period="5y", log=log)
     except DataUnavailable:
         return None
     latest = (fin["metrics"].get("eps_diluted") or [{}])[0]
-    if latest.get("filed", "9999") < prices.index[0].strftime("%Y-%m-%d"):
+    parts = (fin.get("ttm") or {}).get("eps_diluted") or []
+    filed = min([r.get("filed") or "9999" for r in [latest, *parts]])
+    if filed < prices.index[0].strftime("%Y-%m-%d"):
         return None     # a split between the filing and the first price would go unseen
     split_adjust(fin, splits_in(prices))
-    eps = latest.get("value")
-    return float(prices["Close"].dropna().iloc[-1]) / eps if eps and eps > 0 else None
+    eps, basis = (ttm_value(parts), "ttm") if parts else (latest.get("value"), "fiscal_year")
+    return (float(prices["Close"].dropna().iloc[-1]) / eps, basis) if eps and eps > 0 else None
 
 
 def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:
@@ -201,10 +221,12 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
     out = {"ticker": ticker, **compute_metrics(fin, prices["Close"]), "split_adjusted_years": adjusted}
 
     out["peers"], out["peer_pes"], out["peer_median_pe"], out["pe_vs_peers"] = [], {}, None, None
+    out["peer_pe_basis"] = {}
     if with_peers:
         out["peers"] = peers_of(ticker)
         pes = {p: _peer_pe(p, log) for p in out["peers"]}
-        out["peer_pes"] = {p: v for p, v in pes.items() if v is not None}
+        out["peer_pes"] = {p: v[0] for p, v in pes.items() if v is not None}
+        out["peer_pe_basis"] = {p: v[1] for p, v in pes.items() if v is not None}
         if len(out["peer_pes"]) >= 2:
             out["peer_median_pe"] = statistics.median(out["peer_pes"].values())
             if out["pe"]:
@@ -254,18 +276,35 @@ def _moved(x: float, up: str, down: str) -> str:
     return up if x >= 0 else down
 
 
+def _peer_basis(basis: dict) -> str:
+    ttm = [p for p, b in basis.items() if b == "ttm"]
+    fy = [p for p, b in basis.items() if b != "ttm"]
+    if not ttm:
+        return " on latest fiscal-year earnings"
+    if not fy:
+        return " on trailing-twelve-month earnings"
+    return f" (trailing twelve months for {_and(ttm)}, latest fiscal year for {_and(fy)})"
+
+
 def summarize(s: dict) -> str:
     t, last, out = s["ticker"], s["latest"], []
+    ttm = s.get("pe_basis") == "ttm"
     if s["earnings_negative"]:
-        out.append(f"{t} lost money in its latest fiscal year (diluted EPS of -${_r(abs(last['eps_diluted']), 2)}), "
+        when = (f"over the twelve months to {s['ttm_period_end']}" if ttm else "in its latest fiscal year")
+        out.append(f"{t} lost money {when} (diluted EPS of -${_r(abs(s['eps_used']), 2)}), "
                    f"so a P/E ratio is not meaningful.")
     elif s["pe"]:
-        out.append(f"{t} trades at {_r(s['pe'], 1)}x its latest fiscal-year earnings.")
+        if ttm:
+            out.append(f"{t} trades at {_r(s['pe'], 1)}x its trailing-twelve-month diluted EPS of "
+                       f"${_r(s['eps_used'], 2)} (the four quarters to {s['ttm_period_end']}).")
+        else:
+            out.append(f"{t} trades at {_r(s['pe'], 1)}x its latest fiscal-year earnings.")
         if s["pe_vs_history"] is not None:
             out.append(f"That is {_pct(s['pe_vs_history'], 0)} {_moved(s['pe_vs_history'], 'above', 'below')} "
                        f"its own median of {_r(s['pe_history_median'], 1)}x over the last {s['pe_history_years']} fiscal years.")
         if s["pe_vs_peers"] is not None:
-            out.append(f"Its peers ({', '.join(s['peer_pes'])}) have a median P/E of {_r(s['peer_median_pe'], 1)}x, "
+            out.append(f"Its peers ({', '.join(s['peer_pes'])}) have a median P/E of {_r(s['peer_median_pe'], 1)}x"
+                       f"{_peer_basis(s.get('peer_pe_basis') or {})}, "
                        f"so {t} is {_pct(s['pe_vs_peers'], 0)} {_moved(s['pe_vs_peers'], 'above', 'below')} them.")
         elif not s["peers"]:
             out.append(f"I have no peer group for {t}, so there is no peer comparison.")
