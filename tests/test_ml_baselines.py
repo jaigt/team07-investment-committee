@@ -142,3 +142,32 @@ def test_fraction_long_is_the_share_of_up_predictions():
     m = mb.score_predictions(y, pred, fwd, horizon=5)
     assert m["fraction_long"] == 0.5
     assert mb.score_predictions(y, np.ones(4, dtype=int), fwd, horizon=5)["fraction_long"] == 1.0
+
+
+def test_saved_prices_reload_identically_and_the_manifest_records_them(tmp_path):
+    import hashlib, json
+    close = prices(n=50)
+    manifest = mb.save_prices({"AAA": close}, tmp_path / "frozen", "10y")
+    back = mb.load_csv_close(tmp_path / "frozen" / "AAA.csv")
+    assert np.allclose(back.to_numpy(), close.to_numpy()) and list(back.index) == list(close.index)
+    info = manifest["files"]["AAA"]
+    assert info["rows"] == 50 and info["first_date"] == str(close.index[0].date())
+    assert info["sha256"] == hashlib.sha256((tmp_path / "frozen" / "AAA.csv").read_bytes()).hexdigest()
+    assert json.loads((tmp_path / "frozen" / "manifest.json").read_text())["period"] == "10y"
+
+
+def test_saving_prices_refuses_to_overwrite_an_existing_folder(tmp_path):
+    (tmp_path / "frozen").mkdir()
+    with pytest.raises(FileExistsError):
+        mb.save_prices({"AAA": prices(n=20)}, tmp_path / "frozen", "10y")
+
+
+def test_cli_can_rerun_from_frozen_files_with_the_same_result(tmp_path, capsys, monkeypatch):
+    close = prices(n=900, seed=3)
+    monkeypatch.setattr(mb, "_load_close", lambda t, period: close)
+    args = ["AAA", "--models", "linear", "--train-min", "300", "--test-len", "63"]
+    mb.main(args + ["--save-prices", str(tmp_path / "f")])
+    first = capsys.readouterr().out.splitlines()
+    mb.main(["--csv", str(tmp_path / "f" / "AAA.csv"), "--models", "linear", "--train-min", "300", "--test-len", "63"])
+    second = capsys.readouterr().out.splitlines()
+    assert first[-1] == second[-1]

@@ -7,13 +7,21 @@ committee's bullish and bearish stances nothing to claim.
 
     python -m evaluation.ml_baselines AAPL MSFT --period 10y
     python -m evaluation.ml_baselines --csv closes.csv --models linear ridge lasso xgboost
+
+To make a run reproducible, freeze the exact closes it used, then rerun from the saved files:
+
+    python -m evaluation.ml_baselines AAPL MSFT --period 10y --save-prices frozen_prices
+    python -m evaluation.ml_baselines --csv frozen_prices/AAPL.csv frozen_prices/MSFT.csv
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import hashlib
 import json
 import math
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -232,10 +240,41 @@ def _load_close(ticker: str, period: str) -> pd.Series:
     return get_prices(ticker, period)["Close"].dropna()
 
 
+def save_prices(series: dict, directory, period: str) -> dict:
+    """Write each ticker's closes to <directory>/<ticker>.csv and a manifest.json beside them.
+
+    The directory must not exist yet, and nothing is overwritten. The manifest records when the
+    prices were fetched, so a later run can be matched to exactly these inputs.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=False)
+    files = {}
+    for name, close in series.items():
+        path = directory / f"{name}.csv"
+        with open(path, "x", newline="") as f:
+            close.rename("Close").to_frame().rename_axis("Date").to_csv(f)
+        files[name] = {"file": path.name, "rows": int(len(close)),
+                       "first_date": str(close.index[0].date()), "last_date": str(close.index[-1].date()),
+                       "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    manifest = {"fetched_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "period": period, "source": "Yahoo Finance via datalayer.prices.get_prices",
+                "files": files}
+    with open(directory / "manifest.json", "x") as f:
+        json.dump(manifest, f, indent=2)
+    return manifest
+
+
+def load_csv_close(path) -> pd.Series:
+    frame = pd.read_csv(path, parse_dates=["Date"], index_col="Date")
+    return frame["Close"].dropna()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tickers", nargs="*")
-    ap.add_argument("--csv", help="CSV with a Date column and a Close column, instead of tickers")
+    ap.add_argument("--csv", nargs="+", help="CSV files with a Date column and a Close column, instead of tickers")
+    ap.add_argument("--save-prices", metavar="DIR",
+                    help="save the closes used (and a manifest with the fetch time) to this new folder")
     ap.add_argument("--period", default="10y")
     ap.add_argument("--horizon", type=int, default=5)
     ap.add_argument("--buffer", type=int, default=63, help="trading days between training end and test start")
@@ -246,14 +285,19 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if bool(args.csv) == bool(args.tickers):
         ap.error("give tickers or --csv, not both and not neither")
+    if args.save_prices and args.csv:
+        ap.error("--save-prices freezes freshly fetched prices; it cannot be combined with --csv")
 
     series = {}
     if args.csv:
-        frame = pd.read_csv(args.csv, parse_dates=["Date"], index_col="Date")
-        series[args.csv] = frame["Close"].dropna()
+        for path in args.csv:
+            series[Path(path).stem] = load_csv_close(path)
     else:
         for t in args.tickers:
             series[t] = _load_close(t, args.period)
+        if args.save_prices:
+            save_prices(series, args.save_prices, args.period)
+            print(f"saved {len(series)} price series and manifest.json to {args.save_prices}")
 
     results = {}
     for name, close in series.items():
