@@ -65,7 +65,8 @@ def get_fundamentals(ticker: str, years: int = 5, log: SqliteToolLog | None = No
         if is_fund(ticker, company["title"]):
             not_a_company()
         cik = company["cik"]
-        facts = edgar._sec_json(edgar.FACTS_URL.format(cik=cik), f"sec_facts_{cik}", cache_dir)
+        facts = edgar.with_predecessor(
+            edgar._sec_json(edgar.FACTS_URL.format(cik=cik), f"sec_facts_{cik}", cache_dir), cik, cache_dir)
     except NotACompany:
         raise
     except DataUnavailable as e:

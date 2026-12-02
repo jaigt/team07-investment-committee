@@ -93,6 +93,24 @@ def is_financial_sic(sic: int | None) -> bool:
     return sic is not None and 6000 <= sic <= 6799
 
 
+def with_predecessor(facts: dict, cik: str, cache_dir: str = CACHE_DIR) -> dict:
+    """facts with the predecessor filer's facts added, for a CIK in ANNUAL_PREDECESSORS. The new
+    registrant has only its own 10-Qs, so annual figures and the fiscal-year leg of a trailing
+    twelve months come from the old CIK. Raises what _sec_json raises."""
+    old = ANNUAL_PREDECESSORS.get(cik)
+    if not old:
+        return facts
+    merged = {ns: {tag: {**body, "units": {u: list(es) for u, es in body.get("units", {}).items()}}
+                   for tag, body in tags.items()}
+              for ns, tags in facts.get("facts", {}).items()}
+    for ns, tags in _sec_json(FACTS_URL.format(cik=old), f"sec_facts_{old}", cache_dir).get("facts", {}).items():
+        for tag, body in tags.items():
+            units = merged.setdefault(ns, {}).setdefault(tag, {"units": {}}).setdefault("units", {})
+            for unit, entries in body.get("units", {}).items():
+                units[unit] = list(entries) + units.get(unit, [])
+    return {**facts, "facts": merged}
+
+
 def _failer(log: SqliteToolLog, tool: str, args: dict):
     def fail(msg: str):
         log.record(tool, args, None, source="sec_edgar", status="error", error=msg)

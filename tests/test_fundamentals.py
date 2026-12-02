@@ -1,7 +1,7 @@
 import pytest
 
 from datalayer import edgar
-from datalayer.fundamentals import ttm_parts, ttm_value
+from datalayer.fundamentals import get_fundamentals, ttm_parts, ttm_value
 
 
 def eps(start, end, val, form, filed):
@@ -47,3 +47,30 @@ def test_reporting_currency_counts_distinct_full_years_only():
 def test_a_later_filing_still_beats_a_same_day_amendment():
     later = eps("2025-01-01", "2025-12-31", 5.0, "10-K", "2026-03-01")
     assert ttm_value(ttm_parts([FY_A, later, YTD, PRIOR], "2025-12-31")) == pytest.approx(6.5)
+
+
+def test_a_redomiciled_company_reads_annual_figures_from_its_predecessor(monkeypatch, tmp_path):
+    def fact(start, end, val, form, filed):
+        return {"start": start, "end": end, "val": val, "form": form, "filed": filed}
+
+    def gaap(revenue, eps_entries):
+        return {"facts": {"us-gaap": {
+            "Revenues": {"units": {"USD": revenue}},
+            "EarningsPerShareDiluted": {"units": {"USD/shares": eps_entries}}}}}
+
+    new, old = "0002115436", edgar.ANNUAL_PREDECESSORS["0002115436"]
+    pages = {
+        "sec_tickers": {"0": {"ticker": "XOM", "cik_str": int(new), "title": "ExxonMobil Holdings Corp"}},
+        f"sec_facts_{old}": gaap([fact("2025-01-01", "2025-12-31", 300.0, "10-K", "2026-02-20")],
+                                 [fact("2025-01-01", "2025-12-31", 6.0, "10-K", "2026-02-20")]),
+        f"sec_facts_{new}": gaap([fact("2026-01-01", "2026-09-30", 240.0, "10-Q", "2026-11-02")],
+                                 [fact("2026-01-01", "2026-09-30", 5.0, "10-Q", "2026-11-02"),
+                                  fact("2025-01-01", "2025-09-30", 4.0, "10-Q", "2026-11-02")]),
+        f"sec_submissions_{new}": {"sic": "2911"},
+    }
+    monkeypatch.setattr(edgar, "_sec_json", lambda url, name, cache_dir=None: pages[name])
+    from common.sqlite_log import SqliteToolLog
+    fin = get_fundamentals("XOM", log=SqliteToolLog(str(tmp_path / "t.db")))
+    assert fin["metrics"]["revenue"][0] == {"period_end": "2025-12-31", "value": 300.0, "source_concept": "Revenues"}
+    assert ttm_value(fin["ttm"]["eps_diluted"]) == 7.0
+    assert pages[f"sec_facts_{new}"]["facts"]["us-gaap"]["Revenues"]["units"]["USD"][0]["form"] == "10-Q"
