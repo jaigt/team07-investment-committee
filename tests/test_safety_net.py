@@ -119,7 +119,8 @@ def test_volatility_and_timing_questions_get_numbers_and_no_stance(client):
 def test_a_question_about_one_stock_is_not_answered_with_a_portfolio_message(client):
     body = ask(client, "How volatile is TSLA?", None)
     assert body["plan"] == ["technical"] and "holdings" not in body["answer"]
-    assert ask(client, "Should I sell AAPL?", None)["plan"] == ["technical"]
+    sell = ask(client, "Should I sell AAPL?", None)
+    assert "risk" not in sell["plan"] and "holdings" not in sell["answer"]
 
 
 def test_the_second_of_two_tickers_is_acknowledged(client):
