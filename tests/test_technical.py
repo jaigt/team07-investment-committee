@@ -57,9 +57,10 @@ def test_steady_downtrend_is_bearish_on_a_long_horizon(log):
     assert f.stance == "bearish"
 
 
-def test_a_sharp_spike_does_not_turn_the_stance_contrarian(log):
+def test_a_sharp_spike_does_not_turn_the_stance_contrarian(log, monkeypatch):
     # long uptrend, then a sharp 5-day spike: the contrarian read says "stretched" but has no weight, so the stance
     # follows the trend at every horizon and the reversion score is still logged for the summary
+    monkeypatch.setattr(tech, "HORIZON_WEIGHTS", dict(tech.DEFAULT_WEIGHTS))
     closes = rising(295) + [rising(295)[-1] * m for m in (1.02, 1.04, 1.06, 1.08, 1.10)]
     snap = tech.technical_snapshot(frame(closes), "TEST")
     scores = {h: tech.decide(snap, h) for h in ("short", "medium", "long", None)}

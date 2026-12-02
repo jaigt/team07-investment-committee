@@ -1,0 +1,529 @@
+{
+  "as_of": "2026-12-02",
+  "source": "Yahoo Finance via datalayer.prices.get_prices",
+  "prices": "2016-12-02 to 2026-12-02",
+  "tickers": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "JPM",
+    "XOM",
+    "JNJ",
+    "PG",
+    "KO",
+    "WMT",
+    "AMD",
+    "NFLX",
+    "DIS",
+    "BA",
+    "CAT",
+    "AAL",
+    "RIG",
+    "ETSY",
+    "CLF",
+    "PBF",
+    "VIAV",
+    "ANF",
+    "MOS",
+    "AA",
+    "VFC",
+    "CROX",
+    "M",
+    "CAKE",
+    "GAP",
+    "DK",
+    "WHR",
+    "RH",
+    "JBLU",
+    "CPRI",
+    "CBRL",
+    "UAA",
+    "GT",
+    "KMT",
+    "BJRI",
+    "PZZA",
+    "ANDE",
+    "SBH",
+    "BLMN",
+    "GBX",
+    "SAH"
+  ],
+  "target": "forward return minus the same-day mean of the stocks in the set",
+  "adoption_rule": "A horizon's fitted weights replace the analyst's momentum-only (1, 0) only if (1) the pooled out-of-sample rank correlation between the fitted score and the forward excess return has a 95% block-bootstrap interval entirely above zero, and (2) the fitted momentum weight is not negative. Rule 2 is there because the analyst's wording and its trend guard read a rising trend as bullish; a negative momentum weight would make it a contrarian analyst, which is a change of design and not a reweighting.",
+  "live_default": "horizons not adopted keep the analyst's momentum-only weights (1, 0)",
+  "horizons": {
+    "short": {
+      "adopted": false,
+      "reason": "out-of-sample rank correlation -0.021, 95% interval -0.063 to +0.018, does not exclude zero",
+      "weights": {
+        "momentum": 0.6771,
+        "reversion": 0.3229
+      },
+      "forward_days": 21,
+      "embargo_days": 63,
+      "shortest_gap_days": 70,
+      "out_of_sample": {
+        "fitted": {
+          "rank_corr": -0.02141128318939869,
+          "ci": [
+            -0.06259337659413648,
+            0.017537779493199953
+          ]
+        },
+        "momentum_only": {
+          "rank_corr": -0.019087087159528907,
+          "ci": [
+            -0.06280781274290648,
+            0.02637206133438403
+          ]
+        },
+        "reversal_only": {
+          "rank_corr": 0.002019306540583138,
+          "ci": [
+            -0.023996394262984947,
+            0.028678952372911327
+          ]
+        }
+      },
+      "windows": 27,
+      "test_dates": 324,
+      "coef": {
+        "intercept": -2.3129023604259323e-05,
+        "momentum": 0.0007449327754852495,
+        "reversion": 0.00035521042392425427
+      },
+      "hac_t": {
+        "momentum": 0.2964851668445541,
+        "reversion": 0.18203213025877876
+      }
+    },
+    "medium": {
+      "adopted": false,
+      "reason": "out-of-sample rank correlation -0.077 is negative (95% interval -0.130 to -0.029)",
+      "weights": {
+        "momentum": -0.8272,
+        "reversion": -0.1728
+      },
+      "forward_days": 63,
+      "embargo_days": 63,
+      "shortest_gap_days": 70,
+      "out_of_sample": {
+        "fitted": {
+          "rank_corr": -0.07673766906289703,
+          "ci": [
+            -0.1301954760430571,
+            -0.028806905445393317
+          ]
+        },
+        "momentum_only": {
+          "rank_corr": -0.030222924473177766,
+          "ci": [
+            -0.10028205628192964,
+            0.03222031917573961
+          ]
+        },
+        "reversal_only": {
+          "rank_corr": 0.007107610577722026,
+          "ci": [
+            -0.020621694796910086,
+            0.033183560559763695
+          ]
+        }
+      },
+      "windows": 27,
+      "test_dates": 324,
+      "coef": {
+        "intercept": 6.233446599929101e-05,
+        "momentum": -0.0015304066158936373,
+        "reversion": -0.00031963352689321097
+      },
+      "hac_t": {
+        "momentum": -0.2287948967566401,
+        "reversion": -0.07372958409644259
+      }
+    },
+    "long": {
+      "adopted": false,
+      "reason": "out-of-sample rank correlation -0.069 is negative (95% interval -0.128 to -0.016)",
+      "weights": {
+        "momentum": -0.2133,
+        "reversion": -0.7867
+      },
+      "forward_days": 252,
+      "embargo_days": 252,
+      "shortest_gap_days": 260,
+      "out_of_sample": {
+        "fitted": {
+          "rank_corr": -0.06941263207410624,
+          "ci": [
+            -0.1278440485236648,
+            -0.01632915400202649
+          ]
+        },
+        "momentum_only": {
+          "rank_corr": 0.029380156317846292,
+          "ci": [
+            -0.06872471595020989,
+            0.14069937083876102
+          ]
+        },
+        "reversal_only": {
+          "rank_corr": 0.0024483463598205238,
+          "ci": [
+            -0.034670787197857864,
+            0.034531871924301634
+          ]
+        }
+      },
+      "windows": 20,
+      "test_dates": 240,
+      "coef": {
+        "intercept": -0.0006614735638839461,
+        "momentum": -0.005666762991167982,
+        "reversion": -0.02089534575380045
+      },
+      "hac_t": {
+        "momentum": -0.2137461701265296,
+        "reversion": -1.5335229737470364
+      }
+    }
+  },
+  "segments": {
+    "large": {
+      "short": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": -0.009249703780147537,
+            "ci": [
+              -0.05399243843086294,
+              0.037371956579902874
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.0014524328249818504,
+            "ci": [
+              -0.059692918752946286,
+              0.05440778325625244
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": -0.01719349208169298,
+            "ci": [
+              -0.05946533909210209,
+              0.02338034629056299
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.07030729793092437,
+          "reversion": -0.9296927020690757
+        },
+        "hac_t": {
+          "momentum": -0.15187521030560142,
+          "reversion": -2.0392014921391297
+        }
+      },
+      "medium": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": -0.0559059231229854,
+            "ci": [
+              -0.1191738651275975,
+              0.007169794493495891
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.023589292767139357,
+            "ci": [
+              -0.11361385034845649,
+              0.06592022449005586
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": -0.010733988202168462,
+            "ci": [
+              -0.056532762552714395,
+              0.0365245448406783
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.32989484793064644,
+          "reversion": -0.6701051520693535
+        },
+        "hac_t": {
+          "momentum": -0.4767390025301208,
+          "reversion": -1.2054328880685712
+        }
+      },
+      "long": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": 0.05308737530099761,
+            "ci": [
+              -0.09892092363261094,
+              0.17931781045751624
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.062349501203990375,
+            "ci": [
+              -0.21930813553491577,
+              0.1310298417612659
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": -0.0074131406948744465,
+            "ci": [
+              -0.05639125386996906,
+              0.03390845373237011
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.5255116343048826,
+          "reversion": -0.47448836569511743
+        },
+        "hac_t": {
+          "momentum": -2.2325363630441237,
+          "reversion": -2.6375912950610947
+        }
+      }
+    },
+    "mid": {
+      "short": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": -0.004100529100529098,
+            "ci": [
+              -0.04426008597883598,
+              0.03710648148148146
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.0012235449735449693,
+            "ci": [
+              -0.05432842813051147,
+              0.05223186728395058
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": -0.003273809523809524,
+            "ci": [
+              -0.04223985890652557,
+              0.03596092372134036
+            ]
+          }
+        },
+        "weights": {
+          "momentum": 0.3620694804843662,
+          "reversion": 0.6379305195156338
+        },
+        "hac_t": {
+          "momentum": 0.9077516050069103,
+          "reversion": 1.7216613530402272
+        }
+      },
+      "medium": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": -0.039947089947089946,
+            "ci": [
+              -0.10501984126984128,
+              0.021696152998236316
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.0073522927689594324,
+            "ci": [
+              -0.08474729938271607,
+              0.06408123897707224
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": -0.004243827160493824,
+            "ci": [
+              -0.04657407407407408,
+              0.03181327160493826
+            ]
+          }
+        },
+        "weights": {
+          "momentum": 0.10514302278601237,
+          "reversion": 0.8948569772139876
+        },
+        "hac_t": {
+          "momentum": 0.0816376670082957,
+          "reversion": 0.7958913460001595
+        }
+      },
+      "long": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": -0.0683482142857143,
+            "ci": [
+              -0.17559449404761907,
+              0.05311160714285715
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.06726190476190476,
+            "ci": [
+              -0.17177529761904764,
+              0.05202529761904755
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": 0.013511904761904765,
+            "ci": [
+              -0.021012648809523804,
+              0.05012016369047619
+            ]
+          }
+        },
+        "weights": {
+          "momentum": 0.7788982742791893,
+          "reversion": 0.22110172572081063
+        },
+        "hac_t": {
+          "momentum": 1.3201615303447656,
+          "reversion": 0.49237973238384264
+        }
+      }
+    },
+    "small": {
+      "short": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": 0.06764770723104056,
+            "ci": [
+              0.020947971781305127,
+              0.11285328483245151
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.0732583774250441,
+            "ci": [
+              -0.12439401455026455,
+              -0.022805059523809602
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": 0.03479938271604939,
+            "ci": [
+              -0.0005406746031746059,
+              0.07342592592592591
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.8768994340871061,
+          "reversion": 0.12310056591289381
+        },
+        "hac_t": {
+          "momentum": -3.5820379538467884,
+          "reversion": 0.5403161041685215
+        }
+      },
+      "medium": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": 0.060416666666666674,
+            "ci": [
+              0.002754078483245153,
+              0.11940200617283951
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.08853615520282189,
+            "ci": [
+              -0.16953538359788364,
+              -0.008837356701940056
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": 0.04850088183421517,
+            "ci": [
+              0.01257412918871252,
+              0.08471836419753084
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.8116894119271029,
+          "reversion": 0.18831058807289722
+        },
+        "hac_t": {
+          "momentum": -3.3103634521303698,
+          "reversion": 1.1605939171101003
+        }
+      },
+      "long": {
+        "out_of_sample": {
+          "fitted": {
+            "rank_corr": 0.03236607142857143,
+            "ci": [
+              -0.01574665178571429,
+              0.09486755952380953
+            ]
+          },
+          "momentum_only": {
+            "rank_corr": -0.031190476190476192,
+            "ci": [
+              -0.11410825892857143,
+              0.052029389880952376
+            ]
+          },
+          "reversal_only": {
+            "rank_corr": 0.05818452380952382,
+            "ci": [
+              0.013659598214285716,
+              0.10299218750000003
+            ]
+          }
+        },
+        "weights": {
+          "momentum": -0.510633825896564,
+          "reversion": 0.489366174103436
+        },
+        "hac_t": {
+          "momentum": -1.0464424357470317,
+          "reversion": 1.731851249610855
+        }
+      }
+    }
+  },
+  "diagnostics": {
+    "adf": {
+      "momentum": {
+        "share_stationary": 0.6666666666666666,
+        "median_p": 0.029620063293914596,
+        "stocks": 48
+      },
+      "reversion": {
+        "share_stationary": 1.0,
+        "median_p": 2.1871412719156364e-14,
+        "stocks": 48
+      }
+    },
+    "vif_scores": {
+      "momentum": 1.087089186114949,
+      "reversion": 1.087089186114949
+    },
+    "vif_sub_signals": {
+      "trend": 3.1139024512363527,
+      "ret_6m": 3.2079214409027017,
+      "ret_12_1": 2.0451173746667624,
+      "near_high": 2.467987943127055,
+      "macd": 1.5383739398417342,
+      "rev_3d": 2.1984003807828643,
+      "rev_5d": 2.832168236356214,
+      "rev_1m": 1.8633352818411748
+    },
+    "feature_corr": -0.28304111613789235
+  }
+}

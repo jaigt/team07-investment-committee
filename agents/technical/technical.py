@@ -7,28 +7,59 @@ logged as fractions (0.052 = 5.2%), following the log's units rule.
     technical(Request, log) -> Finding          # the specialist the lead analyst calls
     technical_snapshot(prices, ticker) -> dict  # pure computation, no I/O
 
-Signals (numbers first; chart patterns are described but do not move the stance)
-  momentum   : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
-  reversion  : contrarian read of the 5-day and 1-month returns and RSI-14 (computed and logged, weight 0)
-  risk       : realised volatility, deepest drop from a peak in the past year, volume against its norm
-The stance comes from momentum alone. The contrarian read is still computed and logged but has weight 0, because it
-showed no relation to later returns in testing. HORIZON_WEIGHTS is a plain table, so a fitted weighting can replace it
-later; the horizon currently sets only the chart frame that patterns are read on.
+Two sub-analysts, each with its own sub-signals (definitions in strategy/signals.py, shared with the backtest):
+  momentum analyst : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
+  reversion analyst: contrarian read of the 3-day, 5-day and 1-month returns
+  risk             : realised volatility, deepest drop from a peak in the past year, volume against its norm
+The stance blends the two sub-analysts with HORIZON_WEIGHTS. A horizon keeps momentum alone (1, 0) unless
+evaluation/horizon_weights.py adopted a fitted weighting for it in data/strategy_weights.json; the reversion read is
+logged either way. Chart patterns are described but do not move the stance.
+
+Context sentences, each left out when its number cannot be had: the stock's cap segment (data/universe.json), its
+liquidity percentile within that universe, and its past-year return next to SPY's (one extra, failure-tolerant price
+pull on the live path; none when the caller passes `prices`).
 """
 from __future__ import annotations
 
+import json
 import math
+import pathlib
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
 import pandas as pd
 
 from common.contract import Finding, Request
 from patterns import detect_patterns, pattern_score
+from strategy import signals
+from strategy.signals import macd_hist, momentum_12_1, period_return, sma
 
-# (momentum weight, reversion weight). The contrarian read is switched off: in testing (evaluation/signal_components.py)
-# the 1-month return and RSI showed no relation to what a stock did next, so they are reported as numbers but do not
-# drive the stance. The horizon still sets the chart frame the patterns are read on.
-HORIZON_WEIGHTS = {"short": (1.0, 0.0), "medium": (1.0, 0.0), "long": (1.0, 0.0)}
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WEIGHTS_FILE = ROOT / "data" / "strategy_weights.json"
+UNIVERSE_FILE = ROOT / "data" / "universe.json"
+BENCHMARK = "SPY"
+
+# (momentum weight, reversion weight). The contrarian read is off unless a fitted weighting passes the out-of-sample
+# rule in evaluation/horizon_weights.py. So far none has (evaluation/results/horizon_weights.md), and in
+# evaluation/signal_components.py the short-term returns and RSI showed no relation to what a stock did next.
+DEFAULT_WEIGHTS = {"short": (1.0, 0.0), "medium": (1.0, 0.0), "long": (1.0, 0.0)}
+
+
+def load_weights(path: pathlib.Path = WEIGHTS_FILE) -> dict[str, tuple[float, float]]:
+    """DEFAULT_WEIGHTS, with each horizon whose fitted weights were adopted swapped in. A missing or unreadable
+    file leaves the defaults."""
+    weights = dict(DEFAULT_WEIGHTS)
+    try:
+        fitted = json.loads(pathlib.Path(path).read_text()).get("horizons", {})
+        for h, ev in fitted.items():
+            if h in weights and ev.get("adopted") is True:
+                weights[h] = (float(ev["weights"]["momentum"]), float(ev["weights"]["reversion"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return dict(DEFAULT_WEIGHTS)
+    return weights
+
+
+HORIZON_WEIGHTS = load_weights()
 DEFAULT_HORIZON = "medium"
 # Which chart each horizon reads: (bars, weekly?, swing size, plain description). Short and medium use daily bars,
 # long uses weekly bars, so a long-term holder sees the big swings and not the noise.
@@ -42,10 +73,6 @@ TREND_CLEAR = 0.3       # a momentum score this far from zero is a clear trend t
 MIN_DAYS = 60           # fewer closes than this and we decline to give a view
 
 
-def sma(close: pd.Series, n: int) -> float | None:
-    return float(close.iloc[-n:].mean()) if len(close) >= n else None
-
-
 def rsi(close: pd.Series, n: int = 14) -> float | None:
     """Wilder's RSI. A series that only rises gives 100; one that never moves gives 50."""
     if len(close) <= n:
@@ -56,18 +83,6 @@ def rsi(close: pd.Series, n: int = 14) -> float | None:
     if loss == 0:
         return 50.0 if gain == 0 else 100.0
     return float(100 - 100 / (1 + gain / loss))
-
-
-def macd_hist(close: pd.Series) -> float | None:
-    if len(close) < 35:
-        return None
-    macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
-    return float((macd - macd.ewm(span=9, adjust=False).mean()).iloc[-1])
-
-
-def period_return(close: pd.Series, n: int) -> float | None:
-    """Return over the last n trading days, as a fraction."""
-    return float(close.iloc[-1] / close.iloc[-1 - n] - 1) if len(close) > n else None
 
 
 def daily_vol(close: pd.Series, n: int) -> float | None:
@@ -95,11 +110,6 @@ def typical_month_move(close: pd.Series) -> float | None:
     return float(blend * (21 / 252) ** 0.5)
 
 
-def momentum_12_1(close: pd.Series) -> float | None:
-    """Return from 12 months ago to 1 month ago. The latest month is skipped on purpose: it tends to reverse."""
-    return float(close.iloc[-22] / close.iloc[-253] - 1) if len(close) > 253 else None
-
-
 def volume_ratio(prices: pd.DataFrame) -> float | None:
     """Average volume of the last 20 days against the last 100 days."""
     if "Volume" not in prices:
@@ -110,10 +120,6 @@ def volume_ratio(prices: pd.DataFrame) -> float | None:
 
 def _sign(x: float) -> float:
     return (x > 0) - (x < 0)
-
-
-def _clip(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
-    return max(lo, min(hi, x))
 
 
 def technical_snapshot(prices: pd.DataFrame, ticker: str) -> dict:
@@ -132,11 +138,12 @@ def technical_snapshot(prices: pd.DataFrame, ticker: str) -> dict:
         "sma_200": r(sma(close, 200), 2),
         "rsi_14": r(rsi(close), 1),
         "macd_hist": r(macd_hist(close), 4),
+        "ret_3d": r(period_return(close, 3), 4),
         "ret_5d": r(period_return(close, 5), 4),
         "ret_21d": r(period_return(close, 21), 4),
         "ret_126d": r(period_return(close, 126), 4),
         "ret_12_1": r(momentum_12_1(close), 3),
-        "from_52w_high": r(float(close.iloc[-1] / close.iloc[-252:].max() - 1) if len(close) >= 100 else None, 3),
+        "from_52w_high": r(signals.from_52w_high(close), 3),
         "above_sma_200": r(float(close.iloc[-1] / sma(close, 200) - 1) if len(close) >= 200 else None, 3),
         "vol_21d": r(daily_vol(close, 21), 3),
         "vol_1y": r(daily_vol(close, 252), 3),
@@ -146,32 +153,25 @@ def technical_snapshot(prices: pd.DataFrame, ticker: str) -> dict:
     }
 
 
+def sub_analysts(snap: dict) -> dict:
+    """The momentum and reversion sub-analysts: each one's sub-signals and its score, all in [-1, 1]."""
+    out = {}
+    for name, parts, weights in (("momentum_analyst", signals.momentum_parts(snap), signals.MOMENTUM_WEIGHTS),
+                                 ("reversion_analyst", signals.reversal_parts(snap), signals.REVERSAL_WEIGHTS)):
+        clean = {k: None if math.isnan(float(v)) else round(float(v), 4) for k, v in parts.items()}
+        out[name] = {"score": round(float(signals.combine(parts, weights)), 4), "sub_signals": clean,
+                     "sub_weights": {k: round(w, 4) for k, w in weights.items()}}
+    return out
+
+
 def signal_scores(snap: dict) -> tuple[float, float]:
     """(momentum, reversion), each in [-1, 1]. Positive = bullish."""
-    slow = snap["sma_200"] if snap["sma_200"] is not None else snap["sma_50"]
-    fast = snap["sma_50"] if snap["sma_200"] is not None else snap["close"]
-    trend = _sign(fast - slow) if fast is not None and slow is not None else 0.0
-    r126 = snap["ret_126d"] if snap["ret_126d"] is not None else snap["ret_21d"]
-    parts = [(0.30, trend if fast is not None and slow is not None else None),
-             (0.20, math.tanh(r126 / 0.2) if r126 is not None else None),
-             (0.20, math.tanh(snap["ret_12_1"] / 0.3) if snap.get("ret_12_1") is not None else None),
-             (0.15, _clip(1 + snap["from_52w_high"] / 0.1) if snap.get("from_52w_high") is not None else None),
-             (0.15, _sign(snap["macd_hist"]) if snap["macd_hist"] is not None else None)]
-    have = [(w, v) for w, v in parts if v is not None]
-    mom = sum(w * v for w, v in have) / sum(w for w, _ in have) if have else 0.0
-
-    rev = 0.0
-    if snap["ret_5d"] is not None:
-        rev += 0.5 * -math.tanh(snap["ret_5d"] / 0.05)
-    if snap["ret_21d"] is not None:
-        rev += 0.3 * -math.tanh(snap["ret_21d"] / 0.10)
-    if snap["rsi_14"] is not None:
-        rev += 0.2 * _clip((50 - snap["rsi_14"]) / 25)
-    return round(_clip(mom), 4), round(_clip(rev), 4)
+    subs = sub_analysts(snap)
+    return subs["momentum_analyst"]["score"], subs["reversion_analyst"]["score"]
 
 
 def decide(snap: dict, horizon: str | None, pattern: float = 0.0) -> dict:
-    """Indicator blend by horizon; a confirmed chart pattern takes half the weight when there is one."""
+    """The two sub-analysts blended with the horizon's weights; a chart pattern would take PATTERN_WEIGHT (now 0)."""
     h = horizon if horizon in HORIZON_WEIGHTS else DEFAULT_HORIZON
     w_mom, w_rev = HORIZON_WEIGHTS[h]
     mom, rev = signal_scores(snap)
@@ -188,11 +188,86 @@ def decide(snap: dict, horizon: str | None, pattern: float = 0.0) -> dict:
     if PATTERN_WEIGHT and pattern and abs(indicators) > STANCE_BAND:      # pattern and indicators either agree or clash
         confidence += 0.1 if _sign(pattern) == _sign(indicators) else -0.1
     return {"horizon": h, "momentum_score": mom, "reversion_score": rev, "pattern_score": pattern,
-            "score": score, "stance": stance, "confidence": round(max(0.1, min(0.95, confidence)), 2)}
+            "weights": {"momentum": w_mom, "reversion": w_rev}, "score": score, "stance": stance, "confidence": round(max(0.1, min(0.95, confidence)), 2)}
+
+
+def _half_up(x: float, d: int) -> str:
+    """x to d decimals, rounding halves up the way the fact checker does. Python's own formatting rounds 1.25 to
+    1.2, which the checker would read as a claim that does not match a logged 0.0125."""
+    return str(Decimal(repr(float(x))).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
 
 
 def _pct(x: float | None) -> str:
-    return "n/a" if x is None else f"{x * 100:.1f}%"
+    return "n/a" if x is None else f"{_half_up(x * 100, 1)}%"
+
+
+def _money(x: float, currency: str = "$") -> str:
+    for size, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if abs(x) >= size:
+            return f"{currency}{_half_up(x / size, 2)} {word}"
+    return f"{currency}{x:,.0f}"
+
+
+class _Silent:
+    """A log that keeps nothing: context pulls stay out of the run's tool log, and the numbers they feed are
+    logged once, in the snapshot."""
+    def record(self, *args, **kwargs) -> dict:
+        return {"id": 0}
+
+
+def _benchmark_prices() -> pd.DataFrame | None:
+    try:
+        from datalayer.prices import get_prices
+        return get_prices(BENCHMARK, "2y", log=_Silent())
+    except Exception:
+        return None
+
+
+def full_year_return(close: pd.Series, end: pd.Timestamp | None = None) -> float | None:
+    """Last close against the last close on or before the same date a year earlier; None without a full year."""
+    close = close.dropna()
+    if end is not None:
+        close = close.loc[:end]
+    if len(close) < 3:
+        return None
+    prior = close.loc[:close.index[-1] - pd.DateOffset(years=1)]
+    return float(close.iloc[-1] / prior.iloc[-1] - 1) if len(prior) else None
+
+
+def market_context(prices: pd.DataFrame, ticker: str, benchmark: pd.DataFrame | None,
+                   universe_file: pathlib.Path | None = None) -> dict:
+    """Cap segment and liquidity percentile from data/universe.json, and the past-year return next to SPY's.
+    Anything that cannot be had is left out; this never raises."""
+    ctx = {}
+    try:
+        u = json.loads(pathlib.Path(universe_file or UNIVERSE_FILE).read_text())
+    except (OSError, ValueError):
+        u = {}
+    try:
+        seg = next((s for s in ("large", "mid", "small") if ticker in u.get(s, [])), None)
+        cap = (u.get("market_cap") or {}).get(ticker)
+        if seg and cap:
+            ctx.update(cap_segment=seg, market_cap=float(cap), universe_as_of=u.get("as_of"))
+        others = [v for t, v in (u.get("dollar_volume_63d") or {}).items() if t != ticker]
+        if others and ticker != BENCHMARK and "." not in ticker and "Volume" in prices:
+            from strategy.liquidity import WINDOW, dollar_volume, percentile_of
+            dv = dollar_volume(prices).dropna()
+            adv = float(dv.tail(WINDOW).mean()) if len(dv) >= WINDOW else math.nan
+            pct = percentile_of(adv, others) if adv > 0 else None
+            if pct is not None:
+                ctx.update(avg_dollar_volume_63d=round(adv), liquidity_pct=round(pct, 2),
+                           universe_as_of=u.get("as_of"))
+    except Exception:
+        pass
+    try:
+        if benchmark is not None and ticker != BENCHMARK and "." not in ticker:
+            close = prices["Close"].dropna()
+            mine, spy = full_year_return(close), full_year_return(benchmark["Close"], end=close.index[-1])
+            if mine is not None and spy is not None:
+                ctx.update(ret_1y=round(mine, 4), spy_ret_1y=round(spy, 4))
+    except Exception:
+        pass
+    return ctx
 
 
 _NAMES = {"double_top": "double top", "double_bottom": "double bottom",
@@ -326,8 +401,10 @@ def is_timing_question(question: str) -> bool:
     return bool(_TIMING.search(question))
 
 
-def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD) -> Finding:
-    """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pull (tests)."""
+def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD,
+              benchmark: pd.DataFrame | None = None) -> Finding:
+    """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pulls (tests); then SPY is
+    compared only if `benchmark` is passed too."""
     question = req.question.lower()
     if "stock price" in question and ("what will" in question or "forecast" in question):
         return Finding("technical", "neutral", 0.1, "I can describe historical price moves, but the data does not provide a future stock-price forecast.")
@@ -342,6 +419,8 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         except DataUnavailable:
             return Finding(agent="technical", stance="neutral", confidence=0.1,
                            summary=f"I could not get price data for {ticker}, so I cannot read its trend.")
+        if benchmark is None and ticker != BENCHMARK:
+            benchmark = _benchmark_prices()
     if prices["Close"].dropna().shape[0] < MIN_DAYS:
         return Finding(agent="technical", stance="neutral", confidence=0.1,
                        summary=f"There is too little price history for {ticker} to read a trend.")
@@ -354,8 +433,8 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     found = detect_patterns(frame, threshold)
     verdict = decide(snap, req.horizon, pattern_score(found["patterns"]))
     trend = trend_agreement(prices, horizon)
-    out = {**snap, **verdict, **found, "pattern_frame": frame_label, "swing_threshold": threshold,
-           "trend_check": trend}
+    out = {**snap, **verdict, **sub_analysts(snap), **found, "pattern_frame": frame_label,
+           "swing_threshold": threshold, "trend_check": trend, **market_context(prices, ticker, benchmark)}
     if "past year" in question:
         close = prices["Close"].dropna()
         window = close.loc[close.index[-1] - pd.DateOffset(years=1):]
@@ -387,11 +466,23 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                      f"It sits {_pct(abs(snap['from_52w_high']))} below its 52-week high.")
     if snap["rsi_14"] is not None:
         parts.append(f"RSI is {snap['rsi_14']:.1f}.")
+    w_mom, w_rev = verdict["weights"]["momentum"], verdict["weights"]["reversion"]
+    blend = ("the stance rests on momentum alone, because the reversal read showed no edge out of sample"
+             if w_rev == 0 else f"the stance weighs them {_half_up(w_mom, 2)} and {_half_up(w_rev, 2)}")
+    parts.append(f"On a scale from -1 to 1 the momentum read is {_half_up(verdict['momentum_score'], 2)} and the "
+                 f"mean-reversion read (3-day, 5-day and 1-month reversals) is {_half_up(verdict['reversion_score'], 2)}; "
+                 f"{blend}.")
     if "year_return" in out:
         parts.append(f"Over the past year it returned {_pct(out['year_return'])}, "
                      f"with annualized volatility of {_pct(out['year_volatility'])}.")
-    elif snap["vol_1y"] is not None:
-        parts.append(f"Annualized volatility over the past year is {_pct(snap['vol_1y'])}.")
+        if "spy_ret_1y" in out:
+            parts.append(f"The S&P 500 (SPY) returned {_pct(out['spy_ret_1y'])} over the same year.")
+    else:
+        if snap["vol_1y"] is not None:
+            parts.append(f"Annualized volatility over the past year is {_pct(snap['vol_1y'])}.")
+        if "ret_1y" in out:
+            parts.append(f"Over the past year it returned {_pct(out['ret_1y'])}, against "
+                         f"{_pct(out['spy_ret_1y'])} for the S&P 500 (SPY).")
     if snap["vol_21d"] is not None and snap["vol_1y"] is not None:
         calm = ("calmer than" if snap["vol_21d"] < 0.8 * snap["vol_1y"]
                 else "more volatile than" if snap["vol_21d"] > 1.25 * snap["vol_1y"] else "in line with")
@@ -405,6 +496,15 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         parts.append("Risk notes: " + "; ".join(notes) + ".")
     if snap["volume_ratio"] is not None:
         parts.append(f"Recent volume is {snap['volume_ratio']:.2f} times its 100-day average.")
+    if "cap_segment" in out:
+        parts.append(f"By market value it is a {out['cap_segment']}-cap stock, about {_money(out['market_cap'])} when "
+                     f"our stock list was last classified ({out['universe_as_of']}).")
+    if "liquidity_pct" in out:
+        traded = _money(out["avg_dollar_volume_63d"])
+        p = out["liquidity_pct"]
+        parts.append(f"It trades about {traded} a day on average over the last three months, " + (
+            "less than any other stock in our list." if p == 0 else "more than any other stock in our list." if p == 1
+            else f"more than {_half_up(p * 100, 0)}% of the other stocks in our list."))
     if trend:
         if trend["agree"]:
             parts.append(f"The near-term trend on the daily chart and the big-picture trend on the weekly chart are both {trend['weekly']}, so the time frames agree.")
