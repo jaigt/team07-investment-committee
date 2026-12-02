@@ -27,10 +27,6 @@ Mock or live is fixed when the server starts. A request cannot switch it, becaus
 | `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, and the run's tool-log rows. |
 | `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
 | `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. `?frame=weekly` returns five years of weekly closes with the 10- and 40-week averages, the chart the technical analyst reads for a long horizon. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
-| `GET /portfolios` | The saved portfolios and how many positions each has. |
-| `POST /portfolios` | `{"name": "...", "csv": "..."}`. Saves a portfolio from the text of a CSV file (columns `ticker`, `shares`, optional `cost_basis`), replacing any portfolio of the same name. A rejected CSV returns 422 and says which rows are wrong. |
-| `GET /portfolios/{name}` | One portfolio's holdings. |
-| `GET /portfolios/{name}/briefings` | The briefings saved for a portfolio, newest first, up to 20. A briefing is saved each time the market briefer answers about that portfolio. |
 | `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
 | `GET /openapi.json` | The same schema as JSON. |
 
@@ -113,17 +109,32 @@ Mock mode needs no import. There, the example above returns (one of the two `tra
 }
 ```
 
+`confidence` is a **signal strength** from 0 to 1: how strongly an analyst's own numbers lean one way. It comes from a hand-made formula and has not been calibrated, so it is not a probability that the call is right. The committee's weighted vote (`resolution.votes`) is built from these scores and is a score too. Show it as "signal strength", never as a percentage chance.
+
 `plan` is in the order the router chose the specialists. `plan_source` is `keyword`, `llm`, or `llm (no specialist matched)` when the LLM planned the question and named no specialist; a failed LLM call appends `(llm failed: ErrorType)`. `findings` is sorted by agent name.
 
 Each finding's `evidence` lists the ids of the `trace` rows its numbers came from, which is the link the visible tool trace needs.
 
 A bad request (blank `question`, unknown `horizon`) returns 422. If the graph raises, the response is a 500 whose `detail` names only the error type; the full error is in the server log, because it can contain request URLs.
 
+## Portfolios
+
+A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 16 hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
+
+| Call | What it does |
+|---|---|
+| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. 422 with the reason if the CSV is wrong. |
+| `GET /portfolio/{name}` | The saved positions, or 404. On a live server each position also has `last_price`, `market_value`, `weight` (share of the priced total) and `gain_pct` (against `cost_basis`); a ticker with no price comes back without them. |
+| `GET /portfolio/{name}/briefings` | The briefings saved for that portfolio, newest first, up to 20. One is saved each time the market briefer answers about it. `text` is rendered from the saved snapshot. |
+| `POST /portfolio/sync` `{"name", "provider": "alpaca", "key_id"?, "secret"?}` | Reads the long positions from an Alpaca account and saves them. With `key_id` and `secret` (the caller's own **paper** keys) it uses those; without them it uses the server's own account, if it has one. 502 if the broker is unreachable or refuses the keys. |
+
+`GET /health` lists `brokers`: the providers this server has keys for. Broker keys stay in the server's environment (`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, and `ALPACA_BASE_URL`, which defaults to Alpaca's paper-trading account). The caller's own keys are used for that one request only: never saved, never logged, never echoed back (validation errors leave the request body out), and only ever sent to Alpaca's paper-trading address. The code only reads positions; it has no order calls. A saved portfolio is then used by passing its name as `portfolio` to `/ask`.
+
 ## Not included yet
 
 These were left out of the first version on purpose. Each one waits on a decision.
 
-- **Listing or uploading portfolios.** `portfolio` takes the name of one already saved with `import_holdings`. Whether the API needs a list endpoint, a CSV upload endpoint, or neither depends on how the UI handles portfolios.
+- **Listing portfolios.** There is no list endpoint on purpose: there are no accounts, so a list would show everyone's portfolios. The browser remembers its own ids.
 - **Authentication.** Anyone who can reach the server can call `/ask`. The plan is to restrict access at the Cloud Run level when it is deployed, so do not put this on a public URL before then: every request spends the class OpenAI key.
 - **Rate limiting and a cap on output tokens.** Same reason, decided with deployment.
 - **Streaming.** `/ask` returns once the whole graph has finished. There are no partial results while specialists run.

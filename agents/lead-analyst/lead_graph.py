@@ -20,7 +20,6 @@ and returning {"stance", "rule", "show_both_sides", "trace"}.
 from __future__ import annotations
 
 import operator
-import re
 from dataclasses import replace
 from typing import Annotated, Callable, TypedDict
 
@@ -83,7 +82,8 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
 
     def draft(state: State, config: RunnableConfig) -> dict:
         if not state["plan"]:
-            text = "I could not match this question to a specialist."
+            text = ("I could not match this question to a specialist. I can look at stocks, ETFs and portfolios: "
+                    "valuation, price trends, risk, and recent news and filings.")
             return {"draft": text, "draft_plain": text, "draft_source": "plain"}
         summaries, parts = [f.summary for f in state["checked"]], []
         res = state["resolution"]

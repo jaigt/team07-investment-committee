@@ -4,15 +4,15 @@ Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, 
 
 | Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean fwd return | Beats base? |
 |---|---|---:|---:|---|---:|---:|---:|---|
-| ascending_triangle | bullish | 15 | 60.0% | 35.7% to 80.2% | 58.7% | +1.3% | +0.70% | no |
-| descending_triangle | bearish | 12 | 66.7% | 39.1% to 86.2% | 41.3% | +25.3% | -0.34% | no |
-| double_bottom | bullish | 89 | 51.7% | 41.5% to 61.8% | 58.7% | -7.0% | +0.34% | no |
-| double_top | bearish | 62 | 38.7% | 27.6% to 51.2% | 41.3% | -2.6% | +3.21% | no |
-| head_and_shoulders | bearish | 38 | 57.9% | 42.2% to 72.1% | 41.3% | +16.6% | -2.31% | yes |
-| inverse_head_and_shoulders | bullish | 38 | 63.2% | 47.3% to 76.6% | 58.7% | +4.5% | +2.53% | no |
-| resistance_breakout | bullish | 478 | 64.0% | 59.6% to 68.2% | 58.7% | +5.4% | +3.39% | yes |
-| support_breakdown | bearish | 346 | 43.1% | 38.0% to 48.3% | 41.3% | +1.7% | +3.03% | no |
-| symmetrical_triangle | bullish | 45 | 48.9% | 35.0% to 63.0% | 58.7% | -9.8% | +1.24% | no |
-| symmetrical_triangle | bearish | 49 | 59.2% | 45.2% to 71.8% | 41.3% | +17.9% | -1.99% | yes |
+| ascending_triangle | bullish | 13 | 69.2% | 42.4% to 87.3% | 58.7% | +10.6% | +4.59% | no |
+| descending_triangle | bearish | 13 | 76.9% | 49.7% to 91.8% | 41.3% | +35.6% | -3.46% | yes |
+| double_bottom | bullish | 80 | 60.0% | 49.0% to 70.0% | 58.7% | +1.3% | +1.70% | no |
+| double_top | bearish | 58 | 36.2% | 25.1% to 49.1% | 41.3% | -5.1% | +2.65% | no |
+| head_and_shoulders | bearish | 34 | 50.0% | 34.1% to 65.9% | 41.3% | +8.7% | +1.48% | no |
+| inverse_head_and_shoulders | bullish | 24 | 54.2% | 35.1% to 72.1% | 58.7% | -4.5% | +0.77% | no |
+| resistance_breakout | bullish | 292 | 66.1% | 60.5% to 71.3% | 58.7% | +7.4% | +2.78% | yes |
+| support_breakdown | bearish | 210 | 40.0% | 33.6% to 46.7% | 41.3% | -1.3% | +3.08% | no |
+| symmetrical_triangle | bullish | 40 | 52.5% | 37.5% to 67.1% | 58.7% | -6.2% | +3.26% | no |
+| symmetrical_triangle | bearish | 51 | 54.9% | 41.4% to 67.7% | 41.3% | +13.6% | -0.75% | yes |
 
 "Beats base" means the whole 95% interval sits above the base rate. Events overlap in time, so the intervals are optimistic; treat a "no" as no reliable edge, not as proof of none.

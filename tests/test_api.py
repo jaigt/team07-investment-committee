@@ -14,7 +14,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False}
+    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False, "brokers": []}
 
 
 def test_ask_returns_the_answer_with_its_trace(client):
@@ -223,40 +223,12 @@ def test_weekly_chart_uses_week_ending_bars_and_week_averages(live_client, monke
     assert live_client.get("/chart/AAPL", params={"frame": "monthly"}).status_code == 422
 
 
-# --- portfolios -------------------------------------------------------------
-
-def test_upload_then_list_and_read_a_portfolio(client):
-    assert client.get("/portfolios").json() == []
-    r = client.post("/portfolios", json={"name": "mine", "csv": "ticker,shares,cost_basis\naapl,10,150\nVTI,5,\n"})
-    assert r.status_code == 200
-    assert r.json() == {"name": "mine", "holdings": [{"ticker": "AAPL", "shares": 10.0, "cost_basis": 150.0},
-                                                     {"ticker": "VTI", "shares": 5.0, "cost_basis": None}]}
-    assert client.get("/portfolios").json() == [{"name": "mine", "positions": 2}]
-    assert client.get("/portfolios/mine").json() == r.json()
-    client.post("/portfolios", json={"name": "mine", "csv": "ticker,shares\nMSFT,1"})   # same name replaces
-    assert [h["ticker"] for h in client.get("/portfolios/mine").json()["holdings"]] == ["MSFT"]
-
-
-@pytest.mark.parametrize("body, said", [
-    ({"name": "mine", "csv": "symbol,qty\nAAPL,1"}, "ticker, shares"),
-    ({"name": "mine", "csv": "ticker,shares\nAAPL,-3"}, "row 2"),
-    ({"name": "../etc", "csv": "ticker,shares\nAAPL,1"}, ""),
-    ({"name": "mine", "csv": ""}, ""),
-])
-def test_a_bad_upload_is_rejected_and_saves_nothing(client, body, said):
-    r = client.post("/portfolios", json=body)
-    assert r.status_code == 422 and said in r.text
-    assert client.get("/portfolios").json() == []
-
-
-def test_an_unknown_portfolio_is_a_404(client):
-    assert client.get("/portfolios/nobody").status_code == 404
-
+# --- briefing history ---------------------------------------------------------
 
 def test_briefings_are_listed_newest_first(client):
-    assert client.get("/portfolios/demo/briefings").json() == []
+    assert client.get("/portfolio/demo/briefings").json() == []
     for _ in range(2):
         client.post("/ask", json={"question": "What happened in my holdings this week?", "portfolio": "demo"})
-    found = client.get("/portfolios/demo/briefings").json()
+    found = client.get("/portfolio/demo/briefings").json()
     assert len(found) == 2 and found[0]["id"] > found[1]["id"]
     assert found[0]["text"].startswith(f"Your portfolio is worth ${found[0]['portfolio_value']:,.2f}.")

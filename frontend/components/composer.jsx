@@ -1,4 +1,5 @@
-function Composer({ text, setText, horizon, setHorizon, portfolio, setPortfolio, portfolios, onManage, busy, onSend, hero }) {
+// `portfolios` is [{ id, label }]. `note` is an optional status line under the controls (the Alpaca sync state).
+function Composer({ text, setText, horizon, setHorizon, portfolio, setPortfolio, portfolios, onAdd, note, busy, onSend, hero }) {
   return (
     <form className={"composer" + (hero ? " hero-composer" : "")} onSubmit={(e) => { e.preventDefault(); onSend(); }}>
       <textarea
@@ -17,14 +18,15 @@ function Composer({ text, setText, horizon, setHorizon, portfolio, setPortfolio,
         <label className={"pick" + (portfolio ? " on" : "")}>
           <span className="dot" />
           <select aria-label="Portfolio" value={portfolio}
-                  onChange={(e) => (e.target.value === "+" ? onManage() : setPortfolio(e.target.value))}>
+                  onChange={(e) => (e.target.value === "+" ? onAdd() : setPortfolio(e.target.value))}>
             <option value="">No portfolio</option>
-            {portfolios.map((p) => <option key={p.name} value={p.name}>{p.name} portfolio</option>)}
-            <option value="+">Add a portfolio…</option>
+            {portfolios.map((p) => <option key={p.id} value={p.id}>{p.label}{p.n != null ? ` (${p.n})` : ""}</option>)}
+            <option value="+">+ Add my portfolio…</option>
           </select>
         </label>
         <button className="send" type="submit" disabled={busy || !text.trim()} aria-label="Ask"><Icon name="up" size={18} /></button>
       </div>
+      {note}
     </form>
   );
 }

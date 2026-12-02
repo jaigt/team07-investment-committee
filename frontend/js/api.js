@@ -33,16 +33,23 @@ async function clarifyQuestion(question) {
 
 // GET or POST that returns the JSON body, or throws the API's own message.
 async function callApi(path, body) {
-  const res = await (body ? postJson(path, body) : fetch(`${API}${path}`));
+  let res;
+  try {
+    res = await (body ? postJson(path, body) : fetch(`${API}${path}`));
+  } catch {
+    throw new Error(`Could not reach the committee API at ${API}.`);
+  }
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof j.detail === "string" ? j.detail : "The request was not accepted.");
   return j;
 }
 
 const fetchChart = (ticker, frame) => callApi(`/chart/${encodeURIComponent(ticker)}?frame=${frame}`);
-const listPortfolios = () => callApi("/portfolios");
-const getPortfolio = (name) => callApi(`/portfolios/${encodeURIComponent(name)}`);
-const listBriefings = (name) => callApi(`/portfolios/${encodeURIComponent(name)}/briefings`);
-const uploadPortfolio = (name, csv) => callApi("/portfolios", { name, csv });
+// Portfolios (docs/api.md): a portfolio is saved on the server under a private id this browser makes up.
+const getPortfolio = (id) => callApi(`/portfolio/${encodeURIComponent(id)}`);
+const listBriefings = (id) => callApi(`/portfolio/${encodeURIComponent(id)}/briefings`);
+const savePortfolio = (id, csv) => callApi("/portfolio", { name: id, csv });
+// `keys` is { key_id, secret } for the user's own Alpaca paper account; without it the server's shared account is read.
+const syncPortfolio = (id, keys) => callApi("/portfolio/sync", { name: id, provider: "alpaca", ...keys });
 
 const fetchHealth = () => fetch(`${API}/health`).then((r) => r.json());

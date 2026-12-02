@@ -2,7 +2,7 @@ function Sidebar({ conversations, currentId, busy, canNew, onNew, onOpen, onDele
   return (
     <aside className="sidebar" aria-label="Conversations">
       <div className="brand">
-        <div className="logo" aria-hidden="true">IC</div>
+        <BrandMark />
         <div><b>Investment Committee</b><small>Four specialists, fixed rules</small></div>
       </div>
 

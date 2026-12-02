@@ -23,6 +23,14 @@ const EXAMPLES = [
   { q: "What happened in my holdings this week?", portfolio: "demo", agent: "briefer", hint: "Market briefer, demo portfolio" },
 ];
 
+// The technical analyst describes a trend; its tests did not show it predicts returns, so it is not shown as a call.
+const TREND_WORDS = { bullish: "uptrend", bearish: "downtrend", neutral: "no clear trend" };
+const SAMPLE_CSV = "ticker,shares,cost_basis\nAAPL,10,150\nMSFT,5,300\nKO,20,\n";
+// Words in a question that look like tickers (AAPL, NVDA), for the example buttons.
+const tickersIn = (q) => (q.match(/\b[A-Z]{2,5}\b/g) || []).filter((w) => !["AI", "ETF", "I"].includes(w));
+// A setup message from the server's data layer is not something a user can act on.
+const friendly = (text) => String(text).replace(/\s*\(SEC_USER_AGENT is not set[^)]*\)\)?/, " (the server is not set up to fetch SEC filings yet)");
+
 const HORIZONS = [["", "Auto"], ["short", "Short"], ["medium", "Medium"], ["long", "Long"]];
 
 const PATTERN_NAMES = {

@@ -1,11 +1,14 @@
 // One question and everything the committee returned for it.
 // Every number on screen comes from the response; nothing here computes anything about markets.
 
-function AnswerCard({ r }) {
+// `label` is the user's name for the portfolio; the answer itself only knows the portfolio's private id.
+function AnswerCard({ r, label }) {
+  const plain = plainFor(r);
+  const answer = friendly(label && r.portfolio ? r.answer.split(r.portfolio).join(label) : r.answer);
   const facts = [
-    ["Ticker", r.tickers.length ? r.tickers.join(", ") : "–"],
+    ["Ticker", r.tickers.length ? <span className="tickers">{r.tickers.map((t) => <TickerChip key={t} t={t} />)}</span> : "–"],
     ["Horizon", r.horizon || "not set"],
-    ["Portfolio", r.portfolio || "none"],
+    ["Portfolio", label || r.portfolio || "none"],
     ["Routed by", sourceName(r.plan_source)],
     ["Written by", sourceName(r.draft_source)],
   ];
@@ -18,13 +21,18 @@ function AnswerCard({ r }) {
           {r.plan.map((a) => <span key={a} className="who"><Avatar a={a} size="sm" />{agent(a).name}</span>)}
         </div>
       </div>
-      <div className="answer">{r.answer}</div>
+      {plain}
+      {plain.length > 0 && <div className="plain-sub">Full written answer</div>}
+      <div className={"answer" + (plain.length > 0 ? " sub" : "")}>{answer}</div>
       <dl className="facts">
         {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
     </div>
   );
 }
+
+// The lead analyst's trace names risk flags by their code names.
+const plainTrace = (t) => String(t).replace(/\b[a-z]+(_[a-z]+)+\b/g, (k) => (FLAG_NAMES[k] ? FLAG_NAMES[k].toLowerCase().replace(" breached", "") : k));
 
 function Verdict({ r }) {
   const res = r.resolution;
@@ -37,13 +45,16 @@ function Verdict({ r }) {
       <div className={"stance-tile " + tone}>
         <span className="dot" />{res.stance}
       </div>
-      <p className="vtrace">{res.trace}</p>
+      <p className="vtrace">{plainTrace(res.trace)}</p>
       <div className="rule">
         {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
         {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
       </div>
+      {(res.rule === 3 || res.rule === 4) && (
+        <small className="votenote">The scores are each analyst's signal strength, weighted by time frame. They are scores, not probabilities.</small>
+      )}
       {v && max > 0 && (
-        <div className="votes" role="img" aria-label={`Weighted vote: bullish ${v.bullish}, bearish ${v.bearish}`}>
+        <div className="votes" role="img" aria-label={`Weighted vote, from signal strength: bullish ${v.bullish}, bearish ${v.bearish}`}>
           {[["bullish", "Bullish"], ["bearish", "Bearish"]].map(([k, label]) => (
             <div key={k} className={"vote " + k}>
               <span className="fill" style={{ width: `${(v[k] / max) * 100}%` }} />
@@ -63,14 +74,15 @@ function FindingCard({ f, onEvidence }) {
       <div className="head">
         <Avatar a={f.agent} />
         <div className="id"><b>{agent(f.agent).name}</b><small>{agent(f.agent).role}</small></div>
-        <StancePill stance={f.stance} />
+        {f.agent === "technical" ? <TrendPill stance={f.stance} /> : <StancePill stance={f.stance} />}
       </div>
-      <div className="conf" role="img" aria-label={`Confidence ${pct} percent`}>
-        <small>Confidence</small>
+      <div className="conf" role="img" aria-label={`Signal strength ${pct} percent`}
+           title="How strongly the signals lean one way. It is not a probability that the call is right.">
+        <small>Signal strength</small>
         <div className="bar"><span style={{ width: `${pct}%` }} /></div>
         <span className="num">{pct}%</span>
       </div>
-      <p>{f.summary}</p>
+      <p>{friendly(f.summary)}</p>
       {f.would_change && <div className="change"><b>Would change its mind:</b> {f.would_change}</div>}
       {f.risk_flags.length > 0 && (
         <div className="flags">{f.risk_flags.map((x) => <span key={x} className="pill bearish">{FLAG_NAMES[x] || x}</span>)}</div>
@@ -130,7 +142,7 @@ function TraceTable({ rows, highlight, open, setOpen }) {
   );
 }
 
-function Results({ r }) {
+function Results({ r, label }) {
   const [highlight, setHighlight] = useState(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const showEvidence = (id) => { setHighlight(id); setTraceOpen(true); };
@@ -139,11 +151,11 @@ function Results({ r }) {
   return (
     <div className={"results" + (hasFindings ? " split" : "")}>
       <div className="col">
-        <AnswerCard r={r} />
+        <AnswerCard r={r} label={label} />
         {r.plan.includes("technical") && r.tickers.length > 0 && (
           <ChartCard ticker={r.tickers[0]} tech={traceOutputs(r, "technical_snapshot")[0]} horizon={r.horizon} />
         )}
-        <DetailCards r={r} />
+        <DetailCards r={r} label={label} />
         {r.dropped.length > 0 && (
           <div className="card dropped">
             <h2>Removed by the fact checker</h2>
@@ -163,7 +175,7 @@ function Results({ r }) {
   );
 }
 
-function Turn({ turn, onPick }) {
+function Turn({ turn, onPick, label }) {
   const r = turn.data;
   return (
     <section className="turn" id={`turn-${turn.id}`}>
@@ -172,7 +184,7 @@ function Turn({ turn, onPick }) {
         {(turn.horizon || turn.portfolio) && (
           <div className="q-tags">
             {turn.horizon && <span>{turn.horizon} horizon</span>}
-            {turn.portfolio && <span>{turn.portfolio} portfolio</span>}
+            {turn.portfolio && <span>{label || turn.portfolio} portfolio</span>}
           </div>
         )}
       </div>
@@ -194,7 +206,7 @@ function Turn({ turn, onPick }) {
         </div>
       )}
       {turn.status === "error" && <div className="card error" role="alert">{turn.error}</div>}
-      {turn.status === "done" && <Results r={r} />}
+      {turn.status === "done" && <Results r={r} label={label} />}
     </section>
   );
 }

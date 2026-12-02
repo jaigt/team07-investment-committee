@@ -11,11 +11,15 @@ internet access. If Node is installed later, this can move to Vite without chang
 | Path | What is in it |
 |---|---|
 | `js/` | Plain scripts: `theme.js` (light or dark), `config.js` (labels and example questions), `api.js` (the calls to `api.py`), `store.js` (saved conversations). |
-| `components/` | One JSX file per part of the page: `app.jsx` holds the state, `results.jsx` the answer cards, `details.jsx` the valuation and holdings tables, `chart.jsx` the price chart, `portfolios.jsx` the portfolios dialog. |
+| `components/` | One JSX file per part of the page: `app.jsx` holds the state, `results.jsx` the answer cards, `plain.jsx` the plain-English summaries, `details.jsx` the valuation and holdings tables, `chart.jsx` the price chart, `portfolios.jsx` the portfolios dialog. |
 | `css/` | `tokens.css` holds every colour for both themes; `shell.css` is the page frame; `results.css` is the cards. |
 
 The component files are not modules. They share one global scope and run in the order `index.html` lists them, so
 a new file has to be added there, after the files it uses.
+
+## Your portfolio
+
+The Portfolio menu under the question box has `+ Add my portfolio…` (the sidebar's Portfolios button opens the same dialog, with each portfolio's holdings and past briefings): upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
 
 ## Run it (two terminals, from the repo root)
 

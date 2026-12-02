@@ -57,16 +57,15 @@ def test_steady_downtrend_is_bearish_on_a_long_horizon(log):
     assert f.stance == "bearish"
 
 
-def test_horizon_changes_the_blend(log):
-    # long uptrend, then a sharp 5-day spike: momentum says up, reversion says it is stretched
+def test_a_sharp_spike_does_not_turn_the_stance_contrarian(log):
+    # long uptrend, then a sharp 5-day spike: the contrarian read says "stretched" but has no weight, so the stance
+    # follows the trend at every horizon and the reversion score is still logged for the summary
     closes = rising(295) + [rising(295)[-1] * m for m in (1.02, 1.04, 1.06, 1.08, 1.10)]
-    p = frame(closes)
-    snap = tech.technical_snapshot(p, "TEST")
-    long_ = tech.decide(snap, "long")
-    short = tech.decide(snap, "short")
-    assert long_["score"] > short["score"]
-    assert long_["momentum_score"] == short["momentum_score"] > 0
-    assert short["reversion_score"] < 0
+    snap = tech.technical_snapshot(frame(closes), "TEST")
+    scores = {h: tech.decide(snap, h) for h in ("short", "medium", "long", None)}
+    assert len({v["score"] for v in scores.values()}) == 1
+    assert scores["short"]["reversion_score"] < 0 < scores["short"]["momentum_score"]
+    assert scores["short"]["score"] == scores["short"]["momentum_score"] and scores["short"]["stance"] == "bullish"
     assert tech.decide(snap, None)["horizon"] == "medium"
 
 

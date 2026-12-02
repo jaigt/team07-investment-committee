@@ -59,7 +59,7 @@ function PriceChart({ data, levels, frame, setFrame }) {
     <>
       <div className="chart-head">
         <div>
-          <h2>{data.ticker} · {weekly ? "weekly, 5 years" : "daily, 12 months"}</h2>
+          <h2><TickerLogo t={data.ticker} />{data.ticker} · {weekly ? "weekly, 5 years" : "daily, 12 months"}</h2>
           <div className="readout">
             <b>{money(data.close[i])}</b>
             <span>{data.dates[i]}</span>

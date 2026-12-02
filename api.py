@@ -4,7 +4,7 @@
     COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists and mock market data, no network or keys
 
     POST /ask      {"question": "...", "portfolio": "demo", "horizon": "long", "use_llm": false}
-    GET  /portfolios, POST /portfolios, GET /portfolios/{name}, GET /portfolios/{name}/briefings
+    POST /portfolio, POST /portfolio/sync, GET /portfolio/{name}, GET /portfolio/{name}/briefings
     GET  /chart/{ticker}?frame=weekly
     GET  /health
     GET  /docs     Swagger UI; the schema itself is at /openapi.json
@@ -23,7 +23,6 @@ import os
 import pathlib
 import re
 import sys
-import tempfile
 from typing import Any, Literal
 
 root = pathlib.Path(__file__).parent
@@ -32,8 +31,10 @@ for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules
     sys.path.insert(0, str(root / p))
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 import briefer
 import briefing_store
@@ -41,8 +42,7 @@ import lead_graph
 import technical as technical_agent
 from common import llm
 from common.sqlite_log import SqliteToolLog
-from datalayer import holdings as holdings_store
-from datalayer import prices
+from datalayer import broker, holdings, prices
 from specialists import STUBS
 
 logger = logging.getLogger("committee.api")
@@ -97,7 +97,8 @@ class FindingOut(BaseModel):
 
     agent: Agent
     stance: Stance
-    confidence: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1, description="Signal strength, 0 to 1: how strongly the analyst's own numbers lean "
+                                                      "one way. A hand-made score, not a probability that the call is right.")
     summary: str = Field(description="Plain sentences. Every number in them is in a `trace` row.")
     evidence: list[int] = Field(description="Ids of the `trace` rows this finding's numbers came from.")
     risk_flags: list[str] = Field(description="Risk manager only: one entry per breached risk limit.")
@@ -167,37 +168,46 @@ class Health(BaseModel):
     status: Literal["ok"]
     mock: bool = Field(description="True when the server runs stub specialists on mock data.")
     llm: bool = Field(description="True when the server has an OpenAI key and is not in mock mode.")
+    brokers: list[str] = Field(default_factory=list, description="Brokers this server can read positions from, such as `alpaca`.")
+
+
+# A portfolio is named by a private id the browser makes up. There are no accounts, so anyone who knows the id can
+# read or replace that portfolio, and the API never lists portfolios.
+_PORTFOLIO_NAME = re.compile(r"[A-Za-z0-9_-]{3,40}")
+_RESERVED = frozenset({"demo", "default"})
+
+
+class PortfolioUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(description="A private id for this portfolio, 3 to 40 letters, digits, `-` or `_`. `demo` and `default` are reserved.")
+    csv: str = Field(max_length=100_000, description="CSV text with columns `ticker`, `shares` and optionally `cost_basis`.")
+
+
+class PortfolioSync(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    provider: Literal["alpaca"]
+    key_id: SecretStr | None = Field(None, max_length=200, description="Your own Alpaca paper-trading key id. Used for this request only, never stored or logged.")
+    secret: SecretStr | None = Field(None, max_length=200, description="The matching secret. Give both or neither; with neither, the server's own account is used.")
+
+
+class Position(BaseModel):
+    ticker: str
+    shares: float
+    cost_basis: float | None = None
+    last_price: float | None = Field(None, description="Latest close, when live prices are available.")
+    market_value: float | None = Field(None, description="shares times last_price.")
+    weight: float | None = Field(None, description="Share of the priced portfolio's value, 0 to 1.")
+    gain_pct: float | None = Field(None, description="Gain or loss against cost_basis, as a fraction (0.1 is +10%).")
+
+
+class PortfolioOut(BaseModel):
+    portfolio: str
+    positions: list[Position]
 
 
 class Error(BaseModel):
     detail: str
-
-
-PortfolioName = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$",
-                      description="Letters, digits, `-` and `_`; at most 40 characters.")
-
-
-class Holding(BaseModel):
-    ticker: str
-    shares: float
-    cost_basis: float | None = Field(description="Per share. `null` when the CSV gave none.")
-
-
-class PortfolioSummary(BaseModel):
-    name: str
-    positions: int
-
-
-class Portfolio(BaseModel):
-    name: str
-    holdings: list[Holding]
-
-
-class PortfolioUpload(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"example": {"name": "mine", "csv": "ticker,shares\nAAPL,10\nVTI,5"}})
-    name: str = PortfolioName
-    csv: str = Field(min_length=1, max_length=200_000,
-                     description="The CSV file's text. Columns: ticker, shares, optional cost_basis (per share).")
 
 
 class Briefing(BaseModel):
@@ -282,9 +292,6 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     os.environ.setdefault("BRIEFER_DATA", "mock" if mock else "live")
     graph = lead_graph.build_graph(STUBS) if mock else lead_graph.build_graph()
 
-    def store() -> SqliteToolLog:
-        return log or SqliteToolLog()
-
     app = FastAPI(title="AI Investment Committee", version="0.1.0",
                   description="Ask the committee a question and get the checked answer with its tool trace.")
     app.add_middleware(
@@ -294,9 +301,71 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         allow_headers=["*"],
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request, exc: RequestValidationError):
+        # FastAPI's default 422 echoes each bad input back, which would include pasted broker keys.
+        return JSONResponse({"detail": [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")}
+                                        for e in exc.errors()]}, status_code=422)
+
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
-        return Health(status="ok", mock=mock, llm=llm.available() and not mock)
+        return Health(status="ok", mock=mock, llm=llm.available() and not mock, brokers=broker.configured())
+
+    def _name(name: str, *, allow_demo: bool = False) -> str:
+        name = name.strip()
+        if not _PORTFOLIO_NAME.fullmatch(name) or (name in _RESERVED and not (allow_demo and name == "demo")):
+            raise HTTPException(422, "Portfolio names are 3 to 40 letters, digits, - or _, and cannot be demo or default.")
+        return name
+
+    def _saved(name: str, rows: list[dict], priced: bool = False) -> PortfolioOut:
+        out = [Position.model_validate(r) for r in rows]
+        if priced and not mock:
+            for p in out:       # a ticker with no price just shows without one
+                try:
+                    p.last_price = round(float(prices.get_prices(p.ticker, "1mo", log=_NoLog())["Close"].dropna().iloc[-1]), 2)
+                except Exception:
+                    continue
+                p.market_value = round(p.shares * p.last_price, 2)
+                if p.cost_basis:
+                    p.gain_pct = round(p.last_price / p.cost_basis - 1, 4)
+            total = sum(p.market_value or 0 for p in out)
+            for p in out:
+                if p.market_value is not None and total:
+                    p.weight = round(p.market_value / total, 4)
+        return PortfolioOut(portfolio=name, positions=out)
+
+    @app.post("/portfolio", summary="Save a portfolio from CSV text",
+              responses={422: {"model": Error, "description": "A bad name, or a CSV that could not be read."}})
+    def save_portfolio(body: PortfolioUpload) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            return _saved(name, holdings.import_holdings_text(body.csv, name, log))
+        except ValueError as e:
+            raise HTTPException(422, redact(str(e)))
+
+    @app.get("/portfolio/{name}", summary="The positions saved under a portfolio name",
+             responses={404: {"model": Error, "description": "Nothing is saved under this name."}})
+    def read_portfolio(name: str) -> PortfolioOut:
+        rows = holdings.get_holdings(_name(name, allow_demo=True), log)
+        if not rows:
+            raise HTTPException(404, "No holdings are saved under this name.")
+        return _saved(name.strip(), rows, priced=True)
+
+    @app.post("/portfolio/sync", summary="Fill a portfolio from a connected broker (read-only)",
+              responses={422: {"model": Error, "description": "A bad name."},
+                         502: {"model": Error, "description": "The broker could not be reached or refused the keys."}})
+    def sync_portfolio(body: PortfolioSync) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            positions = broker.fetch_positions(
+                body.provider, body.key_id.get_secret_value() if body.key_id else None,
+                body.secret.get_secret_value() if body.secret else None)
+            if not positions:
+                raise broker.BrokerError("That account has no long positions to import.")
+            return _saved(name, holdings.import_holdings_text(
+                broker.to_csv(positions), name, log, label=body.provider, source=body.provider))
+        except broker.BrokerError as e:
+            raise HTTPException(502, str(e))
 
     @app.post("/clarify", summary="Should the user be asked for a time frame first?")
     def clarify(body: ClarifyRequest) -> Clarify:
@@ -359,37 +428,10 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
                          sma_50=cents(close.rolling(fast).mean()), sma_200=cents(close.rolling(slow).mean()),
                          fast_label=f"{fast}-{unit}", slow_label=f"{slow}-{unit}", source="yfinance")
 
-    def saved(name: str) -> Portfolio:
-        rows = holdings_store.get_holdings(name, store())
-        if not rows:
-            raise HTTPException(404, f"No portfolio named {name}.")
-        return Portfolio(name=name, holdings=rows)
-
-    @app.get("/portfolios", summary="The saved portfolios")
-    def portfolios() -> list[PortfolioSummary]:
-        return holdings_store.list_portfolios(store())
-
-    @app.post("/portfolios", summary="Save a portfolio from CSV text",
-              description="Replaces any portfolio already saved under the same name.",
-              responses={422: {"model": Error, "description": "The CSV was rejected; `detail` says which rows and why."}})
-    def upload_portfolio(body: PortfolioUpload) -> Portfolio:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / f"{body.name}.csv"   # the name is checked by PortfolioName, so it is a safe file name
-            path.write_text(body.csv, encoding="utf-8")
-            try:
-                holdings_store.import_holdings(str(path), body.name, store())
-            except ValueError as e:
-                raise HTTPException(422, str(e))
-        return saved(body.name)
-
-    @app.get("/portfolios/{name}", summary="One portfolio's holdings", responses={404: {"model": Error}})
-    def portfolio(name: str) -> Portfolio:
-        return saved(name)
-
-    @app.get("/portfolios/{name}/briefings", summary="Past briefings for a portfolio, newest first")
+    @app.get("/portfolio/{name}/briefings", summary="Past briefings for a portfolio, newest first")
     def briefings(name: str) -> list[Briefing]:
         out = []
-        for b in briefing_store.history(store().db_path, name, limit=MAX_BRIEFINGS):
+        for b in briefing_store.history((log or SqliteToolLog()).db_path, _name(name, allow_demo=True), limit=MAX_BRIEFINGS):
             snap = b["snapshot"]
             try:
                 out.append(Briefing(id=b["id"], created_at=b["created_at"], as_of=snap["as_of"],

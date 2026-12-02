@@ -12,10 +12,7 @@
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 4px; }
 .brand b { display: block; font-size: 15px; letter-spacing: -.01em; }
 .brand small { display: block; color: var(--muted); font-size: 12px; }
-.logo {
-  width: 36px; height: 36px; flex: none; border-radius: 11px; display: grid; place-items: center; font-size: 13px;
-  background: var(--accent); color: var(--accent-ink); font-weight: 800;
-}
+.logo { width: 36px; height: 36px; flex: none; display: block; }
 .new {
   display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-radius: 12px; font-weight: 600;
   background: var(--surface-2); border: 1px solid var(--border-strong);
@@ -64,7 +61,8 @@ header.top h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
   background: var(--surface); border: 1px solid var(--border); transition: transform .12s, border-color .12s;
 }
 .example:hover { transform: translateY(-2px); border-color: var(--border-strong); background: var(--surface-2); }
-.example .avatar { margin-bottom: 8px; }
+.example-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.hero .pcard { margin-top: 18px; text-align: left; }
 .example b { font-weight: 600; font-size: 13.5px; line-height: 1.4; }
 .example small { color: var(--muted); font-size: 12px; }
 
@@ -98,6 +96,8 @@ header.top h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
   background: var(--strong); color: var(--strong-ink);
 }
 .send:disabled { background: var(--surface-3); color: var(--muted); }
+.syncnote { margin: 8px 2px 0; font-size: 12.5px; color: var(--muted); }
+.syncnote.bad { color: var(--bear); }
 .dock { padding: 10px 22px 16px; }
 .dock .composer { max-width: 860px; margin: 0 auto; }
 
@@ -136,11 +136,20 @@ header.top h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .plist button:hover { background: var(--surface-2); }
 .plist button[aria-pressed="true"] { background: var(--surface); border-color: var(--border-strong); }
 .plist small { color: var(--muted); font-size: 12px; }
-.upload { display: grid; gap: 8px; margin-top: auto; padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
-.upload small { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.upload input[type="text"] { border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
-.upload input[type="file"] { font: inherit; font-size: 12px; color: var(--muted); }
-.upload > * { min-width: 0; width: 100%; }
+.modal-side .new { margin-top: auto; }
+.modal-side .new[aria-pressed="true"] { border-color: var(--strong); }
+.add { display: grid; gap: 14px; }
+.add p { margin: 0; }
+.add section { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
+.add section small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.add .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.add input:not([type="file"]), .add textarea {
+  flex: 1 1 150px; min-width: 0; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text);
+  border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px;
+}
+.add textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
+.add input[type="file"] { font: inherit; font-size: 12px; color: var(--muted); max-width: 100%; }
+.link { border: 0; background: none; padding: 0; color: var(--accent-text); text-decoration: underline; font-size: inherit; justify-self: start; }
 .primary {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 14px; border: 0; border-radius: 11px;
   background: var(--strong); color: var(--strong-ink); font-weight: 600; font-size: 13px;

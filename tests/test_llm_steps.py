@@ -130,3 +130,15 @@ def test_without_a_key_nothing_calls_the_llm(tmp_path, monkeypatch):
     r = lead_graph.run("Is AAPL cheap?", log=SqliteToolLog(str(tmp_path / "t.db")),
                        graph=lead_graph.build_graph(STUBS))
     assert (r["plan_source"], r["draft_source"]) == ("keyword", "plain")
+
+
+def test_draft_prompt_tells_the_llm_not_to_repeat_a_premise_the_findings_contradict(ask):
+    """Live case: 'Exxon looks cheap' was echoed as the opening line while the figures said XOM trades
+    47% above its own median. The checker only traces numbers, so the prompt is where this is stopped."""
+    fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
+                   answer="Exxon is not cheap on these figures. The trend is up.")
+    ask("Exxon looks cheap but its trend is down. What is your view?", fake)
+    system, user, _ = fake.calls[1]
+    assert "Never repeat that view as your own" in system
+    assert "if a finding says otherwise, open by saying plainly" in system
+    assert "Question: Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings

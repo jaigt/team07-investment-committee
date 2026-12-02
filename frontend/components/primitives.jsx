@@ -35,6 +35,38 @@ function Avatar({ a, size }) {
   );
 }
 
+// The app's mark: a rising line with three nodes, one for each voice that agrees.
+function BrandMark() {
+  return (
+    <svg className="logo" viewBox="0 0 40 40" role="img" aria-label="AI Investment Committee">
+      <rect width="40" height="40" rx="12" fill="var(--accent)" />
+      <g fill="none" stroke="var(--accent-ink)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M9 27l7-7 5 5 10-11" /></g>
+      <g fill="var(--accent-ink)"><circle cx="9" cy="27" r="2.6" /><circle cx="21" cy="25" r="2.6" /><circle cx="31" cy="14" r="2.6" /></g>
+    </svg>
+  );
+}
+
+// A company logo for a ticker, with a lettered badge when no logo exists (ETFs, indexes, new listings).
+// Logos load from financialmodelingprep.com, which is sent only the ticker symbol.
+function TickerLogo({ t }) {
+  const [failed, setFailed] = useState(false);
+  const sym = String(t).toUpperCase();
+  return failed ? (
+    <span className="tlogo fallback" aria-hidden="true">{sym[0]}</span>
+  ) : (
+    <img className="tlogo" alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)}
+         src={`https://financialmodelingprep.com/image-stock/${encodeURIComponent(sym)}.png`} />
+  );
+}
+
+function TickerChip({ t }) {
+  return <span className="tchip"><TickerLogo t={t} />{String(t).toUpperCase()}</span>;
+}
+
+function TrendPill({ stance }) {
+  return <span className="pill"><span className="dot" />{TREND_WORDS[stance] || stance}</span>;
+}
+
 function StancePill({ stance }) {
   const cls = stance === "bullish" || stance === "bearish" ? stance : "";
   return <span className={"pill " + cls}><span className="dot" />{stance}</span>;
