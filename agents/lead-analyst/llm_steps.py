@@ -85,7 +85,9 @@ _ASSESS_SYSTEM = (
     '{"stance": "bullish|bearish|neutral", "confidence": "low|medium|high", "reason": "..."}.\n'
     "stance: the overall lean of the findings as they bear on the question.\n"
     "confidence: how well the findings answer the question and how much they agree with each other. "
-    "Low if they miss what was asked or conflict, high only if they answer it directly and agree.\n"
+    "Low if they miss what was asked, high only if they answer it directly and agree. If one finding is "
+    "bullish and another bearish, the findings conflict: confidence is then low or medium, never high, however "
+    "strong either side looks.\n"
     "reason: one plain sentence, under 30 words, with no digits and no figures of any kind."
 )
 _STANCES, _LEVELS = ("bullish", "bearish", "neutral"), ("low", "medium", "high")
@@ -124,4 +126,6 @@ def assess(question: str, findings: list[Finding]) -> dict:
         raise llm.LLMError(f"assessment has the wrong shape: {data!r}")
     if not isinstance(reason, str) or not reason.strip() or _DIGIT.search(reason):
         reason = None
+    if level == "high" and {"bullish", "bearish"} <= {f.stance for f in findings}:
+        level = "medium"   # the prompt says so too; this holds even when the model ignores it
     return {"stance": stance, "confidence": level, "reason": reason}

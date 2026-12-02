@@ -13,12 +13,14 @@ _FAILED_CHECK = "plain (llm draft failed the fact check)"
 
 
 def decide(*, stance: str, assessment: dict | None, draft_source: str, answer: str, answer_plain: str | None,
-           llm_dropped: int, plain_dropped: int, llm_kept: int | None = None) -> dict:
+           llm_dropped: int, plain_dropped: int, llm_kept: int | None = None, lean: str | None = None) -> dict:
     """Pick the wording. Returns {"answer", "draft_source", "ownership"}.
 
     answer: the fact-checked text of the draft that was written (the LLM's when draft_source is "llm").
     answer_plain: the fact-checked plain draft, when an LLM draft was written; otherwise None.
     llm_dropped / plain_dropped: sentences the fact checker removed from each draft.
+    lean: on a show-both-sides answer the stance is neutral and the weighted vote may lean one way; an LLM read
+    that matches the lean counts as agreeing.
     llm_kept: sentences of the LLM draft that survived. The LLM keeps the wording when it loses a sentence or two
     (they are removed and listed in `dropped`); it loses the wording when the checker removed at least as many
     sentences as it kept, and more than it removed from the plain draft.
@@ -39,7 +41,7 @@ def decide(*, stance: str, assessment: dict | None, draft_source: str, answer: s
         wording = "llm"
         why = ("the language model wrote the wording and every number in it matched the tool log" if not llm_dropped
                else "the language model wrote the wording; the sentences the fact checker could not trace were removed")
-    agrees = None if llm_stance is None else llm_stance == stance
+    agrees = None if llm_stance is None else llm_stance == stance or (stance == "neutral" and llm_stance == lean)
     reason = why[0].upper() + why[1:]
     if agrees is False:
         reason += f"; the language model read the findings as {llm_stance}, but the stance comes from the fixed rules"

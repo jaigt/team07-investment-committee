@@ -57,6 +57,13 @@ def test_agreement_and_disagreement_with_the_llm_read():
     assert split["agrees"] is False and split["stance"] == "model" and "bullish" in split["reason"]
 
 
+def test_an_llm_read_that_matches_the_lean_of_a_both_sides_answer_agrees():
+    read = {"stance": "bearish", "confidence": "medium", "reason": None}
+    assert pick(stance="neutral", lean="bearish", assessment=read)["ownership"]["agrees"] is True
+    assert pick(stance="neutral", lean=None, assessment=read)["ownership"]["agrees"] is False
+    assert pick(stance="bullish", lean="bearish", assessment=read)["ownership"]["agrees"] is False
+
+
 def test_statistical_reads_the_logged_figures_with_their_row_ids():
     rows = [
         {"id": 3, "status": "ok", "output": {"ticker": "AAPL", "typical_month_move": 0.083}},

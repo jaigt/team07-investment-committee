@@ -209,3 +209,13 @@ def test_the_llm_is_not_asked_to_assess_when_it_is_off(tmp_path, monkeypatch):
                        graph=lead_graph.build_graph(STUBS))
     assert r["confidence"] == {"llm": None, "statistical": []}
     assert r["ownership"]["wording"] == "model" and r["ownership"]["numbers"] == "model"
+
+
+def test_high_confidence_is_capped_when_the_findings_conflict_and_a_lean_match_agrees(ask):
+    fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["AAPL"]}, answer="The views differ.",
+                   assess={"stance": "bullish", "confidence": "high", "reason": "The trend is strong."})
+    r = ask("Is AAPL cheap, and how is the trend?", fake)
+    assert r["resolution"]["rule"] == 4 and r["resolution"]["lean"] == "bullish"
+    assert r["confidence"]["llm"]["confidence"] == "medium"      # value is bearish, technical bullish
+    assert r["ownership"]["agrees"] is True                       # the read matches the lean of a both-sides answer
+    assert "never high" in next(c[0] for c in fake.calls if c[0].startswith("You review"))

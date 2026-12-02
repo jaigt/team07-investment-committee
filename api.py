@@ -132,7 +132,7 @@ class Ownership(BaseModel):
                                                          "failed, or lost most of its draft to the fact checker.")
     llm_stance: Stance | None = Field(description="The LLM's own read of the findings. `null` when the LLM was not "
                                                   "used or its call failed. Kept as a second opinion, never acted on.")
-    agrees: bool | None = Field(description="Whether `llm_stance` equals `resolution.stance`. `null` without an LLM read.")
+    agrees: bool | None = Field(description="Whether `llm_stance` equals `resolution.stance`, or `resolution.lean` when both sides are shown. `null` without an LLM read.")
     reason: str = Field(description="One plain sentence on who wrote the wording and, if the LLM read differs, why it did not change the stance.")
 
 

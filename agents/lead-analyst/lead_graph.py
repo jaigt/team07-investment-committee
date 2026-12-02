@@ -150,7 +150,7 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 stance=state["resolution"]["stance"], assessment=state.get("assessment"),
                 draft_source=state["draft_source"], answer=state["answer"], answer_plain=state.get("answer_plain"),
                 llm_dropped=state.get("llm_dropped", 0), plain_dropped=state.get("plain_dropped", 0),
-                llm_kept=state.get("llm_kept"))
+                llm_kept=state.get("llm_kept"), lean=state["resolution"].get("lean"))
             llm_read = state.get("assessment")
             return {"answer": picked["answer"], "draft_source": picked["draft_source"],
                     "ownership": picked["ownership"],
