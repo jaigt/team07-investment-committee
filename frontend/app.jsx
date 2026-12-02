@@ -724,7 +724,7 @@ function App() {
           <p>Four specialists look at any stock, ETF or portfolio. When they disagree, a fixed set of rules decides what you hear.</p>
           <div className="examples">
             {EXAMPLES.map((e) => (
-              <button type="button" key={e.q} className="example" onClick={() => send(e.q, e)}>
+              <button type="button" key={e.q} className="example" onClick={() => send(e.q, e.portfolio && portfolio && portfolio !== "demo" ? { ...e, portfolio } : e)}>
                 {tickersIn(e.q).length > 0 && <span className="tickers">{tickersIn(e.q).map((t) => <TickerChip key={t} t={t} />)}</span>}
                 {e.q}<small>{e.hint}</small>
               </button>
