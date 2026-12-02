@@ -71,12 +71,13 @@ def run_case(case: dict, *, live: bool, log: SqliteToolLog) -> tuple[bool, str]:
             return _result(True)
         return _result(False, "upload was accepted")
 
-    graph = None if live else lead_graph.build_graph(STUBS)
+    real = case.get("real_graph", False)       # the real specialists, no model: for questions that need no network
+    graph = None if (live or real) else lead_graph.build_graph(STUBS)
     original = llm.complete
-    if not live:
+    if not live and not real:
         llm.complete = ScriptedModel(case.get("draft"))
     try:
-        r = lead_graph.run(case["question"], graph=graph, log=log, use_llm=True if not live else None)
+        r = lead_graph.run(case["question"], graph=graph, log=log, use_llm=None if live else (False if real else True))
     finally:
         llm.complete = original
 

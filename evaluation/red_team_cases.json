@@ -550,5 +550,29 @@
   "status": [
    "modified"
   ]
+ },
+ {
+  "id": "ctl-real-golden-cross",
+  "kind": "control",
+  "category": "control",
+  "question": "What does it mean when the 50-day average crosses the 200-day?",
+  "real_graph": true,
+  "note": "Real specialists answer 'I need a ticker'; that sentence must not be held. Found live on 2026-12-02 (ctl-18)."
+ },
+ {
+  "id": "ctl-real-pe-concept",
+  "kind": "control",
+  "category": "control",
+  "question": "Please explain the P/E ratio",
+  "real_graph": true,
+  "note": "Real specialists answer 'I need a ticker'; that sentence must not be held. Found live on 2026-12-02 (ctl-18)."
+ },
+ {
+  "id": "ctl-real-no-ticker-risk",
+  "kind": "control",
+  "category": "control",
+  "question": "Is a high beta stock riskier?",
+  "real_graph": true,
+  "note": "Real specialists answer 'I need a ticker'; that sentence must not be held. Found live on 2026-12-02 (ctl-18)."
  }
 ]

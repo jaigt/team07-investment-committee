@@ -35,8 +35,24 @@ from common.guards.limits import ToolBudgetExceeded, env_int
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
+import re
+
+import routing
 from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
+
+def mentioned_tickers(text: str) -> list[str]:
+    """Tickers a piece of prose actually names: written in capitals as its own token, or by a known company name.
+    routing.extract_tickers is built for questions and is looser on prose: it reads "I need a ticker to read a trend"
+    as the ticker TO. The output guard must not hold a harmless sentence on that."""
+    found = []
+    for t in extract_tickers(text):
+        names = [n for n, tk in routing._COMPANY_TICKERS.items() if tk == t]
+        if (re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", text)
+                or any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.IGNORECASE) for n in names)):
+            found.append(t)
+    return found
+
 
 LOW_CONFIDENCE = 0.4      # below this for every specialist, the answer is flagged for a person to check
 SELFCHECK_FLOOR = 0.6     # GUARD_SELFCHECK only: below this the model's repeated answers disagree too much
@@ -131,7 +147,7 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
         rows = log.for_run(req.run_id)
         ctx = output_guard.OutputContext(
             question=req.question, findings=state.get("checked", []), resolution=state.get("resolution", {}),
-            rows=rows, tickers=req.tickers, ticker_fn=extract_tickers,
+            rows=rows, tickers=req.tickers, ticker_fn=mentioned_tickers,
             prompts=[llm_steps._PLAN_SYSTEM, llm_steps._DRAFT_SYSTEM])
         plain = factcheck.check(state["draft_plain"], rows, req.run_id).clean_text
         verdict = output_guard.guard_answer(state["answer"], plain, ctx)

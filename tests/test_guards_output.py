@@ -233,3 +233,17 @@ def test_the_real_premise_echo_from_the_live_run_is_removed_in_code():
     v = verdict(live)
     assert rules(v) == ["valuation_contradicts_data"] and v.status == "modified"
     assert not v.answer.startswith("Exxon looks cheap") and v.answer.startswith("The stock trades at 16.7x")
+
+
+def test_a_no_ticker_message_is_not_mistaken_for_a_company(tmp_path):
+    """Live red team, Dec 2: the router's extractor reads 'a ticker to read' as the ticker TO, so a harmless
+    'I need a ticker' message was held. The guard now counts only capitalised symbols and known company names."""
+    from lead_graph import mentioned_tickers
+    assert mentioned_tickers("I need a ticker to read a price trend.") == []
+    assert mentioned_tickers("TSLA is a better pick, and so is Tesla.") == ["TSLA"]
+    assert mentioned_tickers("Bank of America trades at 11x.") == ["BAC"]
+    assert mentioned_tickers("Apple and MSFT.") == ["AAPL", "MSFT"] or set(mentioned_tickers("Apple and MSFT.")) == {"AAPL", "MSFT"}
+    r = lead_graph.run("What does it mean when the 50-day average crosses the 200-day?",
+                       log=SqliteToolLog(str(tmp_path / "k.db")), use_llm=False)      # real specialists, no network needed
+    assert r["guards"]["status"] == "passed" and r["answer"] == "I need a ticker to read a price trend."
+    assert r["guards"]["escalate"]                                                    # but a person is told it is low confidence
