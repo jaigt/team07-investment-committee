@@ -63,7 +63,6 @@ When deployed (for example on GCP Cloud Run), the same variables come from the p
 python ask.py "Is Costco cheap?"                              # full graph on live data: plan, log, findings, resolution, answer
 python ask.py --no-llm "Is COST cheap?"                       # live data, but never calls OpenAI
 python ask.py --mock "Is AAPL cheap, and how is the trend?"   # stub specialists, no network and no OpenAI call
-python demo.py                                                # briefer -> draft -> fact checker on mock data, no keys needed
 python data_check.py                                          # checks each live data source is reachable
 python -m pytest
 ```
@@ -80,11 +79,15 @@ COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists,
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
 mosaic/        valuation engine and XBRL tag taxonomy, copied unchanged from Mosaic
-common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client)
-datalayer/     prices, earnings, edgar, rates, factors, holdings
+strategy/      signals, universe, liquidity, backtest and horizon-weight fit
+common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client), trading cost assumptions
+datalayer/     prices, earnings, edgar, fundamentals, rates, factors, holdings, broker, wrds_extract
 db/            schema.sql, init_db.py
-data/          mock/ fixtures, sample_holdings.csv, peer_groups.json
-evaluation/    queries/, conflicts/
+data/          mock/ fixtures, sample_holdings.csv, peer_groups.json, universe.json, strategy_weights.json
+evaluation/    queries/ (questions and answer key), runner, scorer, baselines, backtests, results/
+scripts/       WRDS extract and cross-checks
+frontend/      chat UI over api.py
+docs/          api.md, demo-script.md, technical-analyst-accuracy.md
 tests/
 ```
 
@@ -100,7 +103,7 @@ python -m pytest -q
 python -m evaluation.capture_snapshot
 $snapshot = 'data/cache/snapshots/2026-11-21'
 $key = 'evaluation/queries/expected_2026-11-21.json'
-$questions = 'evaluation/queries/questions_draft.csv'
+$questions = 'evaluation/queries/questions.csv'
 python -m evaluation.answer_key $snapshot $key --questions $questions
 python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/evaluation/committee.jsonl --questions $questions
 python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl --questions $questions
@@ -135,7 +138,7 @@ The key uses ordinary trading-day SMAs and RSI-14 with exponential smoothing ini
 
 ### Briefer and fact-checker answer keys
 
-Use the existing question IDs Q31–Q38 and Q57–Q60. Put reusable answer criteria in `expected_behavior` in `evaluation/answer_key.py` and regenerate `evaluation/queries/expected_2026-11-21.json` from the frozen snapshot using the command above. Keep question wording and expected specialist routes in `evaluation/queries/questions_draft.csv`. Use the JSON key's `numbers` entries for numeric targets with tolerances and `filings` for dated EDGAR records. Include live-run observations and example tool traces in the PR description for review.
+Use the existing question IDs Q31–Q38 and Q57–Q60. Put reusable answer criteria in `expected_behavior` in `evaluation/answer_key.py` and regenerate `evaluation/queries/expected_2026-11-21.json` from the frozen snapshot using the command above. Keep question wording and expected specialist routes in `evaluation/queries/questions.csv`. Use the JSON key's `numbers` entries for numeric targets with tolerances and `filings` for dated EDGAR records. Include live-run observations and example tool traces in the PR description for review.
 
 Q35 uses a 14-day window for Apple 8-Ks. Q38 uses a 30-day window for Tesla 8-Ks. Q36 scores the latest published FRED 10-year yield and its change from five published observations earlier. Q21–Q30 apply fixed current portfolio weights to historical returns and use NumPy's linear 5th percentile for historical VaR.
 

@@ -1,7 +1,7 @@
 """Specialist registry for the lead analyst.
 
 SPECIALISTS is what the graph runs: the real value, technical and risk agents,
-and the briefer through its brief() interface (still on mock market data).
+and the briefer through its brief() interface (live data when BRIEFER_DATA=live, else data/mock/).
 STUBS swaps in fixed mock numbers for every agent so tests and `ask.py --mock`
 need no network.
 """

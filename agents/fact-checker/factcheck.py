@@ -99,10 +99,6 @@ def _items(obj, path: str = "") -> list[tuple[str, float]]:
     return []
 
 
-def _flatten(obj) -> list[float]:
-    return [v for _, v in _items(obj)]
-
-
 def _round(x: float, decimals: int) -> Decimal:
     q = Decimal(1).scaleb(-decimals)
     return Decimal(repr(x)).quantize(q, rounding=ROUND_HALF_UP)

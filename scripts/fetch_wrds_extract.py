@@ -28,7 +28,7 @@ import pandas as pd
 from dotenv import load_dotenv
 
 OUT_DIR = os.path.join("data", "wrds")
-QUESTIONS = os.path.join("evaluation", "queries", "questions_draft.csv")
+QUESTIONS = os.path.join("evaluation", "queries", "questions.csv")
 UNIVERSE = os.path.join("data", "universe.json")
 FAR = "9999-12-31"
 TICKER_RE = r"[A-Z0-9-]{1,10}"

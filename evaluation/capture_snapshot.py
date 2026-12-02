@@ -10,7 +10,7 @@ from pathlib import Path
 from common.sqlite_log import SqliteToolLog, new_run
 from datalayer import earnings, edgar, factors, fundamentals, holdings, prices, rates
 
-QUESTIONS = Path("evaluation/queries/questions_draft.csv")
+QUESTIONS = Path("evaluation/queries/questions.csv")
 PEER_FILE = Path("data/peer_groups.json")
 
 

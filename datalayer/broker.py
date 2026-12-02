@@ -14,8 +14,6 @@ import os
 
 import requests
 
-PROVIDERS = ("alpaca",)
-
 
 class BrokerError(RuntimeError):
     """A message that is safe to show the user: it never contains a key or a request URL."""
