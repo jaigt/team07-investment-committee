@@ -69,6 +69,7 @@ def log(tmp_path):
 def live(monkeypatch, log):
     """Switch the briefer to live data with fake fetchers; call live(**changes) to alter the fakes."""
     monkeypatch.setenv("BRIEFER_DATA", "live")
+    monkeypatch.setenv("EVALUATION_AS_OF", "2026-11-21")   # the 14-day filing window is measured from this date, not from today
     monkeypatch.setattr(live_market, "is_intraday", lambda *a, **k: False)   # the real clock must not change the wording
 
     def set_fake(**kw):
