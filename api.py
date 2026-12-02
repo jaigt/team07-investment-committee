@@ -29,8 +29,10 @@ for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules
     sys.path.insert(0, str(root / p))
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 import lead_graph
 from common import llm
@@ -180,6 +182,8 @@ class PortfolioSync(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
     provider: Literal["alpaca"]
+    key_id: SecretStr | None = Field(None, max_length=200, description="Your own Alpaca paper-trading key id. Used for this request only, never stored or logged.")
+    secret: SecretStr | None = Field(None, max_length=200, description="The matching secret. Give both or neither; with neither, the server's own account is used.")
 
 
 class Position(BaseModel):
@@ -270,6 +274,12 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         allow_headers=["*"],
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request, exc: RequestValidationError):
+        # FastAPI's default 422 echoes each bad input back, which would include pasted broker keys.
+        return JSONResponse({"detail": [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")}
+                                        for e in exc.errors()]}, status_code=422)
+
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
         return Health(status="ok", mock=mock, llm=llm.available() and not mock, brokers=broker.configured())
@@ -306,7 +316,9 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     def sync_portfolio(body: PortfolioSync) -> PortfolioOut:
         name = _name(body.name)
         try:
-            positions = broker.fetch_positions(body.provider)
+            positions = broker.fetch_positions(
+                body.provider, body.key_id.get_secret_value() if body.key_id else None,
+                body.secret.get_secret_value() if body.secret else None)
             if not positions:
                 raise broker.BrokerError("That account has no long positions to import.")
             return _saved(name, holdings.import_holdings_text(

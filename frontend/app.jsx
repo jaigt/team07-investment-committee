@@ -495,6 +495,8 @@ function PortfolioPanel({ brokers, onSaved, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [label, setLabel] = useState("");
+  const [keyId, setKeyId] = useState("");
+  const [secret, setSecret] = useState("");
   const id = useRef(newPortfolioId()).current;
 
   async function save(path, body, name) {
@@ -502,7 +504,7 @@ function PortfolioPanel({ brokers, onSaved, onClose }) {
     try {
       const out = await postJson(path, body);
       onSaved({ id: out.portfolio, label: label.trim() || name, n: out.positions.length });
-    } catch (e) { setError(e.message); } finally { setBusy(false); }
+    } catch (e) { setError(e.message); } finally { setBusy(false); setKeyId(""); setSecret(""); }   // pasted keys never linger
   }
   const readFile = (f) => { if (f) f.text().then((t) => { setText(t); if (!label) setLabel(f.name.replace(/\.csv$/i, "")); }); };
 
@@ -519,16 +521,25 @@ function PortfolioPanel({ brokers, onSaved, onClose }) {
           would rather not share real holdings.
         </p>
 
-        {brokers.includes("alpaca") && (
-          <div className="modal-sec">
-            <b>Connect a broker</b>
-            <button type="button" className="choice" disabled={busy}
-                    onClick={() => save("/portfolio/sync", { name: id, provider: "alpaca" }, "Alpaca account")}>
-              Read positions from Alpaca (read-only)
+        <div className="modal-sec">
+          <b>Connect your Alpaca paper account</b>
+          <input className="name" type="password" autoComplete="off" value={keyId} onChange={(e) => setKeyId(e.target.value)}
+                 placeholder="Paper key id" aria-label="Alpaca paper key id" />
+          <input className="name" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)}
+                 placeholder="Paper secret" aria-label="Alpaca paper secret" />
+          <button type="button" className="choice" disabled={busy || !keyId.trim() || !secret.trim()}
+                  onClick={() => save("/portfolio/sync", { name: id, provider: "alpaca", key_id: keyId.trim(), secret: secret.trim() }, "Alpaca paper")}>
+            Read my positions
+          </button>
+          <small>Use <b>paper-trading</b> keys only, never a live account's. The server uses them once to read your positions
+            (it cannot place orders) and does not store or log them.</small>
+          {brokers.includes("alpaca") && (
+            <button type="button" className="link" disabled={busy}
+                    onClick={() => save("/portfolio/sync", { name: id, provider: "alpaca" }, "Shared Alpaca account")}>
+              Or use the server's shared demo account
             </button>
-            <small>The server reads positions with its own keys. It cannot place orders.</small>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="modal-sec">
           <b>Upload or paste a CSV</b>

@@ -54,7 +54,7 @@ def test_sync_without_keys_is_refused_and_health_lists_no_brokers(client):
 def test_sync_saves_broker_positions_and_never_echoes_the_keys(client, monkeypatch):
     monkeypatch.setenv("ALPACA_KEY_ID", "PKTESTSECRETKEY123456")
     monkeypatch.setenv("ALPACA_SECRET_KEY", "shhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh")
-    monkeypatch.setattr(broker, "_alpaca", lambda: [{"ticker": "NVDA", "shares": 4.0, "cost_basis": 100.0}])
+    monkeypatch.setattr(broker, "_alpaca", lambda *a: [{"ticker": "NVDA", "shares": 4.0, "cost_basis": 100.0}])
     assert client.get("/health").json()["brokers"] == ["alpaca"]
     r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "alpaca"})
     assert r.status_code == 200 and r.json()["positions"][0]["ticker"] == "NVDA"
@@ -75,3 +75,41 @@ def test_alpaca_positions_are_read_long_only_and_errors_hide_the_url(monkeypatch
     with pytest.raises(broker.BrokerError) as e:
         broker.fetch_positions("alpaca")
     assert "http" not in str(e.value)
+
+
+def _fake_alpaca(monkeypatch, seen):
+    class Res:
+        status_code, ok = 200, True
+        def json(self): return [{"symbol": "KO", "qty": "7", "avg_entry_price": "60", "side": "long"}]
+    def get(url, **kw):
+        seen.append((url, kw["headers"]))
+        return Res()
+    monkeypatch.setattr(broker.requests, "get", get)
+
+
+KEY, SECRET = "PKUSERKEY1234567890", "usersecretusersecretusersecret123456"
+
+
+def test_a_users_own_keys_are_used_once_and_never_stored_logged_or_echoed(client, tmp_path, monkeypatch):
+    seen = []
+    _fake_alpaca(monkeypatch, seen)
+    monkeypatch.setenv("ALPACA_BASE_URL", "https://evil.example.com")      # must not be used with a caller's keys
+    r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "alpaca", "key_id": KEY, "secret": SECRET})
+    assert r.status_code == 200 and r.json()["positions"][0]["ticker"] == "KO"
+    assert seen[0][0] == "https://paper-api.alpaca.markets/v2/positions"
+    assert seen[0][1]["APCA-API-KEY-ID"] == KEY
+    assert KEY not in r.text and SECRET not in r.text
+    dump = b"".join(f.read_bytes() for f in tmp_path.iterdir())
+    assert KEY.encode() not in dump and SECRET.encode() not in dump
+
+
+def test_a_bad_request_does_not_echo_pasted_keys(client):
+    r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "nope", "key_id": KEY, "secret": SECRET})
+    assert r.status_code == 422 and KEY not in r.text and SECRET not in r.text
+    r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "alpaca", "key_id": KEY, "extra": SECRET})
+    assert r.status_code == 422 and KEY not in r.text and SECRET not in r.text
+
+
+def test_one_key_without_the_other_is_refused(client):
+    r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "alpaca", "key_id": KEY})
+    assert r.status_code == 502 and "both" in r.json()["detail"] and KEY not in r.text
