@@ -45,14 +45,12 @@ _FORMS = (("8-K", re.compile(r"\b8-?Ks?\b", re.IGNORECASE)),
           ("10-Q", re.compile(r"\b10-?Qs?\b|\bquarterly reports?\b", re.IGNORECASE)),
           ("4", re.compile(r"\bform\s*4s?\b|\binsider\b", re.IGNORECASE)),
           ("DEF 14A", re.compile(r"\bproxy\b|\bDEF\s*14A\b", re.IGNORECASE)))
-FORM_LABEL = {"8-K": "8-K", "10-K": "10-K", "10-Q": "10-Q", "4": "Form 4", "DEF 14A": "proxy statement"}
 
 _YIELDS = (("DGS3MO", re.compile(r"\b3[\s-]*(?:month|mo)\b|\bthree[\s-]*month\b", re.IGNORECASE)),
            ("DGS2", re.compile(r"\b(?:2|two)[\s-]*(?:year|yr)\b", re.IGNORECASE)),
            ("DGS5", re.compile(r"\b(?:5|five)[\s-]*(?:year|yr)\b", re.IGNORECASE)),
            ("DGS10", re.compile(r"\b(?:10|ten)[\s-]*(?:year|yr)\b", re.IGNORECASE)),
            ("DGS30", re.compile(r"\b(?:30|thirty)[\s-]*(?:year|yr)\b", re.IGNORECASE)))
-YIELD_LABEL = {"DGS3MO": "3-month", "DGS2": "2-year", "DGS5": "5-year", "DGS10": "10-year", "DGS30": "30-year"}
 _CURVE = re.compile(r"\byield curve\b|\b2s10s\b", re.IGNORECASE)
 
 # ETFs that stand in for an index; the answer names the ETF
@@ -61,8 +59,6 @@ INDICES = (("DIA", re.compile(r"\bdow\b|\bdjia\b", re.IGNORECASE)),
            ("IWM", re.compile(r"\brussell(?:\s*2000)?\b", re.IGNORECASE)),
            ("VTI", re.compile(r"\btotal (?:us )?market\b", re.IGNORECASE)),
            ("^VIX", re.compile(r"\bvix\b|\bvolatility index\b", re.IGNORECASE)))
-INDEX_LABEL = {"DIA": "the Dow (DIA)", "QQQ": "the Nasdaq-100 (QQQ)", "IWM": "the Russell 2000 (IWM)",
-               "VTI": "the total US market (VTI)", "^VIX": "the VIX"}
 
 _NEXT = re.compile(r"\b(?:next|coming|upcoming|following)\s+" + _NUM + r"?\s*(day|week|month|quarter)s?\b",
                    re.IGNORECASE)

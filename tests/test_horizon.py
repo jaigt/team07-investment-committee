@@ -2,7 +2,7 @@ import csv, pathlib
 import pytest
 from horizon import infer_horizon
 
-CSV = pathlib.Path(__file__).parents[1] / "evaluation/queries/questions_draft.csv"
+CSV = pathlib.Path(__file__).parents[1] / "evaluation/queries/questions.csv"
 
 
 @pytest.mark.parametrize("q,expected", [

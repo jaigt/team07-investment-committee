@@ -1,7 +1,8 @@
 # Chat interface
 
 A React page over the committee API (`api.py`, see `docs/api.md`). It shows the checked answer, one card per
-specialist (stance, confidence, what would change the view), the conflict rule that applied, any sentences the
+specialist (stance, confidence, what would change the view), the conflict rule that applied, a "How sure is this?"
+card (the language model's low/medium/high read and the logged ranges), any sentences the
 fact checker removed, and the tool-log rows behind every number. Clicking an evidence id such as `#2` opens the
 trace and highlights that row.
 

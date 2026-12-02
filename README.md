@@ -5,7 +5,7 @@ A multi-agent AI investment committee. A lead analyst routes each question to sp
 ## How a question flows
 
 ```
-route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check -> final_guard
+route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership -> final_guard
 ```
 
 An input guard runs before `route` and an output guard (`final_guard`) after the fact checker; see [docs/safety.md](docs/safety.md).
@@ -21,20 +21,21 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 
 | Part | Location | State |
 |---|---|---|
-| Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. |
+| Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. Each answer records who owns what (`ownership.py`): numbers and the stance always come from the Python specialists and the conflict rules, and the LLM only words the answer; if the fact checker removes at least as many sentences from its draft as it keeps, the plain draft is used. The LLM also gives its own read of the findings (stance, low/medium/high confidence, a one-line reason), recorded as a second opinion and never acted on. Beside it the answer reports statistical ranges read from the tool log: the typical one-month move and the one-day value at risk. |
 | Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. The horizon is read from the question (`infer_horizon`). When rule 4 applies, the answer shows both sides and reports which way the confidence-weighted vote leans ("on balance", never a verdict). |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
 | Guardrails | `common/guards/`, `evaluation/red_team.py` | Input guard (injection, trade requests, personal data), output guard (advice, predictions, direction words and tickers checked against the tool log), rate limits, tool-call budget, audit trail, and a pass^k red-team set. See [docs/safety.md](docs/safety.md). |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`, plus "what has changed since I last looked". Reads live prices, rates, 8-Ks, Form 4s and earnings dates with `BRIEFER_DATA=live` (what `ask.py`, the API and the evaluation set); the default `mock` reads `data/mock/`. Reads the time window, filing forms and series from the question. |
-| Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
+| Technical analyst | `agents/technical/` | A momentum sub-analyst and a mean-reversion sub-analyst (3-day, 5-day and 1-month reversals), defined once in `strategy/signals.py`, plus double top/bottom and support/resistance detection on live prices. The stance rests on momentum alone: the horizon weights in `data/strategy_weights.json` are used only where the walk-forward fit passed its adoption rule, and none did. Also reports the 1-year return next to SPY's, the cap segment and the liquidity percentile within `data/universe.json`. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E (on trailing-twelve-month EPS when the 10-Qs give it) against the company's own history and a peer median, plus margins, returns, leverage, growth and price multiples (EV/EBITDA, P/FCF, P/S) from Mosaic's valuation engine, on SEC financials and yfinance prices. Banks and other financials get price-to-book and return on equity instead of the cash-flow and EV items; foreign filers (20-F / 40-F) get no price-based multiples; funds get no valuation. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
-| Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI), annualized volatility, maximum drawdown, and historical 95% one-day Value at Risk. Uses saved holdings and live adjusted prices. The `--mock` path uses fixed numbers. |
+| Risk manager | `agents/risk/` | Portfolio value, position weights, concentration (HHI), annualized volatility, maximum drawdown, and historical 95% one-day Value at Risk, the holdings' return next to SPY's over the same dates, and on a what-if purchase the estimated trading cost (`common/costs.py`). Uses saved holdings and live adjusted prices. The `--mock` path uses fixed numbers. |
 | Data layer | `datalayer/` | `get_prices`, `get_earnings_dates` (yfinance), `get_filings`, `get_financials`, `get_fundamentals` (EDGAR), `get_rates` (FRED), `get_factors` (Ken French), `import_holdings`, `get_holdings`. Cached in `data/cache/`, every call logged. |
 | Evaluation | `evaluation/` | 60 questions (10 deliberate conflicts) with a dated answer key, a runner and a scorer. Baselines: one no-data chatbot call, and a fixed pipeline that runs every specialist. The scorer checks routing, numbers, untraceable claims and conflict handling; conflict handling is scored from the resolver's own decision (`resolution` in each run record) unless a reviewer's judgement overrides it. |
+| Strategy and backtest | `strategy/`, `evaluation/strategy_backtest.py`, `evaluation/horizon_weights.py` | A long-only backtest of the analyst's momentum and reversal scores on 48 US stocks in large, mid and small cap segments, rebalanced weekly, monthly or quarterly, with costs by liquidity tier and every Sharpe ratio given with a 95% block-bootstrap interval against SPY and the equal-weight universe. Horizon weights are fitted by walk-forward regression with an embargo at least as long as the forward window, Newey-West errors, and ADF and VIF checks. Results are in `evaluation/results/strategy_backtest.md` and `horizon_weights.md`: over 2017 to 2026 no strategy beat either benchmark with an interval clear of zero, and no horizon's fitted weights were adopted. The universe was picked by 2026 market caps, which is survivorship and look-ahead bias. |
 
 ## Built on Mosaic
 
-This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier SEC-filings research agent. Two files are copied from it unchanged into `mosaic/`: the deterministic valuation engine (`engine.py`) and the XBRL tag taxonomy (`taxonomy.py`), with Mosaic's own engine tests in `tests/test_mosaic_engine.py`. The value analyst computes its ratios and multiples through that engine, and `datalayer/fundamentals.py` uses the taxonomy to pull the wider set of line items the engine needs. Everything else here (the agent graph, conflict rules, fact checker, data layer, tool log, technical and briefing agents, evaluation) is new.
+This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier SEC-filings research agent. Two files are copied from it unchanged: the deterministic valuation engine (`agents/value/mosaic_engine.py`) and the XBRL tag taxonomy (`datalayer/taxonomy.py`), with Mosaic's own engine tests in `tests/test_mosaic_engine.py`. The value analyst computes its ratios and multiples through that engine, and `datalayer/fundamentals.py` uses the taxonomy to pull the wider set of line items the engine needs. Everything else here (the agent graph, conflict rules, fact checker, data layer, tool log, technical and briefing agents, evaluation) is new.
 
 ## Setup
 
@@ -65,7 +66,6 @@ When deployed (for example on GCP Cloud Run), the same variables come from the p
 python ask.py "Is Costco cheap?"                              # full graph on live data: plan, log, findings, resolution, answer
 python ask.py --no-llm "Is COST cheap?"                       # live data, but never calls OpenAI
 python ask.py --mock "Is AAPL cheap, and how is the trend?"   # stub specialists, no network and no OpenAI call
-python demo.py                                                # briefer -> draft -> fact checker on mock data, no keys needed
 python data_check.py                                          # checks each live data source is reachable
 python -m pytest
 ```
@@ -81,12 +81,15 @@ COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists,
 
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
-mosaic/        valuation engine and XBRL tag taxonomy, copied unchanged from Mosaic
-common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client)
-datalayer/     prices, earnings, edgar, rates, factors, holdings
+strategy/      signals, universe, liquidity, backtest and horizon-weight fit
+common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client), trading cost assumptions
+datalayer/     prices, earnings, edgar, fundamentals, taxonomy (from Mosaic), rates, factors, holdings, broker, wrds_extract
 db/            schema.sql, init_db.py
-data/          mock/ fixtures, sample_holdings.csv, peer_groups.json
-evaluation/    queries/, conflicts/
+data/          mock/ fixtures, sample_holdings.csv, peer_groups.json, universe.json, strategy_weights.json
+evaluation/    queries/ (questions and answer key), runner, scorer, baselines, backtests, results/
+scripts/       WRDS extract and cross-checks
+frontend/      chat UI over api.py
+docs/          api.md, demo-script.md, technical-analyst-accuracy.md
 tests/
 ```
 
@@ -102,7 +105,7 @@ python -m pytest -q
 python -m evaluation.capture_snapshot
 $snapshot = 'data/cache/snapshots/2026-11-21'
 $key = 'evaluation/queries/expected_2026-11-21.json'
-$questions = 'evaluation/queries/questions_draft.csv'
+$questions = 'evaluation/queries/questions.csv'
 python -m evaluation.answer_key $snapshot $key --questions $questions
 python -m evaluation.run evaluation.systems:committee $snapshot $key data/cache/evaluation/committee.jsonl --questions $questions
 python -m evaluation.run evaluation.systems:fixed $snapshot $key data/cache/evaluation/fixed.jsonl --questions $questions
@@ -137,7 +140,7 @@ The key uses ordinary trading-day SMAs and RSI-14 with exponential smoothing ini
 
 ### Briefer and fact-checker answer keys
 
-Use the existing question IDs Q31–Q38 and Q57–Q60. Put reusable answer criteria in `expected_behavior` in `evaluation/answer_key.py` and regenerate `evaluation/queries/expected_2026-11-21.json` from the frozen snapshot using the command above. Keep question wording and expected specialist routes in `evaluation/queries/questions_draft.csv`. Use the JSON key's `numbers` entries for numeric targets with tolerances and `filings` for dated EDGAR records. Include live-run observations and example tool traces in the PR description for review.
+Use the existing question IDs Q31–Q38 and Q57–Q60. Put reusable answer criteria in `expected_behavior` in `evaluation/answer_key.py` and regenerate `evaluation/queries/expected_2026-11-21.json` from the frozen snapshot using the command above. Keep question wording and expected specialist routes in `evaluation/queries/questions.csv`. Use the JSON key's `numbers` entries for numeric targets with tolerances and `filings` for dated EDGAR records. Include live-run observations and example tool traces in the PR description for review.
 
 Q35 uses a 14-day window for Apple 8-Ks. Q38 uses a 30-day window for Tesla 8-Ks. Q36 scores the latest published FRED 10-year yield and its change from five published observations earlier. Q21–Q30 apply fixed current portfolio weights to historical returns and use NumPy's linear 5th percentile for historical VaR.
 
@@ -162,17 +165,21 @@ Use a WRDS account with access to CRSP and Compustat. Set `WRDS_USERNAME` in you
 
 ```powershell
 python -m pip install -r requirements-wrds.txt
-python scripts/fetch_wrds_extract.py --tickers AAPL
+python scripts/fetch_wrds_extract.py --tickers AAPL --start 2021-01-01 --end 2026-11-30 --with-secd
 python scripts/check_wrds_aapl.py data/cache/snapshots/2026-11-21
-python scripts/fetch_wrds_extract.py
-python scripts/check_wrds_aapl.py data/cache/snapshots/2026-11-21
+python scripts/fetch_wrds_extract.py --start 2021-01-01 --end 2026-11-30 --with-secd
+python scripts/check_wrds_overlap.py --output data/wrds/overlap_reproduced.csv
 ```
+
+The extractor reads daily returns, volume and market cap from `crspq.dsf_v2` (`crsp.dsf_v2` ended on 31 December 2025), quarterly fundamentals from `comp.fundq` and annual ones from `comp.funda`. The window comes from `--start`/`--end` and is recorded in `data/wrds/manifest.json`; nothing downstream reads today's date. With `--with-secd`, `comp.secd` prices after the CRSP file ends are saved separately in `prices_comp_secd.csv` and never mixed into the returns file. Each fundamentals row has an `available_date`: Compustat's report date (`rdq`) where it has one, otherwise the period end plus 60 days for quarters or 90 days for annual figures, and the loaders take `as_of=` so a backtest sees only what had been reported. The default tickers are the evaluation list plus `data/universe.json`. Ticker and Compustat links are read from `crspq` too, falling back to the annual `crsp` library with a warning if the account cannot read them there. `python scripts/wrds_columns.py` prints which of the columns the extractor expects each table has; run it first.
+
+WRDS is the validation and backtest source; live answers use Yahoo and EDGAR. `get_wrds_prices` feeds `--source wrds` in the strategy backtest and the horizon-weights fit. The 2 December 2026 run (`--start 2016-12-01 --end 2026-11-30 --with-secd`, 57 tickers) saved 138,320 CRSP daily rows through 30 September 2026, 2,352 `comp.secd` rows for 1 October to 30 November, 2,713 quarterly and 646 annual Compustat rows. Only `ZZZZ` had no CRSP mapping. Apple's daily returns matched Yahoo within 0.82 basis points over 1,211 days, and its fiscal 2026 Compustat figures matched the eight EDGAR values above. The overlap check paired 2,469 days for each of 56 securities: 51 agreed within 0.006 basis points, and five (TSM, WMT, VFC, GAP, BJRI) had 13 days between them where CRSP and Compustat record a dividend or spin-off differently (largest gap 80 basis points, GAP on 6 April 2021), so the check exits 1. The strategy results on this extract are in `evaluation/results/wrds/` and reach the same conclusions as the Yahoo run; their cap segments are point-in-time from CRSP market cap. The paragraphs below describe the earlier 21 November extract on the old table.
 
 The 21 November 2026 run saved 21,651 CRSP daily rows for 21 tickers and 111 annual Compustat rows for 18 tickers under `data/wrds/`. The available CRSP window ended on 31 December 2025. The extractor skips the Tokyo listing `7203.T`, and CRSP returned no mapping for the intentional negative control `ZZZZ`. QQQ, SPY and VTI had CRSP data but no company fundamentals.
 
 For Apple, the cross-check compared 1,030 overlapping daily total returns through 31 December 2025. The largest CRSP–Yahoo difference was 0.821 basis points. Compustat revenue, net income, diluted EPS, operating cash flow and capex matched the EDGAR values across five fiscal years. The check allows a seven-day gap between Compustat's monthly fiscal date and the exact filing period-end date.
 
-The committed benchmark key uses the original Yahoo Finance and EDGAR snapshot. The existing WRDS extract uses annual CRSP through 31 December 2025. Raw WRDS files stay in the local ignored directory. The extract manifest records the available date range and ticker coverage.
+The committed benchmark key uses the original Yahoo Finance and EDGAR snapshot. That extract used annual CRSP through 31 December 2025. Raw WRDS files stay in the local ignored directory. The extract manifest records the available date range and ticker coverage.
 
 A read-only coverage check for the 21 November 2026 benchmark found these common price dates across all 21 mapped securities. The invalid-ticker control `ZZZZ` was excluded.
 
@@ -183,7 +190,7 @@ A read-only coverage check for the 21 November 2026 benchmark found these common
 
 The account could query both tables. Access to `crspm.dsf_v2` was denied. Compustat daily prices can cover the November benchmark window.
 
-The overlap check matched 187 trading intervals for each of the 21 securities from 2 January through 30 September 2026. Sixteen securities passed the total-return comparison with a maximum gap of 0.38347 basis points. AMZN, CROX, NFLX, SHAK and TSLA had no Compustat total-return factor and passed a split-adjusted price-return comparison against CRSP returns excluding distributions, with a maximum gap of 0.00545 basis points. Every comparison was within one basis point.
+With the earlier fixed window, the overlap check matched 187 trading intervals for each of the 21 securities from 2 January through 30 September 2026. Sixteen securities passed the total-return comparison with a maximum gap of 0.38347 basis points. AMZN, CROX, NFLX, SHAK and TSLA had no Compustat total-return factor and passed a split-adjusted price-return comparison against CRSP returns excluding distributions, with a maximum gap of 0.00545 basis points. Every comparison was within one basis point. The check now takes its window and expected day count from the manifest and the CRSP rows.
 
 Run the overlap check from the repository root after generating the full WRDS extract. The optional output path must be new.
 

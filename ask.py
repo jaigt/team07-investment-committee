@@ -40,4 +40,6 @@ for f in sorted(r["checked"], key=lambda f: f.agent):
     print(f"finding:  {f.agent} {f.stance} conf={f.confidence} evidence={f.evidence}" + (f" risk_flags={f.risk_flags}" if f.risk_flags else ""))
 print("resolved:", r["resolution"])
 print("dropped: ", r["dropped"])
+print("owner:   ", r.get("ownership"))
+print("confid.: ", r.get("confidence"))
 print("answer:  ", r["answer"], f"[{r['draft_source']}]")

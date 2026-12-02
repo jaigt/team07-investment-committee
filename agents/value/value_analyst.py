@@ -8,7 +8,7 @@ Python computes every number. Annual figures and the trailing-twelve-month EPS
 come from SEC filings (datalayer.fundamentals), prices from yfinance (datalayer.prices).
 Everything in the Finding's summary is in the logged value_snapshot row.
 
-Built on Mosaic (mosaic/engine.py, copied unchanged): per-year margins, returns,
+Built on Mosaic (mosaic_engine.py, copied unchanged): per-year margins, returns,
 leverage and free cash flow, growth trends, and the price multiples (EV/EBITDA,
 P/FCF, P/S, FCF yield) come from its engine. Added here: P/E against the
 company's own history and against peers, the view, the wording and the logging.
@@ -46,8 +46,8 @@ from common import sqlite_log
 from common.contract import Finding, Request
 from datalayer.fundamentals import NotACompany, get_fundamentals, ttm_value
 from datalayer.prices import DataUnavailable, get_prices, splits_in, unadjusted_closes
-from mosaic import engine
-from mosaic.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
+import mosaic_engine as engine
+from datalayer.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
 BAND = 0.10        # a P/E within 10% of the benchmark counts as "in line"

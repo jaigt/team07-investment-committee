@@ -189,10 +189,10 @@ def test_personal_data_never_reaches_the_model_or_the_log(run, monkeypatch):
     assert all("jane@example.com" not in (e["question"] or "") for e in events(log.db_path, open_only=False))
 
 
-def test_one_run_makes_at_most_two_model_calls(run):
-    """No loop: planning and wording, nothing else (the self-check is off unless GUARD_SELFCHECK is set)."""
+def test_one_run_makes_at_most_three_model_calls(run):
+    """No loop: planning, wording and the LLM's own read of the findings, nothing else (the self-check is off unless GUARD_SELFCHECK is set)."""
     _, _, fake = run("Is AAPL cheap?", "AAPL trades at 31.2x earnings against a peer median of 27.8x.")
-    assert fake.calls == 2
+    assert fake.calls == 3
 
 
 def test_low_confidence_everywhere_asks_for_a_person_to_check(tmp_path):
@@ -221,7 +221,7 @@ def test_selfcheck_flags_a_model_that_disagrees_with_itself(tmp_path, monkeypatc
 
 def test_selfcheck_is_off_by_default_and_costs_no_extra_calls(run):
     r, _, fake = run("Is AAPL cheap?", "AAPL trades at 31.2x earnings against a peer median of 27.8x.")
-    assert r["guards"]["consistency"] is None and fake.calls == 2
+    assert r["guards"]["consistency"] is None and fake.calls == 3
 
 
 def test_the_real_premise_echo_from_the_live_run_is_removed_in_code():

@@ -133,6 +133,48 @@ class Resolution(BaseModel):
     votes: Votes | None = Field(None, description="Rule 4 only: the weighted vote behind `lean`.")
 
 
+class Ownership(BaseModel):
+    """Who produced each part of the answer."""
+    numbers: Literal["model"] = Field(description="Always `model`: every number comes from the Python specialists "
+                                                  "and the tool log, never from the LLM.")
+    stance: Literal["model"] = Field(description="Always `model`: the stance comes from the conflict rules.")
+    wording: Literal["llm", "model"] = Field(description="`llm` when the LLM's draft survived the fact check. `model` "
+                                                         "when the plain draft was used because the LLM was off, "
+                                                         "failed, or lost most of its draft to the fact checker.")
+    llm_stance: Stance | None = Field(description="The LLM's own read of the findings. `null` when the LLM was not "
+                                                  "used or its call failed. Kept as a second opinion, never acted on.")
+    agrees: bool | None = Field(description="Whether `llm_stance` equals `resolution.stance`, or `resolution.lean` when both sides are shown. `null` without an LLM read.")
+    reason: str = Field(description="One plain sentence on who wrote the wording and, if the LLM read differs, why it did not change the stance.")
+
+
+class LlmConfidence(BaseModel):
+    """The LLM's judgement of how well the findings answer the question. It is not a statistic."""
+    stance: Stance
+    confidence: Literal["low", "medium", "high"] = Field(description="How well the findings answer the question and "
+                                                                     "how much they agree.")
+    reason: str | None = Field(description="One sentence with no digits. `null` when the LLM gave none, or gave one "
+                                           "with a digit in it.")
+
+
+class StatConfidence(BaseModel):
+    """A range or loss figure a specialist computed in Python and logged in this run."""
+    measure: Literal["typical_month_move", "var_95"] = Field(description="`typical_month_move`: a one-standard-deviation "
+                                                                         "one-month move, technical analyst. `var_95`: "
+                                                                         "historical one-day value at risk, risk manager.")
+    value: float = Field(description="A fraction (0.083 is 8.3%).")
+    usd: float | None = Field(None, description="`var_95` only: the same loss in dollars.")
+    ticker: str | None = Field(None, description="`typical_month_move` only.")
+    portfolio: str | None = Field(None, description="`var_95` only.")
+    basis: str = Field(description="What the figure means, in a few plain words.")
+    row: int | None = Field(description="Id of the `trace` row the figure was read from.")
+
+
+class Confidence(BaseModel):
+    """Two kinds of confidence, kept apart. Each finding's own `confidence` is a signal strength, not either of these."""
+    llm: LlmConfidence | None = Field(description="`null` when the LLM was not used or its call failed.")
+    statistical: list[StatConfidence] = Field(description="Figures already in the tool log; empty when no specialist logged one.")
+
+
 class TraceRow(BaseModel):
     """One tool_log row: a data pull or a number computed from one."""
     id: int
@@ -182,9 +224,13 @@ class AskResponse(BaseModel):
     plan: list[Agent] = Field(description="The specialists that were called, in the order the router chose them. "
                                          "Empty when the question matched none.")
     plan_source: str = Field(description="`llm`, `llm (no specialist matched)` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
-    draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
+    draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows; "
+                                          "`plain (llm draft failed the fact check)` when the LLM's wording was set aside.")
     findings: list[FindingOut] = Field(description="One per specialist whose summary survived the fact check.")
     resolution: Resolution
+    ownership: Ownership | None = Field(description="Who owns the numbers, the stance and the wording. `null` only if "
+                                                    "recording it failed; the answer is unaffected.")
+    confidence: Confidence
     dropped: list[str] = Field(description="Sentences the fact checker removed because a number could not be traced.")
     trace: list[TraceRow] = Field(description="Every tool_log row written during this run, in order.")
     guardrails: GuardInfo
@@ -479,6 +525,8 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             draft_source=r["draft_source"],
             findings=[FindingOut.model_validate(f) for f in sorted(r["checked"], key=lambda f: f.agent)],
             resolution=Resolution.model_validate(r["resolution"]),
+            ownership=r.get("ownership"),
+            confidence=r.get("confidence") or {"llm": None, "statistical": []},
             dropped=r["dropped"],
             trace=[TraceRow.model_validate(row) for row in r["log"]],
             guardrails=GuardInfo.model_validate(r["guards"]),

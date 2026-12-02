@@ -13,7 +13,7 @@ restates them for a stock split only in the years a later 10-K repeats, so an ol
 can still be per pre-split share. The value analyst corrects that (split_adjust).
 
 It reuses edgar.py's fetch, cache and annual-period selection; only the list of
-XBRL tags is wider (mosaic/taxonomy.py). Every call is logged.
+XBRL tags is wider (datalayer/taxonomy.py, copied from Mosaic). Every call is logged.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from datetime import date
 from common.sqlite_log import SqliteToolLog
 from datalayer import edgar
 from datalayer.prices import DataUnavailable
-from mosaic.taxonomy import BALANCE, CASHFLOW, INCOME, PER_SHARE_KEYS, SHARE_COUNT_KEYS, TAXONOMY
+from datalayer.taxonomy import BALANCE, CASHFLOW, INCOME, PER_SHARE_KEYS, SHARE_COUNT_KEYS, TAXONOMY
 
 
 SHARE_BASED_KEYS = PER_SHARE_KEYS | SHARE_COUNT_KEYS
