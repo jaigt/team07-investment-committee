@@ -18,7 +18,7 @@ _KEYWORDS = {
               r"|\bcapex|\bdividend|\bmarket share|\beps\b|\bfcf\b|\bfree cash flow|\broe\b|\broic\b|\bbook value"),
     "technical": (r"trend|\boverextended|\bmomentum|\brsi\b|\bmoving average|\boverbought|\boversold|\bchart"
                   r"|52-week|\b(?:50|100|200)-day|golden cross|death cross|\bstock price|\bstock (?:do|did|perform)|\bdrop|\bfalling\b"),
-    "risk": (r"\brisk|\bportfolio|\btrim|\bsell\b(?![ -]?off)|\bdiversif|\bvolatil|\bdrawdown|what if"
+    "risk": (r"\brisk|\bportfolio|\bfrontier|\boptimi[sz]e|\btrim|\bsell\b(?![ -]?off)|\bdiversif|\bvolatil|\bdrawdown|what if"
              r"|how much (?:could|can|might) i lose|\bconcentrat|\bexposure|\ballocation|\bbeta\b"
              r"|\b(?:biggest|largest|top) positions?"),
     "briefer": (r"what happened|\bbrief(?:ing)?\b|\bmoved\b|\bnews\b|this week|\breports? earnings|earnings date"
