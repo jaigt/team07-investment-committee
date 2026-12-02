@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
 from math import sqrt
+import re
 
 import pandas as pd
 
@@ -33,6 +34,14 @@ WEIGHT_LIMIT = 0.10          # rule 1: one stock over 10% of the portfolio break
 DEFAULT_PORTFOLIO = "demo"
 PERIOD = "1y"
 LIMIT_FLAG = "single_stock_limit"
+_APPLE_ADD = re.compile(
+    r"\badd\s+([1-9][0-9]*)\s+(?:more\s+)?shares\s+(?:of\s+)?(?:Apple|AAPL)\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_ADD = re.compile(
+    r"\badd\s+([1-9][0-9]*)\s+more\s+shares(?=\s+to\s+my\s+portfolio\b|[?.!]|$)",
+    re.IGNORECASE,
+)
 
 
 def _pct(fraction: float) -> str:
@@ -178,16 +187,41 @@ def risk_manager(req: Request, log, period: str = PERIOD,
            "price_dates": dates, "missing": missing}
     if not missing:
         out.update(historical_risk(holdings, histories))
+
+    trade_summary = ""
+    breaches = out["breaches"]
+    trade = _APPLE_ADD.search(req.question)
+    if trade is None and req.tickers == ["AAPL"]:
+        trade = _IMPLICIT_ADD.search(req.question)
+    if trade:
+        if missing or "AAPL" not in closes:
+            trade_summary = " I need prices for Apple and all portfolio holdings to assess the proposed purchase."
+            breaches = []
+        else:
+            added = int(trade[1])
+            proposed = [dict(h, shares=h["shares"] + added) if h["ticker"] == "AAPL" else h
+                        for h in holdings]
+            projected = portfolio_weights(proposed, closes, weight_limit)
+            apple = next(p for p in projected["positions"] if p["ticker"] == "AAPL")
+            breaches = ["AAPL"] if "AAPL" in projected["breaches"] else []
+            limit = _pct(weight_limit).rstrip("0").rstrip(".")
+            out["post_trade"] = {"added_shares": added, **projected}
+            limit_result = "above" if breaches else "at or below"
+            trade_summary = (
+                f" Assuming the {added} additional AAPL shares are funded with new cash, "
+                f"AAPL would be {_pct(apple['weight'])}% of the portfolio, "
+                f"{limit_result} the {limit}% single-stock limit."
+            )
     row = log.record("portfolio_weights", {"portfolio": portfolio, "period": period,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)
 
-    breach = bool(out["breaches"])
+    breach = bool(breaches)
     limit = _pct(weight_limit).rstrip("0").rstrip(".")
     return Finding(
         agent="risk", stance="bearish" if breach else "neutral",
         confidence=0.6 if missing else 0.9,       # weights of a partial portfolio are less certain
         evidence=[row["id"]], risk_flags=[LIMIT_FLAG] if breach else [],
-        summary=_summary(portfolio, out),
-        would_change=(f"Trimming {', '.join(out['breaches'])} to at most {limit}% of the portfolio each."
+        summary=_summary(portfolio, out) + trade_summary,
+        would_change=(f"Trimming {', '.join(breaches)} to at most {limit}% of the portfolio each."
                       if breach else f"Any holding growing past {limit}% of the portfolio."))

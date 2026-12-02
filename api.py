@@ -144,7 +144,7 @@ class AskResponse(BaseModel):
     horizon: Horizon | None = Field(description="`null` when none was given or found in the question.")
     plan: list[Agent] = Field(description="The specialists that were called, in the order the router chose them. "
                                          "Empty when the question matched none.")
-    plan_source: str = Field(description="`llm` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
+    plan_source: str = Field(description="`llm`, `llm (no specialist matched)` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     findings: list[FindingOut] = Field(description="One per specialist whose summary survived the fact check.")
     resolution: Resolution

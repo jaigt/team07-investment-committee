@@ -20,7 +20,6 @@ and returning {"stance", "rule", "show_both_sides", "trace"}.
 from __future__ import annotations
 
 import operator
-import re
 from dataclasses import replace
 from typing import Annotated, Callable, TypedDict
 
@@ -34,38 +33,8 @@ from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
+from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
-from technical import is_timing_question
-
-_KEYWORDS = {
-    # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
-    "value": (r"cheap|expensive|valu(?!e at risk)|worth|overpriced|underpriced|p/e|earnings multiple"
-              r"|revenue|net income|growth|margin|cash flow|profitab|capital spending|capex|dividend|market share"),
-    "technical": (r"trend|overextended|momentum|\brsi\b|moving average|overbought|oversold|chart"
-                  r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
-    "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if|how much (?:could|can|might) i lose",
-    "briefer": (r"what happened|brief|moved|news|this week|today"
-                r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
-}
-# "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
-# Without this the word "portfolio" would also send them to the risk specialist.
-_CHANGES = (r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
-            r"|what moved in my portfolio|what happened in my portfolio")
-_NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "Q"}
-_COMPANY_TICKERS = {
-    "Apple": "AAPL", "Microsoft": "MSFT", "Amazon": "AMZN", "Google": "GOOGL",
-    "Nvidia": "NVDA", "Costco": "COST", "Coca-Cola": "KO", "PepsiCo": "PEP",
-    "Johnson & Johnson": "JNJ", "Crocs": "CROX", "Walmart": "WMT", "Exxon": "XOM",
-    "Tesla": "TSLA", "Netflix": "NFLX", "JPMorgan": "JPM", "TSMC": "TSM",
-    "Toyota": "7203.T", "Shake Shack": "SHAK",
-}
-_SECURITY_NAMES = re.compile(
-    r"(?<![\w.])(?:(?i:"
-    + "|".join(map(re.escape, _COMPANY_TICKERS))
-    + r")|[0-9]{4}\.T|[A-Z]{1,5})\b"
-)
-_ALIASES = {name.lower(): ticker for name, ticker in _COMPANY_TICKERS.items()}
-
 
 class State(TypedDict, total=False):
     request: Request
@@ -79,37 +48,6 @@ class State(TypedDict, total=False):
     draft_source: str
     answer: str
     dropped: list[str]
-
-
-def extract_tickers(question: str) -> list[str]:
-    seen = []
-    question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
-    for name in _SECURITY_NAMES.findall(question):
-        t = _ALIASES.get(name.lower(), name)
-        if t not in _NOT_TICKERS and t not in seen:
-            seen.append(t)
-    return seen
-
-
-_ABOUT_PORTFOLIO = r"portfolio|holdings?|\bmy (?:positions?|stocks?|shares)|trim|diversif|what if|how much (?:could|can|might) i lose"
-
-
-def keyword_router(req: Request) -> list[str]:
-    q = req.question.lower()
-    if re.search(_CHANGES, q):
-        return ["briefer"]
-    if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
-        return ["technical"]
-    if req.tickers and not req.portfolio and is_timing_question(q):
-        return ["technical"]               # "when should I sell AAPL?" is about the stock, not a portfolio's risk
-    plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
-    if req.tickers and not req.portfolio and "risk" in plan and not re.search(_ABOUT_PORTFOLIO, q):
-        # The risk manager assesses a saved portfolio. "How volatile is TSLA?" or "Should I sell TSLA?" is about the
-        # stock, and the technical analyst has its volatility, drawdown and typical move.
-        plan = list(dict.fromkeys("technical" if name == "risk" else name for name in plan))
-    if not plan and req.tickers:
-        plan = ["value", "technical"]
-    return plan
 
 
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
@@ -208,6 +146,8 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
         try:
             p = llm_steps.plan(question)
             planned, tickers, plan_source = p["agents"], p["tickers"] or tickers, "llm"
+            if not planned:
+                plan_source = "llm (no specialist matched)"
         except llm.LLMError as e:
             plan_source = f"keyword (llm failed: {e})"
     req = Request(question=question, run_id=new_run(), tickers=tickers,

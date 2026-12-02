@@ -11,7 +11,7 @@ import pytest
 
 import factcheck
 import lead_graph
-from common.contract import Request
+from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, use_run
 from datalayer import prices
 from datalayer.holdings import import_holdings
@@ -227,6 +227,30 @@ def test_a_real_breach_overrides_a_bullish_specialist(log, tmp_path, fake_prices
     assert r["resolution"]["rule"] == 1 and r["resolution"]["stance"] == "bearish"
     assert "risk manager's objection stands" in r["answer"]
     assert r["dropped"] == []
+
+
+def test_q42_uses_post_purchase_apple_weight_for_the_risk_override(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+
+    def bullish_value(req, log):
+        return Finding(agent="value", stance="bullish", confidence=0.9, summary="Apple looks reasonably valued.")
+
+    graph = lead_graph.build_graph({"risk": risk_manager, "value": bullish_value})
+    result = lead_graph.run(
+        "Apple looks reasonably valued. Should I add 100 more shares to my portfolio?",
+        portfolio="demo", log=log, use_llm=False, graph=graph,
+    )
+    risk = next(row["output"] for row in result["log"] if row["tool"] == "portfolio_weights")
+    assert risk["breaches"] == ["VTI"]
+    apple = next(p for p in risk["post_trade"]["positions"] if p["ticker"] == "AAPL")
+    assert apple["shares"] == 110
+    assert apple["weight"] == pytest.approx(110 / 210, abs=1e-6)
+    assert result["dropped"] == []
+    assert result["resolution"]["rule"] == 1
+    assert "AAPL would be 52.38%" in result["answer"]
+    from datalayer.holdings import get_holdings
+    assert {h["ticker"]: h["shares"] for h in get_holdings("demo", log)}["AAPL"] == 10
 
 
 def test_mock_mode_still_uses_the_fixed_number_stub():

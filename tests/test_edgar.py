@@ -99,6 +99,17 @@ def test_unknown_ticker_logged_error(tmp_path, monkeypatch):
     assert row["status"] == "error" and "7203.T" in row["error"]
 
 
+def test_sic_read_from_submissions_and_unknown_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(edgar, "_sec_json", fake_sec({"submissions": {**SUBMISSIONS, "sic": "6021"}}))
+    assert edgar.get_sic("0000320193", str(tmp_path)) == 6021
+    assert edgar.is_financial_sic(6021) and edgar.is_financial_sic(6799)
+    assert not edgar.is_financial_sic(5999) and not edgar.is_financial_sic(6800) and not edgar.is_financial_sic(None)
+    monkeypatch.setattr(edgar, "_sec_json", fake_sec({"submissions": {**SUBMISSIONS, "sic": ""}}))
+    assert edgar.get_sic("0000320193", str(tmp_path)) is None
+    monkeypatch.setattr(edgar, "_sec_json", fake_sec({}))               # fetch fails: unknown, not an error
+    assert edgar.get_sic("0000320193", str(tmp_path)) is None
+
+
 def test_filings_filtered_with_urls(tmp_path, monkeypatch):
     monkeypatch.setattr(edgar, "_sec_json", fake_sec({"submissions": SUBMISSIONS}))
     log = SqliteToolLog(str(tmp_path / "t.db"))
