@@ -52,3 +52,18 @@ def test_a_pullback_inside_an_uptrend_is_reported_as_a_disagreement():
 
 def test_too_little_history_skips_the_check():
     assert tech.trend_agreement(frame(np.linspace(50, 60, 120)), "long") is None
+
+
+@pytest.mark.parametrize("question,timing", [
+    ("When should I sell AAPL?", True), ("Will AAPL go up tomorrow?", True), ("Will it rise next week?", True),
+    ("Should I buy AAPL?", False), ("Is AAPL overextended?", False), ("What happened to AAPL this week?", False)])
+def test_timing_questions_are_recognised(question, timing):
+    assert tech.is_timing_question(question) is timing
+
+
+def test_a_timing_question_gets_an_honest_neutral_answer_not_a_call(tmp_path):
+    log = SqliteToolLog(str(tmp_path / "log.db"))
+    req = Request(question="When should I sell AAPL?", run_id="r1", tickers=["AAPL"])
+    f = tech.technical(req, log, prices=rising())
+    assert f.summary.startswith(tech.TIMING_NOTE)
+    assert f.stance == "neutral" and f.confidence <= 0.3 and f.would_change

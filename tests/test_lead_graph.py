@@ -222,3 +222,10 @@ def test_keyword_router_still_reads_rsi_and_valued_as_words():
     route = lambda q: sorted(lead_graph.keyword_router(Request(question=q, run_id="r")))
     assert route("What is Microsoft's RSI?") == ["technical"]
     assert route("Is Apple reasonably valued?") == ["value"]
+
+
+def test_when_to_sell_a_stock_goes_to_the_technical_analyst_not_the_risk_manager():
+    req = Request(question="When should I sell AAPL?", run_id="r", tickers=["AAPL"])
+    assert lead_graph.keyword_router(req) == ["technical"]
+    held = Request(question="When should I sell AAPL?", run_id="r", tickers=["AAPL"], portfolio="demo")
+    assert "risk" in lead_graph.keyword_router(held)       # with a portfolio named, selling is a risk question again

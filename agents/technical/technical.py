@@ -16,6 +16,7 @@ HORIZON_WEIGHTS is a plain table so a fitted regression can replace it later.
 from __future__ import annotations
 
 import math
+import re
 
 import pandas as pd
 
@@ -221,6 +222,19 @@ def trend_agreement(prices: pd.DataFrame, horizon: str) -> dict | None:
             "agree": bool(daily_up == weekly_up)}
 
 
+_TIMING = re.compile(
+    r"\bwhen\b.{0,25}\b(sell|buy|exit|enter|get out|take profit)\b|\btomorrow\b|\btonight\b"
+    r"|\b(next|this) (day|week|month)\b.{0,40}\b(go up|go down|rise|fall|drop|up or down)\b"
+    r"|\b(go up|go down|rise|fall|drop)\b.{0,25}\b(next|this) (day|week|month)\b", re.I)
+TIMING_NOTE = ("I cannot tell you when to buy or sell, or what the price will do in the next few days; nobody can time "
+               "that reliably. What I can show is where the picture would change.")
+
+
+def is_timing_question(question: str) -> bool:
+    """A question that wants a date or a next-few-days call, which no price chart can honestly give."""
+    return bool(_TIMING.search(question))
+
+
 def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD) -> Finding:
     """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pull (tests)."""
     question = req.question.lower()
@@ -242,6 +256,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                        summary=f"There is too little price history for {ticker} to read a trend.")
 
     snap = technical_snapshot(prices, ticker)
+    timing = is_timing_question(req.question)
     horizon = req.horizon if req.horizon in FRAMES else DEFAULT_HORIZON
     frame, threshold, frame_label = pattern_frame(prices, horizon)
     found = detect_patterns(frame, threshold)
@@ -261,7 +276,8 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                      run_id=req.run_id, source="agent", as_of_date=snap["as_of"], derived=True)
 
     currency = "¥" if ticker.endswith(".T") else "$"
-    parts = [f"{ticker} closed at {currency}{snap['close']:.2f}."]
+    parts = [TIMING_NOTE] if timing else []
+    parts.append(f"{ticker} closed at {currency}{snap['close']:.2f}.")
     if snap["sma_50"] is not None and snap["sma_200"] is not None:
         rel = "above" if snap["sma_50"] > snap["sma_200"] else "below"
         parts.append(f"Its 50-day average of {currency}{snap['sma_50']:.2f} is {rel} its 200-day average "
@@ -282,6 +298,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         else:
             parts.append(f"The near-term trend on the daily chart is {trend['daily']} but the big-picture trend on the weekly chart is "
                          f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
-    return Finding(agent="technical", stance=verdict["stance"], confidence=verdict["confidence"],
+    stance, confidence = ("neutral", min(verdict["confidence"], 0.3)) if timing else (verdict["stance"], verdict["confidence"])
+    return Finding(agent="technical", stance=stance, confidence=confidence,
                    summary=" ".join(parts), evidence=[row["id"]],
                    would_change=_would_change(verdict["stance"], snap, found))

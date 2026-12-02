@@ -35,6 +35,7 @@ from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
 from specialists import SPECIALISTS
+from technical import is_timing_question
 
 _KEYWORDS = {
     # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
@@ -96,6 +97,8 @@ def keyword_router(req: Request) -> list[str]:
         return ["briefer"]
     if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
         return ["technical"]
+    if req.tickers and not req.portfolio and is_timing_question(q):
+        return ["technical"]               # "when should I sell AAPL?" is about the stock, not a portfolio's risk
     plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
     if not plan and req.tickers:
         plan = ["value", "technical"]
@@ -134,7 +137,8 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
 
     def draft(state: State, config: RunnableConfig) -> dict:
         if not state["plan"]:
-            text = "I could not match this question to a specialist."
+            text = ("I could not match this question to a specialist. I can look at stocks, ETFs and portfolios: "
+                    "valuation, price trends, risk, and recent news and filings.")
             return {"draft": text, "draft_plain": text, "draft_source": "plain"}
         summaries, parts = [f.summary for f in state["checked"]], []
         res = state["resolution"]
