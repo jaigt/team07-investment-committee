@@ -53,7 +53,7 @@ from common import llm
 from common.guards import DISCLAIMER, audit
 from common.guards.limits import DailyCap, RateLimiter, env_int
 from common.sqlite_log import SqliteToolLog
-from datalayer import broker, holdings, prices
+from datalayer import broker, holdings, prices, source as data_source, wrds_session
 from specialists import STUBS
 
 logger = logging.getLogger("committee.api")
@@ -288,6 +288,31 @@ class Error(BaseModel):
     detail: str
 
 
+class WrdsLogin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1, max_length=64, description="Your WRDS username.")
+    password: SecretStr = Field(min_length=1, max_length=256, description="Your WRDS password. Held in the server's memory only.")
+
+
+class WrdsRefresh(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full: bool = Field(default=False, description="True re-runs the whole extract (minutes); false only adds the newest daily prices (seconds).")
+
+
+class PriceSourceChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["yahoo", "wrds"] = Field(description="Where answers get prices. Fundamentals always come from SEC EDGAR.")
+
+
+class WrdsStatus(BaseModel):
+    connected: bool
+    username: str | None = None
+    from_environment: bool = Field(description="True when the login comes from WRDS_USERNAME and WRDS_PASSWORD on the server.")
+    price_source: Literal["yahoo", "wrds"]
+    extract: dict[str, Any] | None = Field(description="Date coverage of the saved extract; null when none has been made.")
+    refresh: dict[str, Any]
+
+
 class Briefing(BaseModel):
     """One saved portfolio briefing. `text` is rendered from the saved snapshot, so it holds no new numbers."""
     id: int
@@ -377,6 +402,7 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     portfolio_limit = RateLimiter(env_int("PORTFOLIO_RATE_PER_MINUTE", 60))
     sync_limit = RateLimiter(max(1, env_int("PORTFOLIO_RATE_PER_MINUTE", 60) // 6) if env_int("PORTFOLIO_RATE_PER_MINUTE", 60) > 0 else 0)
     chart_limit = RateLimiter(env_int("CHART_RATE_PER_MINUTE", 120))
+    wrds_limit = RateLimiter(env_int("WRDS_RATE_PER_MINUTE", 10))
     llm_cap = DailyCap(env_int("LLM_DAILY_CAP", 0))
     db_path = (log or SqliteToolLog()).db_path
     audit.purge(db_path, env_int("GUARD_RETENTION_DAYS", 90))
@@ -398,7 +424,8 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
                 audit.record(db_path, "limit", "blocked", "bad_api_key", detail=path)
                 return JSONResponse({"detail": "A valid X-API-Key header is required."}, status_code=401)
             limiter = (ask_limit if path == "/ask" else sync_limit if path == "/portfolio/sync"
-                       else portfolio_limit if path.startswith("/portfolio") else chart_limit if path.startswith("/chart") else None)
+                       else portfolio_limit if path.startswith("/portfolio") else chart_limit if path.startswith("/chart")
+                       else wrds_limit if path.startswith(("/wrds", "/settings")) else None)
             wait = limiter.retry_after(client_key(request)) if limiter else 0
             if wait:
                 audit.record(db_path, "limit", "rate_limited", path)
@@ -423,6 +450,47 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
         return Health(status="ok", mock=mock, llm=llm.available() and not mock, brokers=broker.configured())
+
+    def _own_machine(request: Request) -> None:
+        """The WRDS login is one for the whole server, so only its own machine (or a caller with the API key) may change it."""
+        local = request.client is not None and request.client.host in ("127.0.0.1", "::1", "localhost", "testclient")
+        if not local and not os.getenv("API_KEY", ""):
+            raise HTTPException(403, "WRDS settings can only be changed from the machine that runs the server, "
+                                     "or when the server has an API key.")
+
+    @app.get("/wrds/status", summary="The WRDS login, the saved extract's dates and the price source")
+    def wrds_status() -> WrdsStatus:
+        return WrdsStatus(**wrds_session.status())
+
+    @app.post("/wrds/connect", summary="Log in to WRDS with your own account",
+              responses={400: {"model": Error}, 403: {"model": Error}})
+    def wrds_connect(body: WrdsLogin, request: Request) -> WrdsStatus:
+        _own_machine(request)
+        try:
+            return WrdsStatus(**wrds_session.connect(body.username, body.password.get_secret_value()))
+        except wrds_session.WrdsError as e:
+            audit.record(db_path, "wrds", "login_failed", "wrds_connect")
+            raise HTTPException(400, f"WRDS did not accept that login: {e}")
+
+    @app.post("/wrds/disconnect", summary="Forget the WRDS login held in memory", responses={403: {"model": Error}})
+    def wrds_disconnect(request: Request) -> WrdsStatus:
+        _own_machine(request)
+        return WrdsStatus(**wrds_session.disconnect())
+
+    @app.post("/wrds/refresh", summary="Bring the saved WRDS extract up to date",
+              responses={400: {"model": Error}, 403: {"model": Error}})
+    def wrds_refresh(body: WrdsRefresh, request: Request) -> WrdsStatus:
+        _own_machine(request)
+        try:
+            return WrdsStatus(**wrds_session.start_refresh(full=body.full))
+        except wrds_session.WrdsError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/settings/price-source", summary="Choose where answers get prices", responses={403: {"model": Error}})
+    def set_price_source(body: PriceSourceChoice, request: Request) -> WrdsStatus:
+        _own_machine(request)
+        data_source.set_price_source(body.source)
+        return WrdsStatus(**wrds_session.status())
 
     def _name(name: str, *, allow_demo: bool = False) -> str:
         name = name.strip()

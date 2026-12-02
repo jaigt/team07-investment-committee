@@ -1,4 +1,4 @@
-function Sidebar({ conversations, currentId, busy, canNew, onNew, onOpen, onDelete, onPortfolios }) {
+function Sidebar({ conversations, currentId, busy, canNew, onNew, onOpen, onDelete, onPortfolios, onSources }) {
   return (
     <aside className="sidebar" aria-label="Conversations">
       <div className="brand">
@@ -10,6 +10,7 @@ function Sidebar({ conversations, currentId, busy, canNew, onNew, onOpen, onDele
         <Icon name="plus" />New conversation
       </button>
       <button type="button" className="nav" onClick={onPortfolios}><Icon name="folder" />Portfolios</button>
+      <button type="button" className="nav" onClick={onSources}><Icon name="database" />Data sources</button>
 
       <div className="side-scroll">
         <h3>Recent</h3>

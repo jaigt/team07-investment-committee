@@ -11,7 +11,7 @@ function App() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme);
   const [mine, setMine] = useState(loadMine);
   const [demoSaved, setDemoSaved] = useState(false);
-  const [dialog, setDialog] = useState(null);   // null, "view" or "add"
+  const [dialog, setDialog] = useState(null);   // null, "view", "add" or "sources"
   const keys = useRef({});                 // portfolio id -> the user's paper keys. In memory only: gone on reload, never saved
   const [sync, setSync] = useState(null);  // { id, at, ok, text } for the last Alpaca read
   const [holdings, setHoldings] = useState(null);
@@ -148,7 +148,8 @@ function App() {
     <div className={"shell" + (navOpen ? " nav-open" : "")}>
       <Sidebar conversations={conversations} currentId={currentId} busy={busy} canNew={turns.length > 0}
                onNew={newConversation} onOpen={openConversation} onDelete={deleteConversation}
-               onPortfolios={() => { setDialog("view"); setNavOpen(false); }} />
+               onPortfolios={() => { setDialog("view"); setNavOpen(false); }}
+               onSources={() => { setDialog("sources"); setNavOpen(false); }} />
       <div className="scrim" onClick={() => setNavOpen(false)} />
       <main className="main">
         <header className="top">
@@ -191,7 +192,8 @@ function App() {
 
         {!empty && <div className="dock"><Composer {...composer} /></div>}
       </main>
-      {dialog && (
+      {dialog === "sources" && <DataSourcesDialog onClose={() => setDialog(null)} />}
+      {dialog && dialog !== "sources" && (
         <PortfolioDialog list={portfolios} selected={portfolio} brokers={(health && health.brokers) || []} startAdding={dialog === "add"}
                          sync={sync} onUse={setPortfolio} onSaved={saved} onClose={() => setDialog(null)} />
       )}

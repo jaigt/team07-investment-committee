@@ -7,6 +7,7 @@ import pandas as pd
 import yfinance as yf
 
 from common.sqlite_log import SqliteToolLog
+from datalayer.source import price_source
 
 CACHE_DIR = os.path.join("data", "cache")
 
@@ -67,19 +68,65 @@ def unadjusted_closes(df: pd.DataFrame) -> pd.Series | None:
     return pd.Series(raw, name="Close").sort_index()
 
 
+_PERIOD = {"d": 1, "wk": 7, "mo": 31, "y": 366}
+
+
+def _period_start(period: str, last: pd.Timestamp) -> pd.Timestamp | None:
+    """First date of a Yahoo-style period ("5d", "1mo", "2y", "ytd", "max") counted back from `last`."""
+    p = period.strip().lower()
+    if p == "max":
+        return None
+    if p == "ytd":
+        return pd.Timestamp(year=last.year, month=1, day=1)
+    for unit in ("mo", "wk", "y", "d"):
+        if p.endswith(unit) and p[:-len(unit)].isdigit():
+            return last - pd.DateOffset(days=int(p[:-len(unit)]) * _PERIOD[unit])
+    return None
+
+
+def _wrds_frame(ticker: str, period: str, log) -> pd.DataFrame | None:
+    """The WRDS extract's prices in Yahoo's shape (Open, High, Low, Close, Volume), or None to use Yahoo instead.
+
+    None when the extract is missing, has no rows for the ticker, or predates the open/high/low columns the
+    technical agent needs. The WRDS loader logs its own failure; the caller then pulls from Yahoo.
+    """
+    from datalayer.wrds_extract import get_wrds_prices
+    try:
+        df = get_wrds_prices(ticker, log=log)
+    except DataUnavailable:
+        return None
+    start = _period_start(period, df.index[-1])
+    if start is not None:
+        df = df[df.index >= start]
+    if df.empty or df[["Open", "High", "Low"]].isna().all().any():
+        return None
+    return df[["Open", "High", "Low", "Close", "Volume"]]
+
+
 def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,
-               cache_dir: str = CACHE_DIR) -> pd.DataFrame:
+               cache_dir: str = CACHE_DIR, source: str | None = None) -> pd.DataFrame:
     """Return daily OHLCV. Logs raw figures (derived=False) and the period
-    return (derived=True) under the current run_id."""
+    return (derived=True) under the current run_id.
+
+    `source` is "yahoo" or "wrds"; left out, the app's current price source (datalayer.source) decides. The value
+    analyst asks for Yahoo explicitly because it needs the dividend and split columns the WRDS frame does not have."""
     log = log or SqliteToolLog()
     args = {"ticker": ticker, "period": period}
+    label = "yfinance"
 
-    try:
-        df = _download(ticker, period, cache_dir)
-    except Exception as e:
-        log.record("get_prices", args, None, source="yfinance", status="error",
-                   error=f"{type(e).__name__}: {e}")
-        raise DataUnavailable(f"Could not fetch {ticker}: {e}") from e
+    df = None
+    if (source or price_source()) == "wrds":
+        df = _wrds_frame(ticker, period, log)
+        if df is not None:
+            label = "wrds_extract"
+
+    if df is None:
+        try:
+            df = _download(ticker, period, cache_dir)
+        except Exception as e:
+            log.record("get_prices", args, None, source="yfinance", status="error",
+                       error=f"{type(e).__name__}: {e}")
+            raise DataUnavailable(f"Could not fetch {ticker}: {e}") from e
 
     if df is None or df.empty:
         log.record("get_prices", args, None, source="yfinance", status="error",
@@ -99,7 +146,7 @@ def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None
         "last_close": last,
         "period_high": float(close.max()),
         "period_low": float(close.min()),
-    }, source="yfinance", as_of_date=end_date)
+    }, source=label, as_of_date=end_date)
 
     log.record("price_return", args, {
         "ticker": ticker,
