@@ -82,7 +82,7 @@ def main():
                 rid = result.get("run_id", rid)
                 if not isinstance(result.get("answer"), str):
                     raise TypeError("Adapter must return an answer string")
-                record = {field: result[field] for field in ("answer", "numbers", "agents") if field in result}
+                record = {field: result[field] for field in ("answer", "numbers", "agents", "resolution") if field in result}
             except Exception as exc:
                 record = {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
             rows = log.for_run(rid)
