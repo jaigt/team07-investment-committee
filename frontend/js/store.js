@@ -26,4 +26,4 @@ function saveConversations(list) {
 const MINE_KEY = "committee.portfolios";
 function loadMine() { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch { return []; } }
 function rememberMine(list) { try { localStorage.setItem(MINE_KEY, JSON.stringify(list)); } catch {} }
-const newPortfolioId = () => "p-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+const newPortfolioId = () => "p-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");

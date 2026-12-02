@@ -119,7 +119,7 @@ A bad request (blank `question`, unknown `horizon`) returns 422. If the graph ra
 
 ## Portfolios
 
-A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 16 hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
+A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 32 random hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
 
 | Call | What it does |
 |---|---|
