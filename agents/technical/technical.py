@@ -262,8 +262,10 @@ def _would_change(stance: str, snap: dict, found: dict | None = None) -> str:
 
 
 def weekly(prices: pd.DataFrame) -> pd.DataFrame:
-    """Weekly bars (week ending Friday) from daily ones: last close, summed volume."""
+    """Weekly bars (week ending Friday) from daily ones: last close, highest high, lowest low, summed volume."""
     agg = {"Close": "last"}
+    if "High" in prices and "Low" in prices:
+        agg.update(High="max", Low="min")
     if "Volume" in prices:
         agg["Volume"] = "sum"
     return prices.dropna(subset=["Close"]).resample("W-FRI").agg(agg).dropna(subset=["Close"])

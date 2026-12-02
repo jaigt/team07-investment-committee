@@ -71,6 +71,42 @@ def find_pivots(close: pd.Series, threshold: float = PIVOT_THRESHOLD) -> list[di
     return pivots
 
 
+def find_pivots_hl(high: pd.Series, low: pd.Series, threshold: float = PIVOT_THRESHOLD) -> list[dict]:
+    """Swing highs and lows read from the bars' highs and lows, as a trader reads a candlestick chart.
+
+    A top is the highest high of a rise, a bottom the lowest low of a fall, and the reversal must be `threshold`
+    measured from that extreme. Same output as find_pivots, so everything downstream is unchanged."""
+    h, l = high.to_numpy(dtype=float), low.to_numpy(dtype=float)
+    pivots: list[dict] = []
+    if len(h) < 2:
+        return pivots
+
+    def add(i: int, kind: str) -> None:
+        pivots.append({"pos": i, "date": high.index[i], "price": float(h[i] if kind == "H" else l[i]), "kind": kind})
+
+    trend, hi, lo = 0, 0, 0
+    for i in range(1, len(h)):
+        if trend == 0:
+            if h[i] >= l[lo] * (1 + threshold):
+                add(lo, "L"); trend, hi = 1, i
+            elif l[i] <= h[hi] * (1 - threshold):
+                add(hi, "H"); trend, lo = -1, i
+            else:
+                hi = i if h[i] > h[hi] else hi
+                lo = i if l[i] < l[lo] else lo
+        elif trend == 1:
+            if h[i] > h[hi]:
+                hi = i
+            elif l[i] <= h[hi] * (1 - threshold):
+                add(hi, "H"); trend, lo = -1, i
+        else:
+            if l[i] < l[lo]:
+                lo = i
+            elif h[i] >= l[lo] * (1 + threshold):
+                add(lo, "L"); trend, hi = 1, i
+    return pivots
+
+
 def key_levels(pivots: list[dict], tol: float = LEVEL_TOL) -> list[dict]:
     """Resistance (clustered highs) and support (clustered lows), each touched at least twice."""
     levels = []
@@ -313,8 +349,13 @@ def _triangles(prices, close, n, pivots, min_height) -> list[dict]:
     return _latest_per_name(out)
 
 
-def detect_patterns(prices: pd.DataFrame, threshold: float = PIVOT_THRESHOLD) -> dict:
+def detect_patterns(prices: pd.DataFrame, threshold: float = PIVOT_THRESHOLD, use_hl: bool = False) -> dict:
     """{'levels': [...], 'patterns': [...]} for one ticker's OHLCV frame (only 'Close' is required).
+
+    Swings are read from closes. With use_hl=True and 'High' and 'Low' columns present they are read from highs
+    and lows instead (like a candlestick chart), with breaks still confirmed on closes. That is off by default:
+    on planted patterns in real market texture it named patterns correctly less often and gave more false alarms
+    than closes, because every threshold here was tuned on closes (evaluation/pattern_planted.py).
 
     `threshold` is the smallest reversal that counts as a swing: smaller finds shorter patterns, larger finds
     bigger ones. Bars can be days or weeks; the caller decides."""
@@ -323,7 +364,10 @@ def detect_patterns(prices: pd.DataFrame, threshold: float = PIVOT_THRESHOLD) ->
     close, n = close_s.to_numpy(dtype=float), len(close_s)
     if NOISE_MULT and n > 1:
         threshold = max(threshold, NOISE_MULT * float((abs(close[1:] / close[:-1] - 1)).mean()))
-    pivots = find_pivots(close_s, threshold)
+    if use_hl and {"High", "Low"} <= set(prices.columns) and not prices[["High", "Low"]].isna().any().any():
+        pivots = find_pivots_hl(prices["High"], prices["Low"], threshold)
+    else:
+        pivots = find_pivots(close_s, threshold)
     min_height = HEIGHT_FACTOR * threshold
     levels = key_levels(pivots)
     patterns = (_level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots, min_height)
