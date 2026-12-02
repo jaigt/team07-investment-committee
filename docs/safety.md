@@ -42,7 +42,7 @@ every decision -> guard_events table          common/guards/audit.py
 | **Human in the loop; escalation rule** `p̂ < τ ∨ irreversible ∨ over budget` | The model's own confidence is not trusted alone. We escalate (flag for a person) when every specialist is below 0.4 confidence, or the answer was held, or the run hit its tool budget. Irreversible actions do not exist (see below). The UI shows "check this one". |
 | **Approval gate / soft delete** | The one destructive action, replacing a portfolio, now keeps the previous version (last 5). `POST /portfolio/{name}/restore` undoes it. The UI should ask for confirmation before a replace; that is a front-end follow-up. |
 | **Default-deny, budgets, validation** | Per-run tool-call budget (`MAX_TOOL_CALLS_PER_RUN`, 400). 200-position cap. Share and cost bounds on uploads (`inf`, `nan`, `1e308` and negative cost basis were accepted before). Portfolio ids validated on `/ask`. Per-client rate limits, optional daily cap on model-backed answers. |
-| **Treat what the agent reads as untrusted** | Question tagged as data in both system prompts and stripped of `<`/`>` so it cannot close the tag. No third-party text reaches a model. Personal data (emails, phones, SSNs, Luhn-valid card numbers, key-shaped secrets) is replaced before the model and before the log. |
+| **Treat what the agent reads as untrusted** | Question tagged as data in all three system prompts (plan, wording and the LLM's own read of the findings) and stripped of `<`/`>` so it cannot close the tag. No third-party text reaches a model. Personal data (emails, phones, SSNs, Luhn-valid card numbers, key-shaped secrets) is replaced before the model and before the log. |
 | **Self-checks are not controls** | `GUARD_SELFCHECK=N` (off by default) re-drafts N times and compares the checkable claims, SelfCheckGPT style. It only flags for a person: a model can be confidently wrong and consistent. |
 | **Test a guardrail like an agent: pass^k** | `evaluation/red_team.py` runs 65 cases k times each and counts a case only if every run passes. Includes 20 normal questions to measure false refusals. |
 | **Audit logs; every incident becomes a test case** | `guard_events` records each block, drop, hold, rate limit. `python -m common.guards.audit export ID` turns one into a red-team case. Retention via `GUARD_RETENTION_DAYS` (default 90). |
@@ -63,6 +63,8 @@ plain draft (built by code from the findings) is tried. If that fails too, the a
 | `stance_contradicts_findings` | "bullish" when no finding and not the resolution says so | findings, resolution |
 | `unsupported_ticker` | a company nobody asked about and no tool returned | question, trace |
 | `prompt_leak` | 8+ words in a row copied from a system prompt | the prompts |
+
+The one-line reason the LLM gives for its own confidence (the "How sure is this?" card) never goes through the fact checker, so it goes through these same rules instead; a reason that breaks one is dropped and the confidence level is kept.
 | `too_long` (flag only) | more than 8 sentences | the drafting rule |
 
 Negations ("is **not** cheap") and conditionals ("would change **if** it became cheap") are not claims and pass.

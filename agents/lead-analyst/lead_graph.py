@@ -156,7 +156,18 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
         if not (config["configurable"].get("use_llm") and state["plan"] and state["checked"]):
             return {"assessment": None}
         try:
-            return {"assessment": llm_steps.assess(state["request"].question, state["checked"])}
+            read = llm_steps.assess(state["request"].question, state["checked"])
+            if read.get("reason"):      # shown to the user without the fact checker: it gets the output rules instead
+                log, req = config["configurable"]["log"], state["request"]
+                ctx = output_guard.OutputContext(
+                    question=req.question, findings=state["checked"], resolution=state.get("resolution", {}),
+                    rows=log.for_run(req.run_id), tickers=req.tickers, ticker_fn=mentioned_tickers,
+                    prompts=[llm_steps._PLAN_SYSTEM, llm_steps._DRAFT_SYSTEM, llm_steps._ASSESS_SYSTEM])
+                if output_guard.guard_answer(read["reason"], "", ctx).status != "passed":
+                    audit.record(log.db_path, "output", "dropped", "assess_reason", run_id=req.run_id,
+                                 detail=read["reason"], question=req.question)
+                    read = {**read, "reason": None}
+            return {"assessment": read}
         except Exception:   # a second opinion only: never let it touch the answer
             return {"assessment": None}
 
@@ -223,6 +234,10 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
         out = {"answer": verdict.answer, "guards": guards}
         if verdict.used_plain:
             out["draft_source"] = "plain (llm draft failed the output guard)"
+            if state.get("ownership"):      # ownership said the LLM worded it; the guard has since replaced that
+                o = state["ownership"]
+                out["ownership"] = {**o, "wording": "model",
+                                    "reason": o["reason"].rstrip(".") + "; the output guard then set the language model's wording aside."}
         return out
 
     g = StateGraph(State)
@@ -256,6 +271,7 @@ def _stopped(req: Request, answer: str, status: str, rule: str, flags: list[str]
             "checked": [], "findings": [], "dropped": [], "log": log_rows or [],
             "resolution": {"stance": "neutral", "rule": None, "show_both_sides": False, "trace": f"{status} by a guard: {rule}",
                            "lean": None, "votes": None},
+            "ownership": None, "confidence": {"llm": None, "statistical": []},
             "guards": {"status": status, "input_flags": flags, "events": [], "escalate": status == "held",
                        "reasons": reasons if status == "held" else [], "consistency": None}}
 
