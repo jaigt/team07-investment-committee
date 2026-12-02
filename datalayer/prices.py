@@ -21,7 +21,8 @@ def _download(ticker: str, period: str, cache_dir: str) -> pd.DataFrame:
         return pd.read_csv(path, index_col=0, parse_dates=True)
     df = yf.Ticker(ticker).history(period=period, auto_adjust=True)
     if df is not None and not df.empty:
-        df = df[[c for c in ("Open", "High", "Low", "Close", "Volume", "Stock Splits") if c in df.columns]].copy()
+        df = df[[c for c in ("Open", "High", "Low", "Close", "Volume", "Dividends", "Stock Splits")
+                 if c in df.columns]].copy()
         df.index = df.index.tz_localize(None).normalize()
         df.index.name = "Date"
         df.to_csv(path)
@@ -35,6 +36,35 @@ def splits_in(df: pd.DataFrame) -> list[tuple[str, float]]:
         return []
     s = df["Stock Splits"].dropna()
     return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in s[s > 0].sort_index().items()]
+
+
+def unadjusted_closes(df: pd.DataFrame) -> pd.Series | None:
+    """Closes as traded (still split-adjusted), undoing the dividend adjustment in "Close".
+
+    yfinance's auto-adjusted close multiplies every day before an ex-dividend date d by
+    1 - D / raw close the day before d, so walking back from the last day (where adjusted
+    equals raw) the raw close is recovered exactly: raw = adjusted / later factors, and on
+    the day before an ex-date raw = adjusted / later factors + D. Rows with no close keep
+    their dividend. None when the frame has no "Dividends" column (older cache files, frozen
+    snapshots), or when the day before an ex-date has no close, since the factor yfinance
+    applied cannot then be recovered; callers fall back to the adjusted close."""
+    if "Dividends" not in df.columns:
+        return None
+    df = df.sort_index()
+    divs = df["Dividends"].fillna(0.0)
+    raw, factor, pending = {}, 1.0, 0.0
+    for day in reversed(df.index):
+        adj = df.at[day, "Close"]
+        if pd.isna(adj):
+            if pending:
+                return None
+        elif pending:   # this is the trading day before an ex-date carrying `pending`
+            raw[day] = float(adj) / factor + pending
+            factor *= 1 - pending / raw[day]
+        else:
+            raw[day] = float(adj) / factor
+        pending = float(divs[day])
+    return pd.Series(raw, name="Close").sort_index()
 
 
 def get_prices(ticker: str, period: str = "1y", log: SqliteToolLog | None = None,
