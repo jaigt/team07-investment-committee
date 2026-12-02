@@ -38,9 +38,9 @@ def test_a_double_top_that_reverses_is_a_miss():
 def test_the_detector_never_sees_the_future(monkeypatch):
     seen_lengths, real = [], hr.pt.detect_patterns
 
-    def spy(prices):
+    def spy(prices, *args):
         seen_lengths.append(prices.index[-1])
-        return real(prices)
+        return real(prices, *args)
     monkeypatch.setattr(hr.pt, "detect_patterns", spy)
     df = series(DOUBLE_TOP_THEN_FALL)
     hr.scan(df, "TEST", horizon=20, step=7)
@@ -73,3 +73,25 @@ def test_cli_writes_the_table_and_events(tmp_path):
     md = (tmp_path / "out" / "pattern_hit_rate.md").read_text()
     assert "| double_top | bearish |" in md and "Tickers: TEST" in md
     assert (tmp_path / "out" / "pattern_events.csv").exists()
+
+
+def test_weekly_mode_reads_weekly_bars_with_a_wider_swing(tmp_path, monkeypatch):
+    calls = []
+    real = hr.pt.detect_patterns
+
+    def spy(prices, threshold):
+        calls.append((len(prices), threshold, (prices.index[1] - prices.index[0]).days))
+        return real(prices, threshold)
+    monkeypatch.setattr(hr.pt, "detect_patterns", spy)
+    df = series([100, 120, 108, 119.5, 104, 90, 85], days=60, warmup=1300)
+    events, base = hr.scan(df, "TEST", horizon=13, step=1, weekly=True)
+    assert calls and all(days == 7 and thr == 0.10 and n <= 260 for n, thr, days in calls)
+    assert base and set(base) <= {-1, 0, 1}
+
+
+def test_cli_weekly_writes_separate_files(tmp_path):
+    csv = tmp_path / "TEST.csv"
+    series([100, 120, 108, 119.5, 104, 90, 85], days=60, warmup=1300).to_csv(csv)
+    hr.main(["--csv", str(csv), "--weekly", "--out", str(tmp_path / "out")])
+    md = (tmp_path / "out" / "pattern_hit_rate_weekly.md").read_text()
+    assert "13-week horizon, weekly chart" in md and (tmp_path / "out" / "pattern_events_weekly.csv").exists()

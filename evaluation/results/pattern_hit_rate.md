@@ -1,8 +1,8 @@
 # Chart-pattern hit rates (20-day horizon)
 
-Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, CROX, AMD, NFLX, DIS, BA, CAT, SPY. Prices: Yahoo Finance via datalayer.get_prices, 2016-12-02 to 2026-12-01, fetched 2026-12-02. Test day every 5 trading days; detector sees two years up to that day only. Base rate: share of all 20-day windows on the same test days that went up (58.7%) or down (41.3%).
+Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, CROX, AMD, NFLX, DIS, BA, CAT, SPY. Prices: Yahoo Finance via datalayer.get_prices, 2016-12-02 to 2026-12-01, fetched 2026-12-02. Test day every 5 day(s); detector sees two years up to that point only. Base rate: share of all 20-day windows on the same test points that went up (58.7%) or down (41.3%).
 
-| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean 20d return | Beats base? |
+| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean fwd return | Beats base? |
 |---|---|---:|---:|---|---:|---:|---:|---|
 | ascending_triangle | bullish | 29 | 62.1% | 44.0% to 77.3% | 58.7% | +3.4% | +3.36% | no |
 | descending_triangle | bearish | 16 | 56.2% | 33.2% to 76.9% | 41.3% | +14.9% | +0.72% | no |

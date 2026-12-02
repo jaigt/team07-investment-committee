@@ -95,6 +95,9 @@ function Verdict({ r }) {
 const LEVEL_NAMES = {
   double_top: "Double-top neckline", double_bottom: "Double-bottom neckline",
   resistance_breakout: "Broken resistance", support_breakdown: "Broken support",
+  head_and_shoulders: "Head-and-shoulders neckline", inverse_head_and_shoulders: "Inverse head-and-shoulders neckline",
+  ascending_triangle: "Triangle top line", descending_triangle: "Triangle bottom line",
+  symmetrical_triangle: "Triangle break level",
 };
 
 // Support, resistance and confirmed-pattern levels, read from the technical analyst's logged row.
