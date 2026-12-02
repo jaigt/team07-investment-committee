@@ -272,7 +272,7 @@ class _NoLog:
         return {"id": 0}
 
 
-_TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
+_TICKER = holdings.TICKER
 CHART_DAYS = 252
 # frame -> (history to pull, bars shown, fast average, slow average, unit). The weekly frame is the one the
 # technical analyst reads for a long horizon; 10 and 40 weeks are the weekly twins of 50 and 200 days.

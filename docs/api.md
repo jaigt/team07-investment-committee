@@ -123,7 +123,7 @@ A portfolio is a name for a set of saved positions. The frontend makes up a priv
 
 | Call | What it does |
 |---|---|
-| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. 422 with the reason if the CSV is wrong. |
+| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. Tickers must look like tickers and a portfolio holds at most 200 positions. 422 with the reason if the CSV is wrong. |
 | `GET /portfolio/{name}` | The saved positions, or 404. On a live server each position also has `last_price`, `market_value`, `weight` (share of the priced total) and `gain_pct` (against `cost_basis`); a ticker with no price comes back without them. |
 | `GET /portfolio/{name}/briefings` | The briefings saved for that portfolio, newest first, up to 20. One is saved each time the market briefer answers about it. `text` is rendered from the saved snapshot. |
 | `POST /portfolio/sync` `{"name", "provider": "alpaca", "key_id"?, "secret"?}` | Reads the long positions from an Alpaca account and saves them. With `key_id` and `secret` (the caller's own **paper** keys) it uses those; without them it uses the server's own account, if it has one. 502 if the broker is unreachable or refuses the keys. |
