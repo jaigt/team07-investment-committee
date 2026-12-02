@@ -100,7 +100,7 @@ def test_prices_frame_shape_and_anchor(tmp_path):
     log = SqliteToolLog(str(tmp_path / "t.db"))
     rid = new_run()
     df = wx.get_wrds_prices("AAA", log=log, data_dir=d)
-    assert list(df.columns) == ["Close", "Price", "Volume", "Cap"]
+    assert list(df.columns) == ["Close", "Price", "Volume", "Cap", "Open", "High", "Low"]
     assert df.index.is_monotonic_increasing and df.index.name == "Date"
     assert df["Close"].iloc[-1] == pytest.approx(99.0)               # last actual price
     assert df["Close"].pct_change().dropna().tolist() == pytest.approx([0.10, -0.10])
@@ -184,3 +184,46 @@ def test_quarterly_as_of_hides_unreported_quarters(tmp_path):
     assert full["operating_cash_flow"].iloc[1:].tolist() == [10e6, 15e6, 20e6, 25e6]
     assert full["capex"].iloc[1:].tolist() == [2e6, 2e6, 3e6, 2e6]
     assert pd.isna(full["operating_cash_flow"].iloc[0])   # 2024 Q4 with no Q3 row cannot be undone
+
+
+def add_secd(d, rows, ticker="AAA"):
+    """rows: [(date, adj_price, price_raw)] -- the first is the shared day with CRSP."""
+    pd.DataFrame({"ticker": ticker, "date": [r[0] for r in rows], "adj_price": [r[1] for r in rows],
+                  "price_raw": [r[2] for r in rows], "volume": 1000.0,
+                  "adj_open": [r[1] * 0.99 for r in rows], "adj_high": [r[1] * 1.02 for r in rows],
+                  "adj_low": [r[1] * 0.97 for r in rows]}).to_csv(f"{d}/prices_comp_secd.csv", index=False)
+
+
+def test_secd_days_continue_the_crsp_series_without_a_jump(tmp_path):
+    d = make_extract(tmp_path)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    before = wx.get_wrds_prices("AAA", log=log, data_dir=d)
+    # secd lives on its own scale (here 10x): the shared day is CRSP's last day, 2026-01-06
+    add_secd(d, [("2026-01-06", 990.0, 99.0), ("2026-01-07", 1089.0, 108.9), ("2026-01-08", 1089.0, 108.9)])
+    after = wx.get_wrds_prices("AAA", log=log, data_dir=d)
+    assert list(after.index[-2:].strftime("%Y-%m-%d")) == ["2026-01-07", "2026-01-08"]
+    assert after["Close"].iloc[:len(before)].tolist() == before["Close"].tolist()
+    last = before["Close"].iloc[-1]
+    assert after["Close"].iloc[-2] == pytest.approx(last * 1.10) and after["Price"].iloc[-1] == pytest.approx(108.9)
+    assert after["Low"].iloc[-1] == pytest.approx(after["Close"].iloc[-1] * 0.97)
+
+
+def test_secd_without_the_shared_day_or_the_ticker_is_not_joined(tmp_path):
+    d = make_extract(tmp_path)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    n = len(wx.get_wrds_prices("AAA", log=log, data_dir=d))
+    add_secd(d, [("2026-01-07", 1089.0, 108.9)])                       # no 2026-01-06 row to link on
+    assert len(wx.get_wrds_prices("AAA", log=log, data_dir=d)) == n
+    add_secd(d, [("2026-01-06", 990.0, 99.0), ("2026-01-07", 1089.0, 108.9)], ticker="ZZZ")
+    assert len(wx.get_wrds_prices("AAA", log=log, data_dir=d)) == n
+
+
+def test_open_high_low_are_scaled_like_the_close_and_empty_when_the_extract_has_none(tmp_path):
+    d = make_extract(tmp_path)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    assert wx.get_wrds_prices("AAA", log=log, data_dir=d)[["Open", "High", "Low"]].isna().all().all()
+    r = pd.read_csv(f"{d}/returns.csv")
+    r["open"], r["high"], r["low"] = r["price"] * 0.98, r["price"] * 1.03, r["price"] * 0.95
+    r.to_csv(f"{d}/returns.csv", index=False)
+    out = wx.get_wrds_prices("AAA", log=log, data_dir=d)
+    assert (out["High"] / out["Close"]).round(6).eq(1.03).all() and (out["Low"] / out["Close"]).round(6).eq(0.95).all()

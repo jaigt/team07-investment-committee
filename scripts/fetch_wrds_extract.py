@@ -121,36 +121,39 @@ def add_available_date(df: pd.DataFrame, lag_days: int) -> pd.DataFrame:
 
 
 def fetch_returns(db, permnos, start: str, end: str) -> pd.DataFrame:
-    cols = present_columns(db, "crspq", "dsf_v2", ["dlyvol", "dlycap"])
+    cols = present_columns(db, "crspq", "dsf_v2", ["dlyvol", "dlycap", "dlyopen", "dlyhigh", "dlylow"])
     extra = "".join(f", {c}" for c in cols)
     ret = db.raw_sql(
         f"select permno, dlycaldt, dlyprc, dlyret, dlyretx{extra} from crspq.dsf_v2 "
         f"where permno in ({sql_ints(permnos)}) and dlycaldt >= '{sql_date(start)}' "
         f"and dlycaldt <= '{sql_date(end)}' order by permno, dlycaldt")
     ret = ret.rename(columns={"dlycaldt": "date", "dlyprc": "price", "dlyret": "ret",
-                              "dlyretx": "ret_ex_div", "dlyvol": "volume", "dlycap": "cap_usd"})
-    for c in ("volume", "cap_usd"):
+                              "dlyretx": "ret_ex_div", "dlyvol": "volume", "dlycap": "cap_usd",
+                              "dlyopen": "open", "dlyhigh": "high", "dlylow": "low"})
+    for c in ("volume", "cap_usd", "open", "high", "low"):
         if c not in ret.columns:
             ret[c] = float("nan")
     ret["price"] = ret["price"].abs()
+    for c in ("open", "high", "low"):
+        ret[c] = ret[c].abs()          # as traded, like price; the loader scales them to the adjusted close
     ret["cap_usd"] = ret["cap_usd"] * 1000      # dlycap is in USD thousands
     ret["date"] = pd.to_datetime(ret["date"]).dt.strftime("%Y-%m-%d")
-    return ret[["permno", "date", "price", "ret", "ret_ex_div", "volume", "cap_usd"]]
+    return ret[["permno", "date", "price", "ret", "ret_ex_div", "volume", "cap_usd", "open", "high", "low"]]
 
 
 def fetch_secd(db, tickers, after: str, end: str) -> pd.DataFrame:
-    """comp.secd daily prices strictly after `after`, adjusted for splits and dividends."""
-    cols = present_columns(db, "comp", "secd", ["cshtrd"])
+    """comp.secd daily prices from `after` (the last CRSP day, kept as the overlap day that links the two series), adjusted for splits and dividends."""
+    cols = present_columns(db, "comp", "secd", ["cshtrd", "prcod", "prchd", "prcld"])
     extra = "".join(f", d.{c}" for c in cols)
     raw = db.raw_sql(
         f"select s.tic as ticker, d.gvkey, d.iid, d.datadate, d.prccd, d.ajexdi, d.trfd{extra} "
         "from comp.secd d join comp.security s on d.gvkey = s.gvkey and d.iid = s.iid "
-        f"where s.tic in ({sql_strings(tickers, TICKER_RE)}) and d.datadate > '{sql_date(after)}' "
+        f"where s.tic in ({sql_strings(tickers, TICKER_RE)}) and d.datadate >= '{sql_date(after)}' "
         f"and d.datadate <= '{sql_date(end)}' and d.curcdd = 'USD' and d.prccd > 0 "
         "order by s.tic, d.datadate")
     if raw.empty:
         return pd.DataFrame(columns=["ticker", "gvkey", "iid", "date", "price_raw",
-                                     "adj_price", "adj_basis", "volume", "source"])
+                                     "adj_price", "adj_basis", "volume", "adj_open", "adj_high", "adj_low", "source"])
     # one security per ticker: the issue with the most rows
     counts = raw.groupby(["ticker", "gvkey", "iid"]).size().rename("n").reset_index()
     for t, grp in counts.groupby("ticker"):
@@ -158,8 +161,9 @@ def fetch_secd(db, tickers, after: str, end: str) -> pd.DataFrame:
             print(f"WARNING: {t} has several comp.secd securities; using the one with most rows")
     keep = counts.sort_values(["ticker", "n"], ascending=[True, False]).groupby("ticker").head(1)
     raw = raw.merge(keep[["ticker", "gvkey", "iid"]], on=["ticker", "gvkey", "iid"])
-    if "cshtrd" not in raw.columns:
-        raw["cshtrd"] = float("nan")
+    for c in ("cshtrd", "prcod", "prchd", "prcld"):
+        if c not in raw.columns:
+            raw[c] = float("nan")
 
     out = []
     for _, g in raw.groupby("ticker"):
@@ -170,12 +174,15 @@ def fetch_secd(db, tickers, after: str, end: str) -> pd.DataFrame:
         adj = g["prccd"] / g["ajexdi"] * (g["trfd"] if total else 1)
         g["adj_price"] = adj.where(valid)
         g["adj_basis"] = "total_return" if total else "price_only"
+        factor = (g["ajexdi"].rdiv(1.0) * (g["trfd"] if total else 1)).where(valid)
+        for raw_col, name in (("prcod", "adj_open"), ("prchd", "adj_high"), ("prcld", "adj_low")):
+            g[name] = g[raw_col] * factor
         out.append(g)
     df = pd.concat(out).rename(columns={"datadate": "date", "prccd": "price_raw", "cshtrd": "volume"})
     df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
     df["source"] = "comp.secd"
     return df[["ticker", "gvkey", "iid", "date", "price_raw", "adj_price", "adj_basis",
-               "volume", "source"]]
+               "volume", "adj_open", "adj_high", "adj_low", "source"]]
 
 
 def fetch_fundamentals(db, gvkeys, start: str):
@@ -289,6 +296,7 @@ def extract(db, tickers: list[str], start: str, end: str, out_dir: str = OUT_DIR
         "secd": None if secd is None else {
             "n_rows": int(len(secd)),
             "first_date": secd["date"].min() if len(secd) else None,
+            "overlap_date": crsp_last,     # first row: the last CRSP day, used to chain this series onto CRSP
             "last_date": secd["date"].max() if len(secd) else None,
             "adjustment": "prccd / ajexdi * trfd (price-only when a ticker has no trfd)",
             "file": "prices_comp_secd.csv",

@@ -112,7 +112,7 @@ def test_secd_off_by_default_and_labelled_when_on(tmp_path):
     out, db, m = run(tmp_path, with_secd=True)
     s = pd.read_csv(f"{out}/prices_comp_secd.csv")
     assert set(s["source"]) == {"comp.secd"}
-    assert "d.datadate > '2026-01-05'" in next(q for q in db.sql if "comp.secd" in q and "select s.tic" in q)
+    assert "d.datadate >= '2026-01-05'" in next(q for q in db.sql if "comp.secd" in q and "select s.tic" in q)
     a = s[s["ticker"] == "AAA"]
     assert list(a["adj_price"]) == pytest.approx([20 / 2 * 1.0, 22 / 2 * 1.1])
     assert set(a["adj_basis"]) == {"total_return"}

@@ -1,6 +1,7 @@
 """Loaders for the saved WRDS extract (data/wrds/). Agents never query WRDS directly.
 
 WRDS is a validation and backtest source, not a live one: live answers use Yahoo and EDGAR.
+get_wrds_prices continues CRSP with the comp.secd days saved after it (see _chain_secd).
 Build the extract with scripts/fetch_wrds_extract.py. Every loader reads the dates it needs
 from manifest.json, never from today's date. Fundamentals carry an available_date (the report
 date, or the fiscal period end plus a filing lag) and the loaders can cut at as_of=.
@@ -138,6 +139,11 @@ def get_wrds_prices(ticker: str, start: str | None = None, end: str | None = Non
         "Cap": df["cap_usd"] if "cap_usd" in df else float("nan"),
     }).dropna(subset=["Close"])
     out.index.name = "Date"
+    factor = out["Close"] / out["Price"]        # adjusted close over the price as traded: puts open, high and low on the same basis
+    for name, col in (("Open", "open"), ("High", "high"), ("Low", "low")):
+        out[name] = df[col].abs().reindex(out.index) * factor if col in df else float("nan")
+    crsp_last = out.index[-1]
+    out, n_secd = _chain_secd(out, ticker, data_dir)
     if start:
         out = out[out.index >= pd.Timestamp(start)]
     if end:
@@ -155,8 +161,44 @@ def get_wrds_prices(ticker: str, start: str | None = None, end: str | None = Non
         "days_without_return": n_flat,
         "extract_date": manifest["extract_date"],
         "source_table": manifest.get("returns_table", "crsp.dsf_v2"),
+        "crsp_last_date": crsp_last.strftime("%Y-%m-%d"),
+        "secd_days_added": n_secd,
     }, source=SOURCE, as_of_date=last)
     return out
+
+
+def _chain_secd(out: pd.DataFrame, ticker: str, data_dir: str) -> tuple[pd.DataFrame, int]:
+    """Append the Compustat daily prices that come after CRSP's last day, scaled onto the CRSP close.
+
+    CRSP's daily file ends before the extract does; the extractor saves the later days from comp.secd in a separate
+    file, starting with CRSP's last day. That shared day links the two: the secd series is multiplied by
+    (CRSP close / secd close) on it, so there is no jump at the join. Without the file, the ticker's rows, or the
+    shared day, nothing is appended (the series simply ends where CRSP does). Cap stays empty on the added days.
+    """
+    path = os.path.join(data_dir, "prices_comp_secd.csv")
+    if not os.path.exists(path):
+        return out, 0
+    secd = pd.read_csv(path, parse_dates=["date"])
+    secd = secd[secd["ticker"].astype(str).str.upper() == ticker.upper()].dropna(subset=["adj_price"])
+    secd = secd.drop_duplicates("date", keep="last").set_index("date").sort_index()
+    last = out.index[-1]
+    if last not in secd.index or secd.loc[last, "adj_price"] <= 0:
+        return out, 0
+    scale = float(out.loc[last, "Close"] / secd.loc[last, "adj_price"])
+    new = secd[secd.index > last]
+    if new.empty:
+        return out, 0
+    added = pd.DataFrame({
+        "Close": new["adj_price"] * scale,
+        "Price": new["price_raw"],
+        "Volume": new["volume"] if "volume" in new else float("nan"),
+        "Cap": float("nan"),
+        "Open": new["adj_open"] * scale if "adj_open" in new else float("nan"),
+        "High": new["adj_high"] * scale if "adj_high" in new else float("nan"),
+        "Low": new["adj_low"] * scale if "adj_low" in new else float("nan"),
+    }, index=new.index)
+    added.index.name = "Date"
+    return pd.concat([out, added]), int(len(added))
 
 
 def _cut(df: pd.DataFrame, as_of: str | None) -> pd.DataFrame:
