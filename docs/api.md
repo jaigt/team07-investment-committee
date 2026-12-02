@@ -109,7 +109,7 @@ Mock mode needs no import. There, the example above returns (one of the two `tra
 }
 ```
 
-`plan` is in the order the router chose the specialists. `findings` is sorted by agent name.
+`plan` is in the order the router chose the specialists. `plan_source` is `keyword`, `llm`, or `llm (no specialist matched)` when the LLM planned the question and named no specialist; a failed LLM call appends `(llm failed: ErrorType)`. `findings` is sorted by agent name.
 
 Each finding's `evidence` lists the ids of the `trace` rows its numbers came from, which is the link the visible tool trace needs.
 

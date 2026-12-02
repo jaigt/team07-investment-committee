@@ -64,13 +64,51 @@ def _sec_json(url: str, cache_name: str, cache_dir: str = CACHE_DIR) -> dict:
     return data
 
 
-def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+def get_company(ticker: str, cache_dir: str = CACHE_DIR) -> dict:
+    """{"cik": zero-padded CIK, "title": the SEC's name for the filer}."""
     data = _sec_json(TICKERS_URL, "sec_tickers", cache_dir)
     t = ticker.upper().replace(".", "-")
     for row in data.values():
         if row["ticker"].upper() == t:
-            return f"{int(row['cik_str']):010d}"
+            return {"cik": f"{int(row['cik_str']):010d}", "title": row.get("title", "")}
     raise DataUnavailable(f"Ticker {ticker} not found in the SEC ticker list (not an SEC filer?)")
+
+
+def get_cik(ticker: str, cache_dir: str = CACHE_DIR) -> str:
+    return get_company(ticker, cache_dir)["cik"]
+
+
+def get_sic(cik: str, cache_dir: str = CACHE_DIR) -> int | None:
+    """The filer's SIC industry code from its submissions JSON (the file get_filings reads).
+    None when it cannot be read or is blank; callers treat that as "not known"."""
+    try:
+        sub = _sec_json(SUBMISSIONS_URL.format(cik=cik), f"sec_submissions_{cik}", cache_dir)
+        return int(sub["sic"]) if str(sub.get("sic") or "").isdigit() else None
+    except Exception:
+        return None
+
+
+def is_financial_sic(sic: int | None) -> bool:
+    """SIC 6000-6799: banks, credit, brokers, insurers, real estate and holding companies."""
+    return sic is not None and 6000 <= sic <= 6799
+
+
+def with_predecessor(facts: dict, cik: str, cache_dir: str = CACHE_DIR) -> dict:
+    """facts with the predecessor filer's facts added, for a CIK in ANNUAL_PREDECESSORS. The new
+    registrant has only its own 10-Qs, so annual figures and the fiscal-year leg of a trailing
+    twelve months come from the old CIK. Raises what _sec_json raises."""
+    old = ANNUAL_PREDECESSORS.get(cik)
+    if not old:
+        return facts
+    merged = {ns: {tag: {**body, "units": {u: list(es) for u, es in body.get("units", {}).items()}}
+                   for tag, body in tags.items()}
+              for ns, tags in facts.get("facts", {}).items()}
+    for ns, tags in _sec_json(FACTS_URL.format(cik=old), f"sec_facts_{old}", cache_dir).get("facts", {}).items():
+        for tag, body in tags.items():
+            units = merged.setdefault(ns, {}).setdefault(tag, {"units": {}}).setdefault("units", {})
+            for unit, entries in body.get("units", {}).items():
+                units[unit] = list(entries) + units.get(unit, [])
+    return {**facts, "facts": merged}
 
 
 def _failer(log: SqliteToolLog, tool: str, args: dict):
@@ -127,14 +165,22 @@ def _annual(gaap: dict, tags: list[str], unit: str, flow: bool):
     return tag, {k: v[1] for k, v in best.items()}
 
 
-def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool):
-    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}."""
+def filing_rank(e: dict) -> tuple[str, bool]:
+    """Which of two facts for the same period wins: the later filing, and on the same day the
+    amendment (10-K/A, 10-Q/A). Callers let a full tie go to the later fact in the list, so
+    every reader of companyfacts picks the same figure."""
+    return e.get("filed", ""), str(e.get("form", "")).endswith("/A")
+
+
+def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool, forms: tuple[str, ...] = ("10-K",)):
+    """Like _annual, but each value comes with the date it was filed: {period_end: (filed, value)}.
+    forms: the annual report forms to read (foreign filers use 20-F or 40-F)."""
     best_tag, best = None, {}
     for tag in tags:
         entries = gaap.get(tag, {}).get("units", {}).get(unit, [])
-        series = {}
+        series, ranks = {}, {}
         for e in entries:
-            if not str(e.get("form", "")).startswith("10-K") or not e.get("end"):
+            if not str(e.get("form", "")).startswith(forms) or not e.get("end"):
                 continue
             if flow:
                 if not e.get("start"):
@@ -144,9 +190,8 @@ def _annual_filed(gaap: dict, tags: list[str], unit: str, flow: bool):
                     continue
             elif e.get("start"):
                 continue
-            prev = series.get(e["end"])
-            if prev is None or e.get("filed", "") >= prev[0]:   # latest filing wins (restatements)
-                series[e["end"]] = (e.get("filed", ""), float(e["val"]))
+            if e["end"] not in ranks or filing_rank(e) >= ranks[e["end"]]:   # latest filing wins (restatements)
+                series[e["end"]], ranks[e["end"]] = (e.get("filed", ""), float(e["val"])), filing_rank(e)
         if series and (not best or max(series) > max(best)):
             best_tag, best = tag, series
     return best_tag, best
