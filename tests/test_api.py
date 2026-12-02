@@ -206,3 +206,57 @@ def test_clarify_asks_for_a_time_frame_only_on_a_buy_sell_hold_question_without_
     body = client.post("/clarify", json={"question": question}).json()
     assert body["needs_horizon"] is asks
     assert [o["value"] for o in body["options"]] == (["short", "medium", "long"] if asks else [])
+
+
+def test_weekly_chart_uses_week_ending_bars_and_week_averages(live_client, monkeypatch):
+    import pandas as pd
+    def fake_prices(ticker, period, log=None):
+        assert period == "5y"
+        idx = pd.bdate_range("2021-01-04", periods=1300)
+        return pd.DataFrame({"Close": [100.0 + i * 0.1 for i in range(1300)]}, index=idx)
+    monkeypatch.setattr(api.prices, "get_prices", fake_prices)
+    d = live_client.get("/chart/AAPL", params={"frame": "weekly"}).json()
+    assert (d["frame"], d["fast_label"], d["slow_label"]) == ("weekly", "10-week", "40-week")
+    assert len(d["dates"]) == len(d["close"]) == 260
+    assert all(pd.Timestamp(day).day_of_week == 4 for day in d["dates"])   # every bar is a week ending Friday
+    assert d["sma_200"][-1] == pytest.approx(sum(d["close"][-40:]) / 40, abs=0.02)
+    assert live_client.get("/chart/AAPL", params={"frame": "monthly"}).status_code == 422
+
+
+# --- portfolios -------------------------------------------------------------
+
+def test_upload_then_list_and_read_a_portfolio(client):
+    assert client.get("/portfolios").json() == []
+    r = client.post("/portfolios", json={"name": "mine", "csv": "ticker,shares,cost_basis\naapl,10,150\nVTI,5,\n"})
+    assert r.status_code == 200
+    assert r.json() == {"name": "mine", "holdings": [{"ticker": "AAPL", "shares": 10.0, "cost_basis": 150.0},
+                                                     {"ticker": "VTI", "shares": 5.0, "cost_basis": None}]}
+    assert client.get("/portfolios").json() == [{"name": "mine", "positions": 2}]
+    assert client.get("/portfolios/mine").json() == r.json()
+    client.post("/portfolios", json={"name": "mine", "csv": "ticker,shares\nMSFT,1"})   # same name replaces
+    assert [h["ticker"] for h in client.get("/portfolios/mine").json()["holdings"]] == ["MSFT"]
+
+
+@pytest.mark.parametrize("body, said", [
+    ({"name": "mine", "csv": "symbol,qty\nAAPL,1"}, "ticker, shares"),
+    ({"name": "mine", "csv": "ticker,shares\nAAPL,-3"}, "row 2"),
+    ({"name": "../etc", "csv": "ticker,shares\nAAPL,1"}, ""),
+    ({"name": "mine", "csv": ""}, ""),
+])
+def test_a_bad_upload_is_rejected_and_saves_nothing(client, body, said):
+    r = client.post("/portfolios", json=body)
+    assert r.status_code == 422 and said in r.text
+    assert client.get("/portfolios").json() == []
+
+
+def test_an_unknown_portfolio_is_a_404(client):
+    assert client.get("/portfolios/nobody").status_code == 404
+
+
+def test_briefings_are_listed_newest_first(client):
+    assert client.get("/portfolios/demo/briefings").json() == []
+    for _ in range(2):
+        client.post("/ask", json={"question": "What happened in my holdings this week?", "portfolio": "demo"})
+    found = client.get("/portfolios/demo/briefings").json()
+    assert len(found) == 2 and found[0]["id"] > found[1]["id"]
+    assert found[0]["text"].startswith(f"Your portfolio is worth ${found[0]['portfolio_value']:,.2f}.")

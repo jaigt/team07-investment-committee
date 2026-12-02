@@ -1,0 +1,113 @@
+/* Black sidebar, lime accent, and a main panel that is light or dark (js/theme.js sets data-theme on <html>). */
+:root {
+  color-scheme: light;
+  --shell: #0e0e0e;
+  --panel: #f4f4f2;
+  --surface: #ffffff;
+  --surface-2: #f1f1ee;
+  --surface-3: #e5e5e1;
+  --text: #111111;
+  --muted: #6e6e69;
+  --faint: #a8a8a3;
+  --border: #e6e6e2;
+  --border-strong: #d3d3ce;
+  --accent: #c8f51e;
+  --accent-ink: #111111;
+  --accent-text: #4a7a06;      /* lime is unreadable as text on white, so text uses this */
+  --strong: #111111;           /* send button, focus rings, confidence bars */
+  --strong-ink: #ffffff;
+  --bubble: #111111;
+  --bubble-ink: #ffffff;
+  --bull: #2f7d12;
+  --bull-bg: #e7f7c6;
+  --bear: #c5352a;
+  --bear-bg: #fde8e5;
+  --neutral: #55554f;
+  --neutral-bg: #ebebe8;
+  --warn: #8f6200;
+  --warn-bg: #fff3cc;
+  --code-bg: #f0f0ed;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .05);
+  --line-close: #111111;
+  --line-50: #3b6cf6;
+  --line-200: #e07a00;
+  --fill-top: .55;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --panel: #171717;
+  --surface: #1f1f1f;
+  --surface-2: #282828;
+  --surface-3: #353535;
+  --text: #f3f3f0;
+  --muted: #9b9b96;
+  --faint: #62625e;
+  --border: #2c2c2c;
+  --border-strong: #3d3d3d;
+  --accent-text: #c8f51e;
+  --strong: #c8f51e;
+  --strong-ink: #111111;
+  --bubble: #353535;
+  --bubble-ink: #f3f3f0;
+  --bull: #c8f51e;
+  --bull-bg: #28320b;
+  --bear: #ff6f65;
+  --bear-bg: #3a1613;
+  --neutral: #b7b7b2;
+  --neutral-bg: #2b2b2b;
+  --warn: #f4c64e;
+  --warn-bg: #33290c;
+  --code-bg: #262626;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px rgba(0, 0, 0, .3);
+  --line-close: #c8f51e;
+  --line-50: #7aa2ff;
+  --line-200: #ffb347;
+  --fill-top: .22;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; color: var(--text); background: var(--shell);
+  font: 14.5px/1.55 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--strong); outline-offset: 2px; }
+.icon { flex: none; display: block; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; background: var(--neutral-bg); color: var(--neutral); white-space: nowrap;
+}
+.pill.bullish { background: var(--bull-bg); color: var(--bull); }
+.pill.bearish { background: var(--bear-bg); color: var(--bear); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+
+.avatar {
+  flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center;
+  font-size: 12px; font-weight: 800; color: var(--accent-ink); background: var(--accent);
+}
+.avatar.sm { width: 20px; height: 20px; border-radius: 7px; }
+.avatar.lg { width: 44px; height: 44px; border-radius: 14px; }
+
+.spinner {
+  width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--strong);
+  animation: spin .8s linear infinite; display: inline-block; vertical-align: -3px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.up { color: var(--bull); }
+.down { color: var(--bear); }
+
+/* figures and tables, shared by the answer cards and the portfolios dialog */
+table.data { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+table.data th, table.data td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
+table.data th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+table.data .n { text-align: right; }
+table.data td:first-child, table.data th:first-child { padding-left: 0; }
+table.data td:last-child, table.data th:last-child { padding-right: 0; }
+table.data td .pill { margin-left: 8px; }

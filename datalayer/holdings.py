@@ -87,3 +87,11 @@ def get_holdings(portfolio: str = "default",
             "SELECT ticker, shares, cost_basis FROM holdings "
             "WHERE portfolio = ? ORDER BY ticker", (portfolio,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def list_portfolios(log: SqliteToolLog | None = None) -> list[dict]:
+    """Every saved portfolio with its number of positions, by name."""
+    log = log or SqliteToolLog()
+    with sqlite3.connect(log.db_path) as conn:
+        rows = conn.execute("SELECT portfolio, COUNT(*) FROM holdings GROUP BY portfolio ORDER BY portfolio").fetchall()
+    return [{"name": name, "positions": n} for name, n in rows]
