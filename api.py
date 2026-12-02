@@ -190,6 +190,10 @@ class Position(BaseModel):
     ticker: str
     shares: float
     cost_basis: float | None = None
+    last_price: float | None = Field(None, description="Latest close, when live prices are available.")
+    market_value: float | None = Field(None, description="shares times last_price.")
+    weight: float | None = Field(None, description="Share of the priced portfolio's value, 0 to 1.")
+    gain_pct: float | None = Field(None, description="Gain or loss against cost_basis, as a fraction (0.1 is +10%).")
 
 
 class PortfolioOut(BaseModel):
@@ -290,8 +294,22 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             raise HTTPException(422, "Portfolio names are 3 to 40 letters, digits, - or _, and cannot be demo or default.")
         return name
 
-    def _saved(name: str, rows: list[dict]) -> PortfolioOut:
-        return PortfolioOut(portfolio=name, positions=[Position.model_validate(r) for r in rows])
+    def _saved(name: str, rows: list[dict], priced: bool = False) -> PortfolioOut:
+        out = [Position.model_validate(r) for r in rows]
+        if priced and not mock:
+            for p in out:       # a ticker with no price just shows without one
+                try:
+                    p.last_price = round(float(prices.get_prices(p.ticker, "1mo", log=_NoLog())["Close"].dropna().iloc[-1]), 2)
+                except Exception:
+                    continue
+                p.market_value = round(p.shares * p.last_price, 2)
+                if p.cost_basis:
+                    p.gain_pct = round(p.last_price / p.cost_basis - 1, 4)
+            total = sum(p.market_value or 0 for p in out)
+            for p in out:
+                if p.market_value is not None and total:
+                    p.weight = round(p.market_value / total, 4)
+        return PortfolioOut(portfolio=name, positions=out)
 
     @app.post("/portfolio", summary="Save a portfolio from CSV text",
               responses={422: {"model": Error, "description": "A bad name, or a CSV that could not be read."}})
@@ -308,7 +326,7 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         rows = holdings.get_holdings(_name(name, allow_demo=True), log)
         if not rows:
             raise HTTPException(404, "No holdings are saved under this name.")
-        return _saved(name.strip(), rows)
+        return _saved(name.strip(), rows, priced=True)
 
     @app.post("/portfolio/sync", summary="Fill a portfolio from a connected broker (read-only)",
               responses={422: {"model": Error, "description": "A bad name."},

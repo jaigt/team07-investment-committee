@@ -565,6 +565,45 @@ function PortfolioPanel({ brokers, onSaved, onClose }) {
   );
 }
 
+const usd = (v) => (v == null ? "–" : v.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+const pctOf = (v, signed) => (v == null ? "–" : `${signed && v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%`);
+
+// The saved positions of the selected portfolio, with live price, value and weight when the server has prices.
+function PortfolioCard({ data, label, sync }) {
+  const rows = [...data.positions].sort((a, b) => (b.market_value || 0) - (a.market_value || 0));
+  const total = rows.reduce((t, p) => t + (p.market_value || 0), 0);
+  const priced = rows.some((p) => p.market_value != null);
+  return (
+    <details className="card pcard" open>
+      <summary>
+        <span className="ptitle">{label || data.portfolio}</span>
+        <span className="pmeta">{rows.length} {rows.length === 1 ? "position" : "positions"}{priced && <> · <b>{usd(total)}</b></>}</span>
+        {sync && sync.ok && <span className="pmeta">synced {sync.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
+      </summary>
+      <div className="table-wrap">
+        <table className="ptable">
+          <thead><tr><th>Holding</th><th>Shares</th><th>Price</th><th>Value</th><th>Weight</th><th>Gain</th></tr></thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.ticker}>
+                <td><TickerChip t={p.ticker} /></td>
+                <td className="num">{p.shares}</td>
+                <td className="num">{usd(p.last_price)}</td>
+                <td className="num">{usd(p.market_value)}</td>
+                <td className="num">
+                  {p.weight != null ? <span className="wt"><i style={{ width: `${Math.max(2, Math.round(p.weight * 70))}px` }} />{pctOf(p.weight)}</span> : "–"}
+                </td>
+                <td className={"num " + (p.gain_pct > 0 ? "up" : p.gain_pct < 0 ? "down" : "")}>{pctOf(p.gain_pct, true)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!priced && <div className="chart-note">Live prices are not available from this server, so only shares are shown.</div>}
+    </details>
+  );
+}
+
 function App() {
   const [turns, setTurns] = useState([]);
   const [text, setText] = useState("");
@@ -575,12 +614,23 @@ function App() {
   const [adding, setAdding] = useState(false);
   const keys = useRef({});                 // portfolio id -> the user's paper keys. In memory only: gone on reload, never saved
   const [sync, setSync] = useState(null);  // { id, at, ok, text } for the selected portfolio
+  const [holdings, setHoldings] = useState(null);
   const bottom = useRef(null);
   const busy = turns.some((t) => t.status === "loading");
 
   useEffect(() => {
     fetch(`${API}/health`).then((r) => r.json()).then(setHealth).catch(() => setHealth(false));
   }, []);
+  // Load the selected portfolio's positions, and again whenever a sync changes them.
+  useEffect(() => {
+    if (!portfolio) { setHoldings(null); return undefined; }
+    let live = true;
+    fetch(`${API}/portfolio/${encodeURIComponent(portfolio)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => live && setHoldings(d))
+      .catch(() => live && setHoldings(null));
+    return () => { live = false; };
+  }, [portfolio, sync && sync.at]);
   useEffect(() => { bottom.current && bottom.current.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
   function saved(p, k) {
@@ -659,6 +709,9 @@ function App() {
         </div>
         <span className={"pill " + mode[1]} title={API}><span className="dot" />{mode[0]}</span>
       </header>
+
+      {holdings && <PortfolioCard data={holdings} sync={sync && sync.id === portfolio ? sync : null}
+                                  label={(mine.find((m) => m.id === portfolio) || {}).label || (portfolio === "demo" ? "Demo portfolio" : null)} />}
 
       {turns.length === 0 && (
         <div className="hero">

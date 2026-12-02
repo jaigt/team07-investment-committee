@@ -19,8 +19,7 @@ def client(tmp_path, monkeypatch):
 def test_a_csv_is_saved_and_read_back(client):
     r = client.post("/portfolio", json={"name": "p-abc123", "csv": CSV})
     assert r.status_code == 200
-    assert r.json()["positions"] == [{"ticker": "AAPL", "shares": 10.0, "cost_basis": 150.0},
-                                     {"ticker": "MSFT", "shares": 5.0, "cost_basis": None}]
+    assert [(p["ticker"], p["shares"], p["cost_basis"]) for p in r.json()["positions"]] == [("AAPL", 10.0, 150.0), ("MSFT", 5.0, None)]
     assert client.get("/portfolio/p-abc123").json()["positions"][1]["ticker"] == "MSFT"
 
 
@@ -113,3 +112,27 @@ def test_a_bad_request_does_not_echo_pasted_keys(client):
 def test_one_key_without_the_other_is_refused(client):
     r = client.post("/portfolio/sync", json={"name": "p-abc123", "provider": "alpaca", "key_id": KEY})
     assert r.status_code == 502 and "both" in r.json()["detail"] and KEY not in r.text
+
+
+def test_reading_a_portfolio_on_a_live_server_adds_prices_value_weight_and_gain(tmp_path, monkeypatch):
+    import pandas as pd
+    monkeypatch.setenv("BRIEFER_DATA", "mock")
+    live = TestClient(api.create_app(mock=False, log=SqliteToolLog(str(tmp_path / "live.db"))))
+    live.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares,cost_basis\nAAPL,10,100\nKO,10,\n"})
+    fake = {"AAPL": 150.0, "KO": 50.0}
+    monkeypatch.setattr(api.prices, "get_prices",
+                        lambda t, period, log=None: pd.DataFrame({"Close": [fake[t] - 1, fake[t]]}))
+    got = {p["ticker"]: p for p in live.get("/portfolio/p-abc123").json()["positions"]}
+    assert got["AAPL"]["last_price"] == 150.0 and got["AAPL"]["market_value"] == 1500.0
+    assert got["AAPL"]["gain_pct"] == 0.5 and got["KO"]["gain_pct"] is None
+    assert abs(got["AAPL"]["weight"] - 0.75) < 1e-9 and abs(got["KO"]["weight"] - 0.25) < 1e-9
+
+
+def test_a_ticker_without_a_price_still_shows(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRIEFER_DATA", "mock")
+    live = TestClient(api.create_app(mock=False, log=SqliteToolLog(str(tmp_path / "live.db"))))
+    live.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares\nZZZZ,3\n"})
+    def boom(*a, **k): raise api.prices.DataUnavailable("no")
+    monkeypatch.setattr(api.prices, "get_prices", boom)
+    p = live.get("/portfolio/p-abc123").json()["positions"][0]
+    assert p["ticker"] == "ZZZZ" and p["last_price"] is None and p["weight"] is None
