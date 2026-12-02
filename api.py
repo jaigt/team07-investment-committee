@@ -178,6 +178,37 @@ class ChartData(BaseModel):
     source: str
 
 
+class ClarifyRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+class HorizonOption(BaseModel):
+    value: Horizon
+    label: str
+
+
+class Clarify(BaseModel):
+    """Whether the committee should ask the user for a time frame before it answers."""
+    needs_horizon: bool
+    prompt: str = Field(description="What to ask the user. Empty when `needs_horizon` is false.")
+    options: list[HorizonOption] = Field(description="The answers to offer. Empty when `needs_horizon` is false.")
+
+
+_DECISION = re.compile(r"\b(should i|buy|sell|hold|invest(?:ing)?|get into|add to|worth (?:buying|owning)|"
+                       r"good (?:buy|investment))\b", re.I)
+HORIZON_PROMPT = "Over what time frame are you thinking? It changes which chart the analysts read."
+HORIZON_OPTIONS = [HorizonOption(value="short", label="Short: days to weeks"),
+                   HorizonOption(value="medium", label="Medium: weeks to months"),
+                   HorizonOption(value="long", label="Long: a year or more")]
+
+
+def needs_horizon(question: str) -> bool:
+    """A buy, sell or hold question about a named stock that gives no time frame. Other questions
+    (risk, valuation, what happened) do not depend on one, so they are never held up."""
+    return (bool(_DECISION.search(question)) and bool(lead_graph.extract_tickers(question))
+            and lead_graph.infer_horizon(question) is None)
+
+
 class _NoLog:
     """get_prices logs every pull; chart data is not evidence, so its pull goes nowhere."""
     def record(self, *args, **kwargs) -> dict:
@@ -211,6 +242,12 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
         return Health(status="ok", mock=mock, llm=llm.available() and not mock)
+
+    @app.post("/clarify", summary="Should the user be asked for a time frame first?")
+    def clarify(body: ClarifyRequest) -> Clarify:
+        if needs_horizon(body.question):
+            return Clarify(needs_horizon=True, prompt=HORIZON_PROMPT, options=HORIZON_OPTIONS)
+        return Clarify(needs_horizon=False, prompt="", options=[])
 
     @app.post("/ask", summary="Ask the committee one question",
               responses={500: {"model": Error, "description": "The graph raised. Only the error type is returned; "

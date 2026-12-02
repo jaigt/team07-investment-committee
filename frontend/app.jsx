@@ -278,7 +278,7 @@ function TraceTable({ rows, highlight, open, setOpen }) {
   );
 }
 
-function Turn({ turn }) {
+function Turn({ turn, onPick }) {
   const [highlight, setHighlight] = useState(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const r = turn.data;
@@ -288,6 +288,17 @@ function Turn({ turn }) {
   return (
     <div className="turn">
       <div className="q">{turn.question}{asked && <small>{asked}</small>}</div>
+      {turn.status === "asking" && (
+        <div className="card ask" role="group" aria-label="Choose a time frame">
+          <p>{turn.prompt}</p>
+          <div className="choices">
+            {turn.options.map((o) => (
+              <button type="button" key={o.value} className="choice" onClick={() => onPick(turn, o.value)}>{o.label}</button>
+            ))}
+            <button type="button" className="choice plain" onClick={() => onPick(turn, "")}>No preference</button>
+          </div>
+        </div>
+      )}
       {turn.status === "loading" && (
         <div className="card loading"><span className="spinner" />The committee is working on it…</div>
       )}
@@ -360,6 +371,18 @@ function App() {
   }, []);
   useEffect(() => { bottom.current && bottom.current.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
+  async function run(id, question, h, p) {
+    setTurns((t) => t.map((x) => (x.id === id ? { ...x, horizon: h, status: "loading", options: undefined } : x)));
+    const body = { question, ...(h && { horizon: h }), ...(p && { portfolio: p }) };
+    try {
+      const data = await askCommittee(body);
+      setTurns((t) => t.map((x) => (x.id === id ? { ...x, status: "done", data } : x)));
+    } catch (e) {
+      setTurns((t) => t.map((x) => (x.id === id ? { ...x, status: "error", error: e.message } : x)));
+    }
+  }
+
+  // A buy / sell / hold question with no time frame gets one question back first, like a trader would ask.
   async function send(q, opts) {
     const question = (q ?? text).trim();
     if (!question || busy) return;
@@ -368,13 +391,19 @@ function App() {
     const id = Date.now();
     setTurns((t) => [...t, { id, question, horizon: h, portfolio: p, status: "loading" }]);
     setText("");
-    const body = { question, ...(h && { horizon: h }), ...(p && { portfolio: p }) };
-    try {
-      const data = await askCommittee(body);
-      setTurns((t) => t.map((x) => (x.id === id ? { ...x, status: "done", data } : x)));
-    } catch (e) {
-      setTurns((t) => t.map((x) => (x.id === id ? { ...x, status: "error", error: e.message } : x)));
+    if (!h) {
+      try {
+        const res = await fetch(`${API}/clarify`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }),
+        });
+        const c = res.ok ? await res.json() : null;
+        if (c && c.needs_horizon) {
+          setTurns((t) => t.map((x) => (x.id === id ? { ...x, status: "asking", prompt: c.prompt, options: c.options } : x)));
+          return;
+        }
+      } catch {}   // if the check fails, just answer
     }
+    run(id, question, h, p);
   }
 
   const mode = health === null ? ["checking…", ""] : health === false ? ["API offline", "bearish"]
@@ -412,7 +441,7 @@ function App() {
         </div>
       )}
 
-      {turns.map((t) => <Turn key={t.id} turn={t} />)}
+      {turns.map((t) => <Turn key={t.id} turn={t} onPick={(turn, h) => run(turn.id, turn.question, h, turn.portfolio)} />)}
       <div ref={bottom} />
 
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>

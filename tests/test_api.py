@@ -190,3 +190,19 @@ def test_chart_for_an_unknown_ticker_is_a_404(live_client, monkeypatch):
 
 def test_chart_rejects_text_that_is_not_a_ticker(live_client):
     assert live_client.get("/chart/not a ticker!").status_code == 422
+
+
+@pytest.mark.parametrize("question,asks", [
+    ("Should I buy Apple?", True),                       # company names count too
+    ("Should I buy a house?", False),                    # no stock named
+    ("Should I buy AAPL?", True),
+    ("Is NVDA worth buying right now?", True),
+    ("Should I hold AAPL for 10 years?", False),         # already says how long
+    ("Should I buy AAPL as a long-term investment?", False),
+    ("Is AAPL cheap, and how is the trend?", False),     # not a buy or sell decision
+    ("How risky is my portfolio?", False),
+])
+def test_clarify_asks_for_a_time_frame_only_on_a_buy_sell_hold_question_without_one(client, question, asks):
+    body = client.post("/clarify", json={"question": question}).json()
+    assert body["needs_horizon"] is asks
+    assert [o["value"] for o in body["options"]] == (["short", "medium", "long"] if asks else [])
