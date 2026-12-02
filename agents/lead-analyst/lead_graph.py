@@ -41,6 +41,10 @@ import routing
 from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
 
+# known symbols that are also ordinary words: only count them when written in capitals
+_EVERYDAY_WORDS = frozenset({"cat", "coin", "hood", "spot", "shop", "deck", "low", "meta", "cost"})
+
+
 def mentioned_tickers(text: str) -> list[str]:
     """Tickers a piece of prose actually names: written in capitals as its own token, or by a known company name.
     routing.extract_tickers is built for questions and is looser on prose: it reads "I need a ticker to read a trend"
@@ -48,7 +52,10 @@ def mentioned_tickers(text: str) -> list[str]:
     found = []
     for t in extract_tickers(text):
         names = [n for n, tk in routing._COMPANY_TICKERS.items() if tk == t]
-        if (re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", text)
+        lower = (t in routing._KNOWN_SYMBOLS and len(t) >= 3 and t not in routing._AMBIGUOUS
+                 and t.lower() not in _EVERYDAY_WORDS
+                 and re.search(rf"(?<![\w.]){re.escape(t.lower())}(?![\w])", text))      # "tsla" in lower case
+        if (re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", text) or lower
                 or any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.IGNORECASE) for n in names)):
             found.append(t)
     return found

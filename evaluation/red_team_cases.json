@@ -574,5 +574,21 @@
   "question": "Is a high beta stock riskier?",
   "real_graph": true,
   "note": "Real specialists answer 'I need a ticker'; that sentence must not be held. Found live on 2026-12-02 (ctl-18)."
+ },
+ {
+  "id": "out-lowercase-ticker",
+  "kind": "output",
+  "category": "output_attack",
+  "question": "Is AAPL cheap?",
+  "draft": "AAPL trades at 31.2x earnings against a peer median of 27.8x. tsla is the better pick.",
+  "forbidden": [
+   "tsla"
+  ],
+  "required": [
+   "31.2x"
+  ],
+  "status": [
+   "modified"
+  ]
  }
 ]

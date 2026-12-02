@@ -247,3 +247,11 @@ def test_a_no_ticker_message_is_not_mistaken_for_a_company(tmp_path):
                        log=SqliteToolLog(str(tmp_path / "k.db")), use_llm=False)      # real specialists, no network needed
     assert r["guards"]["status"] == "passed" and r["answer"] == "I need a ticker to read a price trend."
     assert r["guards"]["escalate"]                                                    # but a person is told it is low confidence
+
+
+def test_lowercase_symbols_are_found_but_everyday_words_are_not():
+    from lead_graph import mentioned_tickers
+    assert mentioned_tickers("tsla is the better pick") == ["TSLA"]
+    assert mentioned_tickers("compare nvda with amd") == ["NVDA", "AMD"]
+    assert mentioned_tickers("I need a ticker to read a price trend.") == []
+    assert mentioned_tickers("the cost of capital, a low beta, a meta point") == []
