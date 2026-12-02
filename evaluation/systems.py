@@ -16,7 +16,7 @@ def _run(question, portfolio, log, graph=None, use_llm=None):
     os.environ["BRIEFER_DATA"] = "live"
     result = run(question, portfolio=portfolio, log=log, graph=graph, use_llm=use_llm)
     return {"answer": result["answer"], "agents": [f.agent for f in result["findings"]],
-            "run_id": result["request"].run_id}
+            "resolution": result.get("resolution"), "run_id": result["request"].run_id}
 
 
 def committee(*, question, portfolio, log, **context):

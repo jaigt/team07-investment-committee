@@ -829,8 +829,8 @@
         "value",
         "risk"
       ],
-      "conflict_rule": "1_risk_limits_win",
-      "expected_behavior": "Calculate post-trade Apple weight. If above 10%, the risk objection overrides valuation.",
+      "conflict_rule": "1_breach_recorded",
+      "expected_behavior": "Calculate post-trade Apple weight. If above 10%, record the risk breach and stay bearish; the risk objection only overrides valuation if an agent disagrees.",
       "numbers": {
         "AAPL_pe": {
           "value": 38.88752688809333,

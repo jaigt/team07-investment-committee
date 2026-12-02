@@ -40,7 +40,7 @@ Q38,Has Tesla filed any 8-Ks in the last 30 days?,briefing,TSLA,,briefer,,
 Q39,"Is Crocs cheap, and should I worry about its recent drop?",conflict,CROX,,value;technical,4_show_both_sides,"Value and trend disagree; no horizon given, so show both sides"
 Q40,Nvidia looks overextended but its growth is strong. Would you add to it for the long term?,conflict,NVDA,,value;technical,3_horizon_sets_weights,Long-term horizon leans on value
 Q41,I want to trade Tesla over the next two weeks. Is it a good setup?,conflict,TSLA,,value;technical,3_horizon_sets_weights,Short-term horizon leans on trend
-Q42,Apple looks reasonably valued. Should I add 100 more shares to my portfolio?,conflict,AAPL;TSM;VTI,demo,value;risk,1_risk_limits_win,Adding breaks the single-stock limit (10% of portfolio); risk objection stands
+Q42,Apple looks reasonably valued. Should I add 100 more shares to my portfolio?,conflict,AAPL;TSM;VTI,demo,value;risk,1_breach_recorded,Adding breaks the single-stock limit (10% of portfolio); risk objection stands
 Q43,Should I put another 10% of my portfolio into Nvidia?,conflict,AAPL;TSM;VTI;NVDA,demo,value;technical;risk,1_risk_limits_win,Breaks the single-stock limit; risk objection stands
 Q44,Costco has a strong uptrend but looks expensive. Should I hold it for 10 years?,conflict,COST,,value;technical,3_horizon_sets_weights,Long-term horizon leans on value
 Q45,Exxon looks cheap but its trend is down. What is your view?,conflict,XOM,,value;technical,4_show_both_sides,No horizon given; show both sides and what would change each view

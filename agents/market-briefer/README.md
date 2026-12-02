@@ -25,7 +25,7 @@ result = factcheck.check(draft, rows, run_id)    # clean_text, dropped_sentences
 Log rules for every agent: raw floats in real units, returns and ratios as fractions,
 dates as ISO strings, derived numbers logged with derived=True. See `agents/fact-checker/README.md`.
 
-Currently runs on `data/mock/`; the live data layer plugs in through the same dict shape.
+Runs on `data/mock/` by default and on the live data layer with `BRIEFER_DATA=live`; both use the same dict shape.
 
 ## "What has changed since I last looked?"
 
