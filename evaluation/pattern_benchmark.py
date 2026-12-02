@@ -76,9 +76,15 @@ def single_call(found: list[dict]) -> str | None:
     return max(found, key=lambda f: f["span"])["pattern"] if found else None
 
 
-def load(csv: str, per_class: int, seed: int) -> pd.DataFrame:
+def load(csv: str, per_class: int, seed: int, part: str = "all") -> pd.DataFrame:
+    """A random, equal sample from every class. `part` splits each class's sample in half: "train" is the half
+    used to tune the detector, "test" the half kept back to score it, "all" both."""
     df = pd.read_csv(csv, dtype={f"Y{i}": "float32" for i in range(1, LENGTH + 1)})
-    return df.groupby("Class", group_keys=False).sample(n=per_class, random_state=seed).reset_index(drop=True)
+    sample = df.groupby("Class", group_keys=False).sample(n=per_class, random_state=seed).reset_index(drop=True)
+    if part == "all":
+        return sample
+    rank = sample.groupby("Class").cumcount()
+    return (sample[rank < per_class // 2] if part == "train" else sample[rank >= per_class // 2]).reset_index(drop=True)
 
 
 def evaluate(sample: pd.DataFrame, price_range: tuple[float, float] = PRICE_RANGE) -> pd.DataFrame:
@@ -147,6 +153,8 @@ def to_markdown(results: pd.DataFrame, meta: dict, runs: dict[float, pd.DataFram
              f"classes of FinChaPS-1D (Khorani et al., CC BY 4.0, DOI 10.17632/h9nb3bdntg.1). Run {meta['run']}, "
              f"prices rescaled to {meta['low']:.0f} to {meta['high']:.0f}. **The charts are machine-generated, idealised "
              "waves with noise. This tests recognition of textbook shapes, not of real market charts.**", "",
+             *(["The detector's settings were tuned on one half of the sample. **These scores are from the other half, "
+                "which tuning never saw.**", ""] if meta.get("part") == "test" else []),
              "## Charts of a shape the detector knows", "",
              "| Class | Detector's pattern | Charts | Recognised (right pattern among those found) | Single call correct | Anything found |",
              "|---|---|---:|---:|---:|---:|"]
@@ -185,6 +193,8 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
     ap.add_argument("--csv", required=True, help="FinChaPS-1D.csv")
     ap.add_argument("--per-class", type=int, default=1200)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--part", choices=["all", "train", "test"], default="all",
+                    help="train = the half used to tune the detector; test = the half kept back for scoring")
     ap.add_argument("--low", type=float, default=PRICE_RANGE[0])
     ap.add_argument("--high", type=float, default=PRICE_RANGE[1])
     ap.add_argument("--also-high", type=float, nargs="*", default=[130.0, 400.0],
@@ -192,11 +202,11 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
     ap.add_argument("--out", default=str(ROOT / "evaluation" / "results"))
     args = ap.parse_args(argv)
 
-    sample = load(args.csv, args.per_class, args.seed)
+    sample = load(args.csv, args.per_class, args.seed, args.part)
     results = evaluate(sample, (args.low, args.high))
     runs = {args.high: results} | {h: evaluate(sample, (args.low, h)) for h in args.also_high}
     runs = dict(sorted(runs.items()))
-    meta = {"per_class": args.per_class, "seed": args.seed, "low": args.low, "high": args.high,
+    meta = {"per_class": args.per_class // 2 if args.part != "all" else args.per_class, "part": args.part, "seed": args.seed, "low": args.low, "high": args.high,
             "run": date.today().isoformat()}
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

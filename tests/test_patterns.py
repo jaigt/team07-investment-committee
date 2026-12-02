@@ -279,3 +279,34 @@ def test_a_wider_swing_threshold_demands_a_taller_pattern():
     # 15% tall passes at the daily 5% setting (needs 8%) but not at the weekly 10% setting (needs 16%)
     assert "double_bottom" in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.05))
     assert "double_bottom" not in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.10))
+
+
+def seen(found):
+    return {p["pattern"] for p in found["patterns"]}
+
+
+def test_a_hump_that_starts_at_the_edge_of_the_chart_is_not_a_double_bottom():
+    # low, big rise, low, big rise: the first low has nothing before it, so there was no decline into it
+    twin_humps = chart([100, 200, 100.5, 200, 101], days=40)
+    assert "double_bottom" not in seen(pt.detect_patterns(twin_humps))
+    assert "double_top" in seen(pt.detect_patterns(twin_humps))              # the same shape is two humps
+    # with a decline into the first low it is a real double bottom
+    assert "double_bottom" in seen(pt.detect_patterns(chart([160, 100, 130, 100.5, 128], days=40)))
+
+
+def test_a_noisy_chart_is_read_through_its_noise():
+    rng = np.random.default_rng(3)
+    base = chart([100, 200, 150, 200, 140], days=[45, 45, 45, 10])
+    noisy = base.assign(Close=base["Close"] * (1 + rng.normal(0, 0.03, len(base))))     # about 3% of noise every day
+    assert "double_top" in names(pt.detect_patterns(noisy))                              # confirmed through the noise
+
+
+def test_the_swing_threshold_grows_with_how_jumpy_the_chart_is(monkeypatch):
+    calm = chart([100, 120, 108, 119.5, 104], days=20)
+    jumpy = calm.assign(Close=calm["Close"] * (1 + np.where(np.arange(len(calm)) % 2, 0.04, -0.04)))
+    seen_thresholds = []
+    real = pt.find_pivots
+    monkeypatch.setattr(pt, "find_pivots", lambda close, threshold=pt.PIVOT_THRESHOLD: (seen_thresholds.append(threshold), real(close, threshold))[1])
+    pt.detect_patterns(calm)
+    pt.detect_patterns(jumpy)
+    assert seen_thresholds[0] == pt.PIVOT_THRESHOLD and seen_thresholds[1] > 0.25
