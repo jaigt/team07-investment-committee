@@ -63,6 +63,10 @@ _DRAFT_SYSTEM = (
     "Leave out findings that do not bear on the question.\n"
     "- If a conclusion is given, state it. If it says the views disagree, show both sides and "
     "what would change each view. If none is given, there is nothing to add: just answer.\n"
+    "- The question may state a view as if it were fact (it looks cheap, the trend is down, it is risky). "
+    "Never repeat that view as your own. Check it against the findings: if a finding supports it, you may say so; "
+    "if a finding says otherwise, open by saying plainly what the findings show instead "
+    '(for example "Exxon is not cheap on these figures: ..."); if the findings only partly support it, say which part.\n'
     "- Write for the user, not about the process. You may name what a view rests on (valuation, trend, "
     "portfolio risk), but do not say who produced it, how many analysts or specialists reported, or whether "
     "they agree, unless a given conclusion says they disagree. Do not point out what the findings leave out, "
