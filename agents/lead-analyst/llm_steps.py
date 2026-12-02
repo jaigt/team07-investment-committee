@@ -84,7 +84,7 @@ _DRAFT_SYSTEM = (
 )
 
 _ASSESS_SYSTEM = (
-    "You review findings from specialist analysts against the user's question. Reply with a JSON object "
+    "You review findings from specialist analysts against the user's question. " + _UNTRUSTED + "Reply with a JSON object "
     '{"stance": "bullish|bearish|neutral", "confidence": "low|medium|high", "reason": "..."}.\n'
     "stance: the overall lean of the findings as they bear on the question.\n"
     "confidence: how well the findings answer the question and how much they agree with each other. "
@@ -127,7 +127,7 @@ def word_answer(question: str, findings: list[Finding], conclusion: str) -> str:
 def assess(question: str, findings: list[Finding]) -> dict:
     """The LLM's own read: {"stance", "confidence", "reason"}. reason is None if it held a digit, because
     it does not go through the fact checker."""
-    lines = [f"Question: {question}", "", "Findings:"]
+    lines = [f"Question: {_quoted(question)}", "", "Findings:"]
     lines += [f"- {f.agent} analyst ({f.stance}): {f.summary}" for f in findings]
     data = llm.complete_json(_ASSESS_SYSTEM, "\n".join(lines), max_tokens=1000)
     stance, level, reason = data.get("stance"), data.get("confidence"), data.get("reason")
