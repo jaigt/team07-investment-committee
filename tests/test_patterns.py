@@ -128,16 +128,22 @@ def ask(log, prices, horizon="medium", run_id="rp"):
     return tech.technical(req, log, prices=prices)
 
 
-def test_analyst_turns_a_confirmed_double_top_into_a_bearish_finding(log):
+def pattern_score_of(log, run_id):
+    return log.for_run(run_id)[0]["output"]["pattern_score"]
+
+
+def test_a_confirmed_double_top_is_reported_and_scored_bearish_but_cannot_decide_alone(log):
     f = ask(log, chart(DOUBLE_TOP))
-    assert f.stance == "bearish"
+    assert pattern_score_of(log, "rp") < 0 and tech.PATTERN_WEIGHT <= 0.2
+    assert f.stance in ("bearish", "neutral")        # patterns only nudge; the numbers lead
     assert "double top is confirmed" in f.summary and "$108.00" in f.summary
     assert "invalidate the double top" in f.would_change
 
 
-def test_analyst_turns_a_double_bottom_into_a_bullish_finding(log):
+def test_a_double_bottom_is_reported_and_scored_bullish(log):
     f = ask(log, chart(DOUBLE_BOTTOM))
-    assert f.stance == "bullish" and "double bottom is confirmed" in f.summary
+    assert pattern_score_of(log, "rp") > 0 and "double bottom is confirmed" in f.summary
+    assert f.stance in ("bullish", "neutral")
 
 
 def test_pattern_summaries_survive_the_fact_checker(log):
@@ -246,7 +252,9 @@ def test_a_forming_symmetrical_triangle_has_no_direction_and_scores_zero():
 def test_round_two_patterns_reach_the_finding_and_pass_the_fact_checker(log, path, phrase, stance):
     rid = "r2-" + phrase.split()[0]
     f = ask(log, chart(*path), run_id=rid)
-    assert phrase in f.summary and f.stance == stance
+    assert phrase in f.summary
+    score = pattern_score_of(log, rid)
+    assert score < 0 if stance == "bearish" else score > 0
     res = fc.check(f.summary, log.for_run(rid), run_id=rid)
     assert res.dropped == [], res.report()
 

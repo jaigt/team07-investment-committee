@@ -4,14 +4,14 @@ Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, 
 
 | Horizon | Call | Days | Avg forward return | Share up | All days: avg | All days: share up | Edge | 95% interval | Bullish minus bearish | Rank correlation |
 |---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
-| short | bullish | 3046 | +1.94% | 57% | +2.05% | 59% | -0.11% | -0.51% to +0.29% | -0.49% | -0.015 |
-| short | neutral | 3280 | +1.85% | 60% | +2.05% | 59% | -0.20% | -0.54% to +0.14% | -0.49% | -0.015 |
-| short | bearish | 2614 | +2.43% | 60% | +2.05% | 59% | +0.38% | -0.07% to +0.82% | -0.49% | -0.015 |
-| medium | bullish | 4333 | +5.94% | 64% | +6.37% | 64% | -0.43% | -0.98% to +0.13% | -1.07% | -0.022 |
-| medium | neutral | 2479 | +6.61% | 63% | +6.37% | 64% | +0.24% | -0.59% to +1.07% | -1.07% | -0.022 |
-| medium | bearish | 1948 | +7.01% | 65% | +6.37% | 64% | +0.64% | -0.27% to +1.55% | -1.07% | -0.022 |
-| long | bullish | 5418 | +25.11% | 72% | +29.47% | 74% | -4.35% | -5.90% to -2.80% | -15.31% | -0.070 |
-| long | neutral | 378 | +27.95% | 68% | +29.47% | 74% | -1.51% | -7.98% to +4.96% | -15.31% | -0.070 |
-| long | bearish | 2204 | +40.42% | 78% | +29.47% | 74% | +10.96% | +7.59% to +14.32% | -15.31% | -0.070 |
+| short | bullish | 3029 | +1.91% | 57% | +2.05% | 59% | -0.15% | -0.54% to +0.25% | -0.60% | -0.018 |
+| short | neutral | 3239 | +1.81% | 59% | +2.05% | 59% | -0.24% | -0.58% to +0.11% | -0.60% | -0.018 |
+| short | bearish | 2672 | +2.51% | 60% | +2.05% | 59% | +0.46% | +0.02% to +0.90% | -0.60% | -0.018 |
+| medium | bullish | 4170 | +5.42% | 63% | +6.37% | 64% | -0.94% | -1.49% to -0.39% | -2.35% | -0.048 |
+| medium | neutral | 2746 | +6.85% | 64% | +6.37% | 64% | +0.48% | -0.30% to +1.26% | -2.35% | -0.048 |
+| medium | bearish | 1844 | +7.78% | 66% | +6.37% | 64% | +1.41% | +0.44% to +2.38% | -2.35% | -0.048 |
+| long | bullish | 5383 | +24.60% | 72% | +29.47% | 74% | -4.86% | -6.41% to -3.32% | -18.92% | -0.121 |
+| long | neutral | 511 | +22.78% | 70% | +29.47% | 74% | -6.68% | -11.13% to -2.23% | -18.92% | -0.121 |
+| long | bearish | 2106 | +43.52% | 79% | +29.47% | 74% | +14.06% | +10.50% to +17.61% | -18.92% | -0.121 |
 
 Edge is the average forward return after the call minus the average over all test days. Days overlap (a year-long window is shared by about fifty test days), so the intervals are far too narrow; read them as a rough guide. The stocks are today's large caps, and no trading costs are included.

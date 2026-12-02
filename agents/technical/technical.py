@@ -7,9 +7,10 @@ logged as fractions (0.052 = 5.2%), following the log's units rule.
     technical(Request, log) -> Finding          # the specialist the lead analyst calls
     technical_snapshot(prices, ticker) -> dict  # pure computation, no I/O
 
-Signals
-  momentum   : 50/200-day trend, 6-month return, MACD histogram sign
+Signals (numbers first; chart patterns are a small extra)
+  momentum   : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
   reversion  : contrarian read of the 5-day and 1-month returns and RSI-14
+  risk       : realised volatility, deepest drop from a peak in the past year, volume against its norm
 The user's horizon sets the blend: short leans on reversion, long on momentum.
 HORIZON_WEIGHTS is a plain table so a fitted regression can replace it later.
 """
@@ -33,7 +34,7 @@ FRAMES = {"short": (130, False, 0.03, "daily chart for the past six months"),
           "long": (260, True, 0.10, "weekly chart for the past five years")}
 HISTORY_PERIOD = "5y"   # enough daily history to build every frame from one download
 STANCE_BAND = 0.15      # |score| below this is neutral
-PATTERN_WEIGHT = 0.5    # share of the score taken by confirmed chart patterns, when there are any
+PATTERN_WEIGHT = 0.15   # small share of the score for confirmed chart patterns: the numbers lead, patterns only nudge
 MIN_DAYS = 60           # fewer closes than this and we decline to give a view
 
 
@@ -65,6 +66,44 @@ def period_return(close: pd.Series, n: int) -> float | None:
     return float(close.iloc[-1] / close.iloc[-1 - n] - 1) if len(close) > n else None
 
 
+def daily_vol(close: pd.Series, n: int) -> float | None:
+    """Annualised standard deviation of daily returns over the last n days."""
+    if len(close) <= n:
+        return None
+    return float(close.pct_change().iloc[-n:].std() * 252 ** 0.5)
+
+
+def max_drawdown(close: pd.Series, n: int = 252) -> float | None:
+    """Deepest fall from a running peak over the last n days, as a negative fraction."""
+    if len(close) < 20:
+        return None
+    w = close.iloc[-n:]
+    return float((w / w.cummax() - 1).min())
+
+
+def typical_month_move(close: pd.Series) -> float | None:
+    """One standard deviation of a month's move, from the blend of recent (1-month) and long (1-year) volatility.
+    Volatility is the one number here that tested well: it predicts how bumpy the next quarter is."""
+    recent, longer = daily_vol(close, 21), daily_vol(close, 252)
+    if recent is None:
+        return None
+    blend = recent if longer is None else 0.5 * (recent + longer)
+    return float(blend * (21 / 252) ** 0.5)
+
+
+def momentum_12_1(close: pd.Series) -> float | None:
+    """Return from 12 months ago to 1 month ago. The latest month is skipped on purpose: it tends to reverse."""
+    return float(close.iloc[-22] / close.iloc[-253] - 1) if len(close) > 253 else None
+
+
+def volume_ratio(prices: pd.DataFrame) -> float | None:
+    """Average volume of the last 20 days against the last 100 days."""
+    if "Volume" not in prices:
+        return None
+    v = prices["Volume"].dropna()
+    return float(v.tail(20).mean() / v.tail(100).mean()) if len(v) >= 100 and v.tail(100).mean() > 0 else None
+
+
 def _sign(x: float) -> float:
     return (x > 0) - (x < 0)
 
@@ -92,6 +131,14 @@ def technical_snapshot(prices: pd.DataFrame, ticker: str) -> dict:
         "ret_5d": r(period_return(close, 5), 4),
         "ret_21d": r(period_return(close, 21), 4),
         "ret_126d": r(period_return(close, 126), 4),
+        "ret_12_1": r(momentum_12_1(close), 3),
+        "from_52w_high": r(float(close.iloc[-1] / close.iloc[-252:].max() - 1) if len(close) >= 100 else None, 3),
+        "above_sma_200": r(float(close.iloc[-1] / sma(close, 200) - 1) if len(close) >= 200 else None, 3),
+        "vol_21d": r(daily_vol(close, 21), 3),
+        "vol_1y": r(daily_vol(close, 252), 3),
+        "max_drawdown_1y": r(max_drawdown(close), 3),
+        "volume_ratio": r(volume_ratio(prices), 2),
+        "typical_month_move": r(typical_month_move(close), 3),
     }
 
 
@@ -101,9 +148,13 @@ def signal_scores(snap: dict) -> tuple[float, float]:
     fast = snap["sma_50"] if snap["sma_200"] is not None else snap["close"]
     trend = _sign(fast - slow) if fast is not None and slow is not None else 0.0
     r126 = snap["ret_126d"] if snap["ret_126d"] is not None else snap["ret_21d"]
-    mom = 0.4 * trend
-    mom += 0.4 * (math.tanh(r126 / 0.2) if r126 is not None else 0.0)
-    mom += 0.2 * (_sign(snap["macd_hist"]) if snap["macd_hist"] is not None else 0.0)
+    parts = [(0.30, trend if fast is not None and slow is not None else None),
+             (0.20, math.tanh(r126 / 0.2) if r126 is not None else None),
+             (0.20, math.tanh(snap["ret_12_1"] / 0.3) if snap.get("ret_12_1") is not None else None),
+             (0.15, _clip(1 + snap["from_52w_high"] / 0.1) if snap.get("from_52w_high") is not None else None),
+             (0.15, _sign(snap["macd_hist"]) if snap["macd_hist"] is not None else None)]
+    have = [(w, v) for w, v in parts if v is not None]
+    mom = sum(w * v for w, v in have) / sum(w for w, _ in have) if have else 0.0
 
     rev = 0.0
     if snap["ret_5d"] is not None:
@@ -179,6 +230,22 @@ def _pattern_sentences(found: dict) -> list[str]:
     elif res:
         out.append(f"Nearest resistance is ${res['price']:.2f}.")
     return out
+
+
+HIGH_VOL, DEEP_DRAWDOWN = 0.45, -0.30
+
+
+def risk_notes(snap: dict) -> list[str]:
+    """Plain warnings from the risk numbers, the part of the analysis that holds up in testing. They go in the summary,
+    not in Finding.risk_flags, which the resolver reads as a breached user limit and would veto on."""
+    flags = []
+    if snap.get("vol_1y") is not None and snap["vol_1y"] >= HIGH_VOL:
+        flags.append("high volatility over the past year")
+    if snap.get("vol_21d") is not None and snap.get("vol_1y") and snap["vol_21d"] > 1.25 * snap["vol_1y"]:
+        flags.append("volatility has picked up in the last month")
+    if snap.get("max_drawdown_1y") is not None and snap["max_drawdown_1y"] <= DEEP_DRAWDOWN:
+        flags.append("had a deep fall from a peak within the past year")
+    return flags
 
 
 def _would_change(stance: str, snap: dict, found: dict | None = None) -> str:
@@ -283,22 +350,45 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         rel = "above" if snap["sma_50"] > snap["sma_200"] else "below"
         parts.append(f"Its 50-day average of {currency}{snap['sma_50']:.2f} is {rel} its 200-day average "
                      f"of {currency}{snap['sma_200']:.2f}.")
-    if snap["rsi_14"] is not None:
-        parts.append(f"RSI is {snap['rsi_14']:.1f}.")
+    if snap["above_sma_200"] is not None:
+        side = "above" if snap["above_sma_200"] >= 0 else "below"
+        parts.append(f"The price is {_pct(abs(snap['above_sma_200']))} {side} its 200-day average.")
     if snap["ret_5d"] is not None and snap["ret_126d"] is not None:
         parts.append(f"It returned {_pct(snap['ret_5d'])} over the last 5 trading days "
                      f"and {_pct(snap['ret_126d'])} over six months.")
+    if snap["ret_12_1"] is not None:
+        parts.append(f"Its 12-month return, leaving out the latest month, is {_pct(snap['ret_12_1'])}.")
+    if snap["from_52w_high"] is not None:
+        parts.append("It is at its 52-week high." if snap["from_52w_high"] > -0.0005 else
+                     f"It sits {_pct(abs(snap['from_52w_high']))} below its 52-week high.")
+    if snap["rsi_14"] is not None:
+        parts.append(f"RSI is {snap['rsi_14']:.1f}.")
     if "year_return" in out:
         parts.append(f"Over the past year it returned {_pct(out['year_return'])}, "
                      f"with annualized volatility of {_pct(out['year_volatility'])}.")
-    parts.append(f"Chart patterns were read on the {frame_label}.")
-    parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
+    elif snap["vol_1y"] is not None:
+        parts.append(f"Annualized volatility over the past year is {_pct(snap['vol_1y'])}.")
+    if snap["vol_21d"] is not None and snap["vol_1y"] is not None:
+        calm = ("calmer than" if snap["vol_21d"] < 0.8 * snap["vol_1y"]
+                else "more volatile than" if snap["vol_21d"] > 1.25 * snap["vol_1y"] else "in line with")
+        parts.append(f"The last month ({_pct(snap['vol_21d'])} annualized) has been {calm} its past-year norm.")
+    if snap["max_drawdown_1y"] is not None:
+        parts.append(f"The deepest fall from a peak in the past year was {_pct(abs(snap['max_drawdown_1y']))}.")
+    if snap["typical_month_move"] is not None:
+        parts.append(f"At this volatility a typical one-month move is about {_pct(snap['typical_month_move'])} either way.")
+    notes = risk_notes(snap)
+    if notes:
+        parts.append("Risk notes: " + "; ".join(notes) + ".")
+    if snap["volume_ratio"] is not None:
+        parts.append(f"Recent volume is {snap['volume_ratio']:.2f} times its 100-day average.")
     if trend:
         if trend["agree"]:
             parts.append(f"The near-term trend on the daily chart and the big-picture trend on the weekly chart are both {trend['weekly']}, so the time frames agree.")
         else:
             parts.append(f"The near-term trend on the daily chart is {trend['daily']} but the big-picture trend on the weekly chart is "
                          f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
+    parts.append(f"Chart patterns, a minor input here, were read on the {frame_label}.")
+    parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
     stance, confidence = ("neutral", min(verdict["confidence"], 0.3)) if timing else (verdict["stance"], verdict["confidence"])
     parts.append(DESCRIBE_NOTE)
     return Finding(agent="technical", stance=stance, confidence=confidence,
