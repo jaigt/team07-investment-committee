@@ -4,7 +4,7 @@
 no model. Synthetic fundamentals exercise the metric + DCF math."""
 import pytest
 
-from mosaic.engine import (
+from mosaic_engine import (
     DCFAssumptions,
     compute_metrics,
     compute_valuation,

@@ -32,7 +32,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 
 ## Built on Mosaic
 
-This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier SEC-filings research agent. Two files are copied from it unchanged into `mosaic/`: the deterministic valuation engine (`engine.py`) and the XBRL tag taxonomy (`taxonomy.py`), with Mosaic's own engine tests in `tests/test_mosaic_engine.py`. The value analyst computes its ratios and multiples through that engine, and `datalayer/fundamentals.py` uses the taxonomy to pull the wider set of line items the engine needs. Everything else here (the agent graph, conflict rules, fact checker, data layer, tool log, technical and briefing agents, evaluation) is new.
+This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier SEC-filings research agent. Two files are copied from it unchanged: the deterministic valuation engine (`agents/value/mosaic_engine.py`) and the XBRL tag taxonomy (`datalayer/taxonomy.py`), with Mosaic's own engine tests in `tests/test_mosaic_engine.py`. The value analyst computes its ratios and multiples through that engine, and `datalayer/fundamentals.py` uses the taxonomy to pull the wider set of line items the engine needs. Everything else here (the agent graph, conflict rules, fact checker, data layer, tool log, technical and briefing agents, evaluation) is new.
 
 ## Setup
 
@@ -78,10 +78,9 @@ COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists,
 
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
-mosaic/        valuation engine and XBRL tag taxonomy, copied unchanged from Mosaic
 strategy/      signals, universe, liquidity, backtest and horizon-weight fit
 common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client), trading cost assumptions
-datalayer/     prices, earnings, edgar, fundamentals, rates, factors, holdings, broker, wrds_extract
+datalayer/     prices, earnings, edgar, fundamentals, taxonomy (from Mosaic), rates, factors, holdings, broker, wrds_extract
 db/            schema.sql, init_db.py
 data/          mock/ fixtures, sample_holdings.csv, peer_groups.json, universe.json, strategy_weights.json
 evaluation/    queries/ (questions and answer key), runner, scorer, baselines, backtests, results/
