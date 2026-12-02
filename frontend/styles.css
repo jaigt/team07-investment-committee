@@ -333,3 +333,9 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .plain .tile { background: var(--surface); }
 .plain-sub { margin: 16px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
 .plain + .plain-sub + .answer { font-size: 14px; color: var(--muted); }
+
+.plain + .plain { margin-top: 10px; }
+.plain .tech-numbers { margin: 4px 0 0; }
+.ptable.mini { margin-top: 10px; font-size: 13px; }
+.ptable.mini td.bull { color: var(--bull); }
+.ptable.mini td.bear { color: var(--bear); }

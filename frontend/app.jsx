@@ -150,8 +150,7 @@ function FindingCard({ f, onEvidence, snap }) {
         <div className="bar"><span style={{ width: `${pct}%` }} /></div>
         <small>signal strength</small>
       </div>
-      {f.agent === "technical" && snap && <TechNumbers snap={snap} />}
-      <p>{f.summary}</p>
+      <p>{friendly(f.summary)}</p>
       {f.would_change && <div className="change"><b>Would change:</b> {f.would_change}</div>}
       {f.risk_flags.length > 0 && (
         <div className="flags">{f.risk_flags.map((r) => <span key={r} className="pill bearish">{r}</span>)}</div>
@@ -395,42 +394,140 @@ function riskSnapshot(r) {
   return row ? row.output : null;
 }
 
+const share = (v) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+const move = (v) => `${v >= 0 ? "up" : "down"} ${(Math.abs(v) * 100).toFixed(1)}%`;
+const toneOf = (v) => (v > 0 ? "bull" : v < 0 ? "bear" : "");
+const traceRow = (r, tool) => {
+  const row = r.trace.find((t) => t.tool === tool && t.status === "ok" && t.output);
+  return row ? row.output : null;
+};
+
+// One layout for every analyst: a short plain sentence, labelled numbers, and a one-line caveat.
+function PlainBox({ title, lead, tiles = [], note, children }) {
+  return (
+    <div className="plain">
+      <div className="plain-head">In plain English{title ? ` · ${title}` : ""}</div>
+      <p className="plain-lead">{lead}</p>
+      {tiles.length > 0 && (
+        <div className="tiles">
+          {tiles.map((t) => (
+            <div className={"tile " + (t.tone || "")} key={t.k} title={t.tip || ""}>
+              <span className="tk">{t.k}</span><b>{t.v}</b>{t.note && <small>{t.note}</small>}
+            </div>
+          ))}
+        </div>
+      )}
+      {children}
+      {note && <p className="plain-note">{note}</p>}
+    </div>
+  );
+}
+
 function RiskPlain({ o }) {
-  const pct = (v) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
-  const limit = pct(o.weight_limit);
+  const limit = share(o.weight_limit);
   const n = o.positions.length;
   const over = o.breaches.length;
   const lead = n === 1
     ? `All of your money is in one holding, ${o.positions[0].ticker}.`
     : over === 0
       ? `No single holding is more than ${limit} of your portfolio, which is the guideline we check.`
-      : `Your money is concentrated: ${o.max_ticker} is ${pct(o.max_weight)} of the portfolio, and ${over === n ? "every holding is" : `${over} of ${n} holdings are`} above the ${limit} guideline for one stock.`;
+      : `Your money is concentrated: ${o.max_ticker} is ${share(o.max_weight)} of the portfolio, and ${over === n ? "every holding is" : `${over} of ${n} holdings are`} above the ${limit} guideline for one stock.`;
   const tiles = [
     { k: "Portfolio value", v: usd(o.portfolio_value), note: `${n} ${n === 1 ? "holding" : "holdings"}` },
-    { k: "Biggest holding", v: `${o.max_ticker} ${pct(o.max_weight)}`, note: `guideline: ${limit} each`, tone: over ? "warn" : "" },
+    { k: "Biggest holding", v: `${o.max_ticker} ${share(o.max_weight)}`, note: `guideline: ${limit} each`, tone: over ? "warn" : "" },
   ];
-  if (typeof o.volatility === "number") {
-    tiles.push({ k: "Yearly swing", v: pct(o.volatility), note: "how much it moves up and down", tip: "Annualized volatility: the typical size of the portfolio's ups and downs over a year." });
-    tiles.push({ k: "Worst fall", v: pct(o.max_drawdown), note: "peak to low, past year", tone: o.max_drawdown >= 0.3 ? "bear" : "", tip: "Maximum drawdown: the biggest drop from a high point to a low point." });
-    tiles.push({ k: "A bad day", v: usd(o.var_95_usd), note: `about ${pct(o.var_95)} of the value, 1 day in 20`, tip: "Value at Risk (95%, one day): on about 1 day in 20 the portfolio lost at least this much in the past. Real losses can be bigger." });
+  const hasVol = typeof o.volatility === "number";
+  if (hasVol) {
+    tiles.push({ k: "Yearly swing", v: share(o.volatility), note: "how much it moves up and down", tip: "Annualized volatility: the typical size of the portfolio's ups and downs over a year." });
+    tiles.push({ k: "Worst fall", v: share(o.max_drawdown), note: "peak to low, past year", tone: o.max_drawdown >= 0.3 ? "bear" : "", tip: "Maximum drawdown: the biggest drop from a high point to a low point." });
+    tiles.push({ k: "A bad day", v: usd(o.var_95_usd), note: `about ${share(o.var_95)} of the value, 1 day in 20`, tip: "Value at Risk (95%, one day): on about 1 day in 20 the portfolio lost at least this much in the past. Real losses can be bigger." });
   }
+  return <PlainBox title="risk" lead={lead} tiles={tiles}
+    note={hasVol ? "\"A bad day\" is what the portfolio lost on its worst 1 day in 20 over the past year. Losses can be larger, so treat it as a guide, not a limit." : null} />;
+}
+
+function TechPlain({ o }) {
+  const has = (k) => typeof o[k] === "number";
+  const dir = has("above_sma_200") ? `${Math.abs(o.above_sma_200 * 100).toFixed(1)}% ${o.above_sma_200 >= 0 ? "above" : "below"} its 200-day average` : null;
+  const lead = `${o.ticker} is in ${o.stance === "bullish" ? "an uptrend" : o.stance === "bearish" ? "a downtrend" : "no clear trend"}${dir ? `: its price is ${dir}` : ""}.`
+    + (has("typical_month_move") ? ` In a typical month it moves about ${(o.typical_month_move * 100).toFixed(1)}% either way.` : "");
+  const sup = o.nearest_support && o.nearest_support.price ? ` Nearest price floor to watch: ${usd(o.nearest_support.price)}.` : "";
   return (
-    <div className="plain">
-      <div className="plain-head">In plain English</div>
-      <p className="plain-lead">{lead}</p>
-      <div className="tiles">
-        {tiles.map((t) => (
-          <div className={"tile " + (t.tone || "")} key={t.k} title={t.tip || ""}>
-            <span className="tk">{t.k}</span><b>{t.v}</b><small>{t.note}</small>
-          </div>
-        ))}
-      </div>
-      {typeof o.volatility === "number" && (
-        <p className="plain-note">"A bad day" is what the portfolio lost on its worst 1 day in 20 over the past year. Losses can be larger, so treat it as a guide, not a limit.</p>
-      )}
-    </div>
+    <PlainBox title="trend" lead={lead} note={`This describes the recent trend and risk. It is not a forecast, and past trends have not reliably predicted what comes next.${sup}`}>
+      <TechNumbers snap={o} />
+    </PlainBox>
   );
 }
+
+function ValuePlain({ o }) {
+  const pe = typeof o.pe === "number" ? o.pe : typeof o.pe_ratio === "number" ? o.pe_ratio : null;
+  if (pe == null || o.foreign_filer || o.stale_financials || o.earnings_negative) return null;
+  const last = o.latest || {};
+  let lead = `${o.ticker} trades at ${pe.toFixed(1)} times its yearly profit per share (its P/E).`;
+  if (typeof o.pe_vs_peers === "number") {
+    lead += ` That is ${Math.abs(o.pe_vs_peers * 100).toFixed(0)}% ${o.pe_vs_peers >= 0 ? "more expensive" : "cheaper"} than similar companies, whose typical P/E is ${o.peer_median_pe.toFixed(1)}.`;
+  }
+  const tiles = [{ k: "P/E", v: `${pe.toFixed(1)}x`, note: "price paid per $1 of yearly profit", tip: "Price-to-earnings: the share price divided by profit per share over a year. Higher means you pay more for each dollar of profit." }];
+  if (typeof o.peer_median_pe === "number") tiles.push({ k: "Similar companies", v: `${o.peer_median_pe.toFixed(1)}x`, note: "their typical P/E" });
+  if (typeof o.pe_vs_history === "number") tiles.push({ k: "Vs its own past", v: `${o.pe_vs_history >= 0 ? "+" : "−"}${Math.abs(o.pe_vs_history * 100).toFixed(0)}%`, note: `against its ${o.pe_history_years}-year typical P/E` });
+  if (typeof last.revenue_growth === "number") tiles.push({ k: "Sales growth", v: `${last.revenue_growth >= 0 ? "+" : "−"}${Math.abs(last.revenue_growth * 100).toFixed(1)}%`, note: "latest fiscal year", tone: toneOf(last.revenue_growth) });
+  if (typeof last.net_margin === "number") tiles.push({ k: "Profit margin", v: share(last.net_margin), note: "kept as profit from each $1 of sales", tone: toneOf(last.net_margin) });
+  if (o.quality_checks) tiles.push({ k: "Quality checks", v: `${o.quality_passed} of ${o.quality_checks}`, note: "basic financial-health tests" });
+  return <PlainBox title="valuation" lead={lead} tiles={tiles}
+    note="Cheaper than similar companies is not the same as a good buy: a lower P/E can reflect slower growth or higher risk." />;
+}
+
+function BrieferPlain({ r }) {
+  const m = traceRow(r, "market_brief");
+  const pf = traceRow(r, "portfolio_brief");
+  const spy = m && m.indices && m.indices.SPY;
+  if (!spy && !pf) return null;
+  const when = m && m.intraday ? "so far today" : "on the day";
+  const parts = [];
+  if (spy) parts.push(`The S&P 500 (SPY) is ${move(spy.day_return)} ${when}${typeof spy.week_return === "number" ? ` and ${move(spy.week_return)} over the week` : ""}.`);
+  const mover = pf && pf.positions.find((p) => p.ticker === pf.biggest_mover);
+  if (pf) parts.push(`Your portfolio is worth ${usd(pf.portfolio_value)}${mover ? `, and ${mover.ticker} moved the most (${move(mover.day_return)})` : ""}.`);
+  const tiles = [];
+  if (spy) {
+    tiles.push({ k: "Market today", v: `${spy.day_return >= 0 ? "+" : "−"}${Math.abs(spy.day_return * 100).toFixed(2)}%`, note: "S&P 500 (SPY)", tone: toneOf(spy.day_return) });
+    if (typeof spy.week_return === "number") tiles.push({ k: "Market, week", v: `${spy.week_return >= 0 ? "+" : "−"}${Math.abs(spy.week_return * 100).toFixed(2)}%`, note: "S&P 500 (SPY)", tone: toneOf(spy.week_return) });
+  }
+  if (pf) tiles.push({ k: "Your portfolio", v: usd(pf.portfolio_value), note: `${pf.positions.length} holdings` });
+  if (m && typeof m.ten_year_yield === "number") tiles.push({ k: "10-year yield", v: `${(m.ten_year_yield * 100).toFixed(2)}%`, note: typeof m.ten_year_change_bp === "number" ? `${m.ten_year_change_bp >= 0 ? "+" : "−"}${Math.abs(m.ten_year_change_bp)} basis points` : "US government borrowing rate", tip: "The 10-year Treasury yield: what the US government pays to borrow for ten years. It moves with interest-rate expectations." });
+  return (
+    <PlainBox title="what happened" lead={parts.join(" ")} tiles={tiles}
+      note="This is a recap of price moves, not a forecast. A basis point is one hundredth of a percentage point.">
+      {pf && (
+        <table className="ptable mini">
+          <thead><tr><th>Holding</th><th>Today</th><th>Week</th><th>Share of portfolio</th></tr></thead>
+          <tbody>
+            {pf.positions.map((p) => (
+              <tr key={p.ticker}>
+                <td><TickerChip t={p.ticker} /></td>
+                <td className={"num " + toneOf(p.day_return)}>{p.day_return >= 0 ? "+" : "−"}{Math.abs(p.day_return * 100).toFixed(2)}%</td>
+                <td className={"num " + toneOf(p.week_return)}>{typeof p.week_return === "number" ? `${p.week_return >= 0 ? "+" : "−"}${Math.abs(p.week_return * 100).toFixed(2)}%` : "–"}</td>
+                <td className="num">{share(p.weight)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </PlainBox>
+  );
+}
+
+// The plain-English boxes that apply to this answer, one per specialist that ran.
+function plainFor(r) {
+  const out = [];
+  if (r.plan.includes("value")) { const o = traceRow(r, "value_snapshot"); if (o) out.push(ValuePlain({ o })); }
+  if (r.plan.includes("technical")) { const o = traceRow(r, "technical_snapshot"); if (o) out.push(<TechPlain key="t" o={o} />); }
+  if (r.plan.includes("risk")) { const o = riskSnapshot(r); if (o) out.push(<RiskPlain key="r" o={o} />); }
+  if (r.plan.includes("briefer")) out.push(BrieferPlain({ r }));
+  return out.filter(Boolean).map((el, i) => (el.key ? el : React.cloneElement(el, { key: i })));
+}
+
+// A setup message from the server's data layer is not something a user can act on.
+const friendly = (text) => String(text).replace(/\s*\(SEC_USER_AGENT is not set[^)]*\)\)?/, " (the server is not set up to fetch SEC filings yet)");
 
 function Turn({ turn, onPick, label }) {
   const [highlight, setHighlight] = useState(null);
@@ -461,12 +558,9 @@ function Turn({ turn, onPick, label }) {
         <>
           <div className="card answer-card">
             <h2>Answer</h2>
-            {r.plan.includes("risk") && riskSnapshot(r) && <RiskPlain o={riskSnapshot(r)} />}
-            {r.plan.includes("risk") && riskSnapshot(r) && <div className="plain-sub">Full written answer</div>}
-            <div className="answer">{label && r.portfolio ? r.answer.split(r.portfolio).join(label) : r.answer}</div>
-            {r.tickers.length > 0 && (
-              <div className="tickers">{r.tickers.map((t) => <TickerChip key={t} t={t} />)}</div>
-            )}
+            {plainFor(r)}
+            {plainFor(r).length > 0 && <div className="plain-sub">Full written answer</div>}
+            <div className="answer">{friendly(label && r.portfolio ? r.answer.split(r.portfolio).join(label) : r.answer)}</div>
             <div className="meta">
               {r.plan.length === 0 && <span className="pill warn">no specialist matched</span>}
               {r.plan.map((a) => (
