@@ -60,6 +60,7 @@ def scan(prices: pd.DataFrame, ticker: str, horizon: int = HORIZON, step: int = 
             seen.add(key)
             events.append({
                 "ticker": ticker, "pattern": p["pattern"], "direction": p["direction"],
+                "start": p["start"], "end": p["end"], "level": p["level"], "target": p["target"],
                 "breakout_date": p["breakout_date"], "seen_date": prices.index[t].strftime("%Y-%m-%d"),
                 "entry": round(float(close[t]), 4), "fwd_return": round(float(fwd), 6),
                 "hit": bool(fwd > 0) if p["direction"] == "bullish" else bool(fwd < 0),
