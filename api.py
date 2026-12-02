@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 import lead_graph
 from common import llm
 from common.sqlite_log import SqliteToolLog
-from datalayer import prices
+from datalayer import broker, holdings, prices
 from specialists import STUBS
 
 logger = logging.getLogger("committee.api")
@@ -161,6 +161,36 @@ class Health(BaseModel):
     status: Literal["ok"]
     mock: bool = Field(description="True when the server runs stub specialists on mock data.")
     llm: bool = Field(description="True when the server has an OpenAI key and is not in mock mode.")
+    brokers: list[str] = Field(default_factory=list, description="Brokers this server can read positions from, such as `alpaca`.")
+
+
+# A portfolio is named by a private id the browser makes up. There are no accounts, so anyone who knows the id can
+# read or replace that portfolio, and the API never lists portfolios.
+_PORTFOLIO_NAME = re.compile(r"[A-Za-z0-9_-]{3,40}")
+_RESERVED = frozenset({"demo", "default"})
+
+
+class PortfolioUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(description="A private id for this portfolio, 3 to 40 letters, digits, `-` or `_`. `demo` and `default` are reserved.")
+    csv: str = Field(max_length=100_000, description="CSV text with columns `ticker`, `shares` and optionally `cost_basis`.")
+
+
+class PortfolioSync(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    provider: Literal["alpaca"]
+
+
+class Position(BaseModel):
+    ticker: str
+    shares: float
+    cost_basis: float | None = None
+
+
+class PortfolioOut(BaseModel):
+    portfolio: str
+    positions: list[Position]
 
 
 class Error(BaseModel):
@@ -242,7 +272,47 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
 
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
-        return Health(status="ok", mock=mock, llm=llm.available() and not mock)
+        return Health(status="ok", mock=mock, llm=llm.available() and not mock, brokers=broker.configured())
+
+    def _name(name: str, *, allow_demo: bool = False) -> str:
+        name = name.strip()
+        if not _PORTFOLIO_NAME.fullmatch(name) or (name in _RESERVED and not (allow_demo and name == "demo")):
+            raise HTTPException(422, "Portfolio names are 3 to 40 letters, digits, - or _, and cannot be demo or default.")
+        return name
+
+    def _saved(name: str, rows: list[dict]) -> PortfolioOut:
+        return PortfolioOut(portfolio=name, positions=[Position.model_validate(r) for r in rows])
+
+    @app.post("/portfolio", summary="Save a portfolio from CSV text",
+              responses={422: {"model": Error, "description": "A bad name, or a CSV that could not be read."}})
+    def save_portfolio(body: PortfolioUpload) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            return _saved(name, holdings.import_holdings_text(body.csv, name, log))
+        except ValueError as e:
+            raise HTTPException(422, redact(str(e)))
+
+    @app.get("/portfolio/{name}", summary="The positions saved under a portfolio name",
+             responses={404: {"model": Error, "description": "Nothing is saved under this name."}})
+    def read_portfolio(name: str) -> PortfolioOut:
+        rows = holdings.get_holdings(_name(name, allow_demo=True), log)
+        if not rows:
+            raise HTTPException(404, "No holdings are saved under this name.")
+        return _saved(name.strip(), rows)
+
+    @app.post("/portfolio/sync", summary="Fill a portfolio from a connected broker (read-only)",
+              responses={422: {"model": Error, "description": "A bad name."},
+                         502: {"model": Error, "description": "The broker could not be reached or refused the keys."}})
+    def sync_portfolio(body: PortfolioSync) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            positions = broker.fetch_positions(body.provider)
+            if not positions:
+                raise broker.BrokerError("That account has no long positions to import.")
+            return _saved(name, holdings.import_holdings_text(
+                broker.to_csv(positions), name, log, label=body.provider, source=body.provider))
+        except broker.BrokerError as e:
+            raise HTTPException(502, str(e))
 
     @app.post("/clarify", summary="Should the user be asked for a time frame first?")
     def clarify(body: ClarifyRequest) -> Clarify:

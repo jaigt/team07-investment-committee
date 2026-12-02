@@ -8,6 +8,10 @@ trace and highlights that row.
 There is no build step. `index.html` loads React and Babel from cdnjs (pinned versions), so the browser needs
 internet access. If Node is installed later, this can move to Vite without changing `app.jsx` much.
 
+## Your portfolio
+
+The Portfolio menu has `+ Add my portfolio…`: upload or paste a CSV, or (if the server has Alpaca keys) read positions from an Alpaca account. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
+
 ## Run it (two terminals, from the repo root)
 
 ```

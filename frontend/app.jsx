@@ -470,12 +470,97 @@ async function askCommittee(body) {
   return res.json();
 }
 
+// Saved portfolios live on the server under a private id this browser makes up; there are no accounts.
+// The ids are remembered here so the dropdown can list them. Anyone who knows an id can read that portfolio.
+const MINE_KEY = "committee.portfolios";
+function loadMine() { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch { return []; } }
+function rememberMine(list) { try { localStorage.setItem(MINE_KEY, JSON.stringify(list)); } catch {} }
+const newPortfolioId = () => "p-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+async function postJson(path, body) {
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch { throw new Error(`Could not reach the committee API at ${API}.`); }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof j.detail === "string" ? j.detail : `The API answered with status ${res.status}.`);
+  return j;
+}
+
+const SAMPLE_CSV = "ticker,shares,cost_basis\nAAPL,10,150\nMSFT,5,300\nKO,20,\n";
+
+// "Add your portfolio": upload or paste a CSV, or read the positions from a connected broker.
+function PortfolioPanel({ brokers, onSaved, onClose }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [label, setLabel] = useState("");
+  const id = useRef(newPortfolioId()).current;
+
+  async function save(path, body, name) {
+    setBusy(true); setError("");
+    try {
+      const out = await postJson(path, body);
+      onSaved({ id: out.portfolio, label: label.trim() || name, n: out.positions.length });
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  const readFile = (f) => { if (f) f.text().then((t) => { setText(t); if (!label) setLabel(f.name.replace(/\.csv$/i, "")); }); };
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Add your portfolio" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>Add your portfolio</h2>
+          <button type="button" className="x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <p className="modal-note">
+          The risk manager and market briefer read your holdings from here. They are saved on the committee server under a
+          private id kept in this browser, with no account. Anyone who has that id could read them, so use a sample portfolio if you
+          would rather not share real holdings.
+        </p>
+
+        {brokers.includes("alpaca") && (
+          <div className="modal-sec">
+            <b>Connect a broker</b>
+            <button type="button" className="choice" disabled={busy}
+                    onClick={() => save("/portfolio/sync", { name: id, provider: "alpaca" }, "Alpaca account")}>
+              Read positions from Alpaca (read-only)
+            </button>
+            <small>The server reads positions with its own keys. It cannot place orders.</small>
+          </div>
+        )}
+
+        <div className="modal-sec">
+          <b>Upload or paste a CSV</b>
+          <input type="file" accept=".csv,text/csv" onChange={(e) => readFile(e.target.files[0])} aria-label="Choose a CSV file" />
+          <textarea className="csv" value={text} onChange={(e) => setText(e.target.value)} rows={6} spellCheck={false}
+                    placeholder={"ticker,shares,cost_basis\nAAPL,10,150\nMSFT,5"} aria-label="CSV text" />
+          <small>Columns: <code>ticker</code>, <code>shares</code>, and optionally <code>cost_basis</code> (per share).{" "}
+            <button type="button" className="link" onClick={() => setText(SAMPLE_CSV)}>Use a sample</button></small>
+          <input className="name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name it (optional)" aria-label="Portfolio name" maxLength={30} />
+        </div>
+
+        {error && <div className="modal-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="choice plain" onClick={onClose}>Cancel</button>
+          <button type="button" className="primary" disabled={busy || !text.trim()}
+                  onClick={() => save("/portfolio", { name: id, csv: text }, "My portfolio")}>
+            {busy ? "Saving…" : "Save portfolio"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [turns, setTurns] = useState([]);
   const [text, setText] = useState("");
   const [horizon, setHorizon] = useState("");
   const [portfolio, setPortfolio] = useState("");
   const [health, setHealth] = useState(null);
+  const [mine, setMine] = useState(loadMine);
+  const [adding, setAdding] = useState(false);
   const bottom = useRef(null);
   const busy = turns.some((t) => t.status === "loading");
 
@@ -483,6 +568,11 @@ function App() {
     fetch(`${API}/health`).then((r) => r.json()).then(setHealth).catch(() => setHealth(false));
   }, []);
   useEffect(() => { bottom.current && bottom.current.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
+
+  function saved(p) {
+    const list = [...mine.filter((m) => m.id !== p.id), p];
+    setMine(list); rememberMine(list); setPortfolio(p.id); setAdding(false);
+  }
 
   async function run(id, question, h, p) {
     setTurns((t) => t.map((x) => (x.id === id ? { ...x, horizon: h, status: "loading", options: undefined } : x)));
@@ -558,6 +648,8 @@ function App() {
       {turns.map((t) => <Turn key={t.id} turn={t} onPick={(turn, h) => run(turn.id, turn.question, h, turn.portfolio)} />)}
       <div ref={bottom} />
 
+      {adding && <PortfolioPanel brokers={(health && health.brokers) || []} onSaved={saved} onClose={() => setAdding(false)} />}
+
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <div className="composer-inner">
           <div className="inputbar">
@@ -578,9 +670,11 @@ function App() {
               </select>
             </label>
             <label>Portfolio
-              <select value={portfolio} onChange={(e) => setPortfolio(e.target.value)}>
+              <select value={portfolio} onChange={(e) => (e.target.value === "__add" ? setAdding(true) : setPortfolio(e.target.value))}>
                 <option value="">none</option>
-                <option value="demo">demo</option>
+                <option value="demo">demo (sample)</option>
+                {mine.map((m) => <option key={m.id} value={m.id}>{m.label} ({m.n})</option>)}
+                <option value="__add">+ Add my portfolio…</option>
               </select>
             </label>
           </div>

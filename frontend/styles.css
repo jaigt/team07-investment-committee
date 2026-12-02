@@ -286,3 +286,21 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 @media (prefers-reduced-motion: reduce) { .turn .card, .turn .finding, .turn details.trace { animation: none; } }
 @media (max-width: 520px) { .tiles { grid-template-columns: repeat(2, 1fr); } .findings { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { header.top h1 { font-size: 15px; } .logo { width: 34px; height: 34px; } }
+
+/* add-portfolio dialog */
+.modal-back { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; }
+.modal { width: min(560px, 100%); max-height: 92vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px 20px; box-shadow: var(--shadow); animation: rise .25s ease both; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; }
+.modal-head h2 { margin: 0; font-size: 18px; }
+.modal .x { border: 0; background: transparent; color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; }
+.modal-note { color: var(--muted); font-size: 13px; margin: 8px 0 14px; }
+.modal-sec { display: grid; gap: 8px; margin-bottom: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.modal-sec small { color: var(--muted); font-size: 12px; }
+.modal textarea.csv, .modal input.name { width: 100%; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 8px 10px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.modal input.name { font-family: inherit; font-size: 13px; }
+.modal input[type=file] { font-size: 12.5px; color: var(--muted); }
+.modal .link { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
+.modal-error { color: var(--bear); background: var(--bear-bg); border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 12px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.modal .primary { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 10px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+.modal .primary:disabled, .modal .choice:disabled { opacity: .4; cursor: default; }

@@ -14,7 +14,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False}
+    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False, "brokers": []}
 
 
 def test_ask_returns_the_answer_with_its_trace(client):

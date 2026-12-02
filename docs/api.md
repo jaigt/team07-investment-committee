@@ -117,11 +117,23 @@ Each finding's `evidence` lists the ids of the `trace` rows its numbers came fro
 
 A bad request (blank `question`, unknown `horizon`) returns 422. If the graph raises, the response is a 500 whose `detail` names only the error type; the full error is in the server log, because it can contain request URLs.
 
+## Portfolios
+
+A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 16 hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
+
+| Call | What it does |
+|---|---|
+| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. 422 with the reason if the CSV is wrong. |
+| `GET /portfolio/{name}` | The saved positions, or 404. |
+| `POST /portfolio/sync` `{"name", "provider": "alpaca"}` | Reads the long positions from a broker account and saves them. 502 if the broker is unreachable or refuses the keys. |
+
+`GET /health` lists `brokers`: the providers this server has keys for. Broker keys stay in the server's environment (`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, and `ALPACA_BASE_URL`, which defaults to Alpaca's paper-trading account). The code only reads positions; it has no order calls. A saved portfolio is then used by passing its name as `portfolio` to `/ask`.
+
 ## Not included yet
 
 These were left out of the first version on purpose. Each one waits on a decision.
 
-- **Listing or uploading portfolios.** `portfolio` takes the name of one already saved with `import_holdings`. Whether the API needs a list endpoint, a CSV upload endpoint, or neither depends on how the UI handles portfolios.
+- **Listing portfolios.** There is no list endpoint on purpose: there are no accounts, so a list would show everyone's portfolios. The browser remembers its own ids.
 - **Authentication.** Anyone who can reach the server can call `/ask`. The plan is to restrict access at the Cloud Run level when it is deployed, so do not put this on a public URL before then: every request spends the class OpenAI key.
 - **Rate limiting and a cap on output tokens.** Same reason, decided with deployment.
 - **Streaming.** `/ask` returns once the whole graph has finished. There are no partial results while specialists run.
