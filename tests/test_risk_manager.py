@@ -306,3 +306,53 @@ def test_apple_purchase_keeps_other_projected_breaches(log, tmp_path, fake_price
 def test_mock_mode_still_uses_the_fixed_number_stub():
     from specialists import risk_stub
     assert STUBS["risk"] is risk_stub
+
+
+# ---- what-if purchases of any ticker ----
+
+def test_parse_trade_reads_shares_percent_and_dollars():
+    from risk_manager import parse_trade
+    assert parse_trade("What if I buy 50 shares of Tesla?", ["TSLA"]) == {"ticker": "TSLA", "kind": "shares", "amount": 50.0}
+    assert parse_trade("Should I put another 10% of my portfolio into Nvidia?", ["NVDA"]) == \
+        {"ticker": "NVDA", "kind": "percent", "amount": pytest.approx(0.1)}
+    assert parse_trade("Should I invest $5,000 in MSFT?", ["MSFT"]) == {"ticker": "MSFT", "kind": "dollars", "amount": 5000.0}
+    assert parse_trade("Should I invest $2k in MSFT?", ["MSFT"])["amount"] == 2000.0
+
+
+def test_parse_trade_needs_exactly_one_ticker_and_a_plain_amount():
+    from risk_manager import parse_trade
+    assert parse_trade("Should I buy 10 shares of AAPL or MSFT?", ["AAPL", "MSFT"]) is None
+    assert parse_trade("How risky is my portfolio?", []) is None
+    assert parse_trade("Is Tesla up 10% this month?", ["TSLA"]) is None
+
+
+def test_a_percent_purchase_of_a_new_stock_gives_both_the_new_cash_and_the_reallocated_weight(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0, "NVDA": 200.0})
+    f = risk_manager(Request(question="Should I put another 10% of my portfolio into Nvidia?", run_id="r1",
+                             portfolio="demo", tickers=["NVDA"]), log)
+    post = log.for_run("r1")[-1]["output"]["post_trade"]
+    assert post["ticker"] == "NVDA" and post["trade_value"] == pytest.approx(1100.0)
+    nvda = next(p for p in post["positions"] if p["ticker"] == "NVDA")
+    assert nvda["weight"] == pytest.approx(0.1 / 1.1, abs=1e-6) and post["reallocated_weight"] == pytest.approx(0.1)
+    assert "NVDA would be 9.09% of the portfolio" in f.summary and "NVDA would be 10.00%" in f.summary
+    assert clean(f.summary, log) == []
+
+
+def test_a_dollar_purchase_of_a_held_stock_adds_to_its_position(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 10})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    f = risk_manager(Request(question="Should I invest $1,000 in AAPL?", run_id="r1", portfolio="demo",
+                             tickers=["AAPL"]), log)
+    post = log.for_run("r1")[-1]["output"]["post_trade"]
+    assert post["added_shares"] == 10 and post["trade_value"] == 1000.0
+    assert next(p for p in post["positions"] if p["ticker"] == "AAPL")["weight"] == pytest.approx(2000 / 3000, abs=1e-6)
+    assert clean(f.summary, log) == []
+
+
+def test_a_purchase_of_a_stock_without_prices_says_so_and_flags_nothing(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 10})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})        # no NVDA prices
+    f = risk_manager(Request(question="Should I buy 5 shares of Nvidia?", run_id="r1", portfolio="demo",
+                             tickers=["NVDA"]), log)
+    assert "I need prices for NVDA" in f.summary and f.risk_flags == []
