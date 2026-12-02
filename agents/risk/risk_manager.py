@@ -19,6 +19,10 @@ Rules, so nothing is invented:
   - req.portfolio unset falls back to "demo", the portfolio the evaluation set uses
 
 Historical risk uses overlapping adjusted closes over the requested period.
+
+Profit is shown next to what it costs: the portfolio's return over that history beside SPY's over the same dates
+(left out if SPY prices cannot be fetched), and, on a what-if purchase, the estimated trading cost from
+common/costs.py. Both are logged, so their sentences pass the fact checker.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ import re
 import pandas as pd
 
 from common.contract import Finding, Request
+from common.costs import one_way_bps, trade_cost
 
 WEIGHT_LIMIT = 0.10          # rule 1: one stock over 10% of the portfolio breaks the user's limit
 DEFAULT_PORTFOLIO = "demo"
@@ -129,6 +134,23 @@ def historical_risk(holdings: list[dict], histories: dict) -> dict:
     }
 
 
+def vs_spy(holdings: list[dict], histories: dict, log, period: str) -> dict:
+    """Return of today's holdings over the aligned history, and SPY's over the same dates. {} if either is unavailable."""
+    from datalayer.prices import get_prices
+    try:
+        prices = pd.concat(histories, axis=1, join="inner")
+        shares = pd.Series({h["ticker"]: float(h["shares"]) for h in holdings})[prices.columns]
+        value = (prices * shares).sum(axis=1)
+        spy = get_prices("SPY", period, log)["Close"].dropna().sort_index().loc[prices.index[0]:prices.index[-1]]
+        if len(value) < 2 or len(spy) < 2 or value.iloc[0] <= 0 or spy.iloc[0] <= 0:
+            return {}
+        return {"portfolio_return": round(float(value.iloc[-1] / value.iloc[0] - 1), 6),
+                "spy_return": round(float(spy.iloc[-1] / spy.iloc[0] - 1), 6),
+                "return_start": prices.index[0].date().isoformat(), "return_end": prices.index[-1].date().isoformat()}
+    except Exception:   # a benchmark is extra; never let it cost the user the risk answer
+        return {}
+
+
 def _no_numbers(text: str) -> Finding:
     return Finding(agent="risk", stance="neutral", confidence=0.1, summary=text)
 
@@ -161,6 +183,9 @@ def _summary(portfolio: str, out: dict) -> str:
                  f"({out['history_start']} to {out['history_end']}).")
         s.append(f"Historical 95% one-day Value at Risk was ${out['var_95_usd']:,.2f} "
                  f"({_pct(out['var_95'])}% of portfolio value). Losses can exceed this estimate.")
+        if "spy_return" in out:
+            s.append(f"Over the same dates ({out['return_start']} to {out['return_end']}) your current holdings "
+                     f"returned {_pct(out['portfolio_return'])}%, against {_pct(out['spy_return'])}% for SPY.")
     else:
         s.append("I need sufficient overlapping price history for every holding to estimate portfolio volatility and Value at Risk.")
     return " ".join(s)
@@ -187,6 +212,8 @@ def risk_manager(req: Request, log, period: str = PERIOD,
            "price_dates": dates, "missing": missing}
     if not missing:
         out.update(historical_risk(holdings, histories))
+        if "volatility" in out:
+            out.update(vs_spy(holdings, histories, log, period))
 
     trade_summary = ""
     breaches = out["breaches"]
@@ -205,12 +232,17 @@ def risk_manager(req: Request, log, period: str = PERIOD,
             apple = next(p for p in projected["positions"] if p["ticker"] == "AAPL")
             breaches = ["AAPL"] if "AAPL" in projected["breaches"] else []
             limit = _pct(weight_limit).rstrip("0").rstrip(".")
-            out["post_trade"] = {"added_shares": added, **projected}
+            value = added * closes["AAPL"]
+            out["post_trade"] = {"added_shares": added, **projected, "trade_value": round(value, 2),
+                                 "trade_cost_usd": round(trade_cost(value), 2),
+                                 "trade_cost_fraction": one_way_bps() / 10_000}
             limit_result = "above" if breaches else "at or below"
             trade_summary = (
                 f" Assuming the {added} additional AAPL shares are funded with new cash, "
                 f"AAPL would be {_pct(apple['weight'])}% of the portfolio, "
-                f"{limit_result} the {limit}% single-stock limit."
+                f"{limit_result} the {limit}% single-stock limit. "
+                f"Buying them is about ${value:,.2f}; at an assumed trading cost of "
+                f"{_pct(one_way_bps() / 10_000)}% that costs about ${trade_cost(value):,.2f}."
             )
     row = log.record("portfolio_weights", {"portfolio": portfolio, "period": period,
                                            "weight_limit": weight_limit},

@@ -96,7 +96,7 @@ def test_concentrated_portfolio_breaches_the_limit_and_every_number_is_traceable
     assert f.agent == "risk" and f.stance == "bearish" and f.confidence == 0.9
     assert f.risk_flags == ["single_stock_limit"]
     rows = [e for e in log.for_run("r1") if e["tool"] != "import_holdings"]   # the test's own setup row
-    assert [e["tool"] for e in rows] == ["get_prices", "price_return"] * 3 + ["portfolio_weights"]
+    assert [e["tool"] for e in rows] == ["get_prices", "price_return"] * 3 + ["get_prices", "portfolio_weights"]   # the extra pull is SPY
     w = rows[-1]
     assert f.evidence == [w["id"]] and w["derived"] and w["source"] == "agent"
     assert w["output"]["portfolio_value"] == 39300.0
@@ -214,7 +214,7 @@ def test_risk_manager_runs_through_the_graph_and_passes_the_fact_check(log, tmp_
     assert r["resolution"]["stance"] == "bearish" and r["resolution"]["rule"] is None
     assert "AAPL is 68.70%" in r["answer"]
     assert "AAPL and TSM are each over the 10% single-stock limit" in r["answer"]
-    assert [e["tool"] for e in r["log"]] == ["get_prices", "price_return"] * 3 + ["portfolio_weights"]
+    assert [e["tool"] for e in r["log"]] == ["get_prices", "price_return"] * 3 + ["get_prices", "portfolio_weights"]   # the extra pull is SPY
 
 
 def test_a_real_breach_overrides_a_bullish_specialist(log, tmp_path, fake_prices):
@@ -251,6 +251,44 @@ def test_q42_uses_post_purchase_apple_weight_for_the_risk_override(log, tmp_path
     assert "AAPL would be 52.38%" in result["answer"]
     from datalayer.holdings import get_holdings
     assert {h["ticker"]: h["shares"] for h in get_holdings("demo", log)}["AAPL"] == 10
+
+
+def test_the_return_is_stated_next_to_spys_and_both_are_logged(log, tmp_path, fake_prices, monkeypatch):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 10})
+    series = {"AAPL": [100.0] * 29 + [110.0], "VTI": [100.0] * 29 + [130.0], "SPY": [50.0] * 29 + [55.0]}
+    monkeypatch.setattr(prices, "_download", lambda t, period, cache_dir: pd.DataFrame({"Close": series[t]}, index=DAYS))
+    f = risk_manager(req(), log)
+    out = log.for_run("r1")[-1]["output"]
+    assert out["portfolio_return"] == pytest.approx(0.2) and out["spy_return"] == pytest.approx(0.1)
+    assert out["return_start"] == DAYS[0].date().isoformat() and out["return_end"] == DAYS[-1].date().isoformat()
+    assert "your current holdings returned 20.00%, against 10.00% for SPY" in f.summary
+    assert clean(f.summary, log) == []
+
+
+def test_without_spy_prices_the_return_sentence_is_left_out_and_the_answer_stands(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 10})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})        # the fake returns no data for SPY
+    f = risk_manager(req(), log)
+    out = log.for_run("r1")[-1]["output"]
+    assert "spy_return" not in out and "SPY" not in f.summary and "Value at Risk" in f.summary
+    assert clean(f.summary, log) == []
+
+
+def test_a_what_if_purchase_states_its_trading_cost_and_the_sentence_survives_the_fact_check(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 100})
+    fake_prices({"AAPL": 200.0, "VTI": 100.0})
+    f = risk_manager(req("What if I add 100 more shares of Apple?"), log)
+    post = log.for_run("r1")[-1]["output"]["post_trade"]
+    assert post["trade_value"] == 20000.0 and post["trade_cost_usd"] == 20.0 and post["trade_cost_fraction"] == 0.001
+    assert "Buying them is about $20,000.00; at an assumed trading cost of 0.10% that costs about $20.00." in f.summary
+    assert clean(f.summary, log) == []
+
+
+def test_a_plain_risk_question_logs_no_trade_cost(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 100})
+    fake_prices({"AAPL": 200.0, "VTI": 100.0})
+    f = risk_manager(req(), log)
+    assert "post_trade" not in log.for_run("r1")[-1]["output"] and "trading cost" not in f.summary
 
 
 def test_mock_mode_still_uses_the_fixed_number_stub():

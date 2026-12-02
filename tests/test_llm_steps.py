@@ -11,12 +11,17 @@ from specialists import STUBS
 
 class FakeLLM:
     """Stands in for common.llm.complete: canned replies, records what it was sent."""
-    def __init__(self, plan=None, answer=None):
-        self.plan, self.answer, self.calls = plan, answer, []
+    def __init__(self, plan=None, answer=None, assess=llm.LLMError("no assessment canned")):
+        self.plan, self.answer, self.assess, self.calls = plan, answer, assess, []
+
+    @property
+    def draft(self):
+        """The wording call. The assessment runs beside it, so its position among the calls is not fixed."""
+        return next(c for c in self.calls if not c[2])
 
     def __call__(self, system, user, *, json_mode=False, max_tokens=0):
         self.calls.append((system, user, json_mode))
-        reply = self.plan if json_mode else self.answer
+        reply = (self.assess if system.startswith("You review") else self.plan) if json_mode else self.answer
         if isinstance(reply, Exception):
             raise reply
         return reply if isinstance(reply, str) else json.dumps(reply)
@@ -77,7 +82,7 @@ def test_llm_wording_is_used_and_sees_findings_and_conclusion(ask):
     r = ask("Is AAPL cheap, and how is the trend?", fake)
     assert r["draft_source"] == "llm" and r["dropped"] == []
     assert r["answer"] == "AAPL looks pricey at 31.2x earnings against 27.8x for peers. The trend is up."
-    sent = fake.calls[1][1]
+    sent = fake.draft[1]
     assert "Question: Is AAPL cheap, and how is the trend?" in sent
     assert "value analyst (bearish): AAPL trades at 31.2x" in sent
     assert "Conclusion: The specialists disagree, so both views are shown." in sent
@@ -90,7 +95,7 @@ def test_llm_wording_is_used_and_sees_findings_and_conclusion(ask):
 def test_no_conclusion_line_when_there_is_nothing_to_conclude(ask, question, agents):
     fake = FakeLLM(plan={"agents": agents, "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.")
     ask(question, fake)
-    sent = fake.calls[1][1]
+    sent = fake.draft[1]
     if len(agents) == 1:
         assert "Conclusion" not in sent and "do not disagree" not in sent
     else:
@@ -101,8 +106,18 @@ def test_a_number_the_llm_invents_is_dropped(ask):
     fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]},
                    answer="AAPL trades at 31.2x earnings. Analysts expect EPS of $9.15 next year.")
     r = ask("Is AAPL cheap, and what do analysts expect?", fake)
-    assert r["dropped"] == ["$9.15"] and r["answer"] == "AAPL trades at 31.2x earnings."
-    assert r["draft_source"] == "llm"
+    assert r["dropped"] == ["$9.15"]
+    assert r["draft_source"] == "plain (llm draft failed the fact check)" and r["ownership"]["wording"] == "model"
+    assert r["answer"] == r["draft_plain"]   # one sentence kept, one removed: half the draft is gone
+
+
+def test_one_invented_number_in_a_longer_llm_answer_only_loses_its_sentence(ask):
+    fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]},
+                   answer="AAPL trades at 31.2x earnings. That is above its peers. "
+                          "Analysts expect EPS of $9.15 next year.")
+    r = ask("Is AAPL cheap, and what do analysts expect?", fake)
+    assert r["dropped"] == ["$9.15"] and r["answer"] == "AAPL trades at 31.2x earnings. That is above its peers."
+    assert r["draft_source"] == "llm" and r["ownership"]["wording"] == "llm"
 
 
 def test_llm_answer_with_nothing_traceable_falls_back_to_the_plain_draft(ask):
@@ -138,7 +153,7 @@ def test_draft_prompt_tells_the_llm_not_to_repeat_a_premise_the_findings_contrad
     fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
                    answer="Exxon is not cheap on these figures. The trend is up.")
     ask("Exxon looks cheap but its trend is down. What is your view?", fake)
-    system, user, _ = fake.calls[1]
+    system, user, _ = fake.draft
     assert "Never repeat that view as your own" in system
     assert "if a finding says otherwise, open by saying plainly" in system
     assert "Question: Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings
@@ -150,6 +165,47 @@ def test_draft_prompt_keeps_a_hedged_conclusion_hedged_and_limits_price_words(as
     fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
                    answer="The weighted vote leans bearish, but that is not a verdict.")
     ask("Exxon looks cheap but its trend is down. What is your view?", fake)
-    system = fake.calls[1][0]
+    system = fake.draft[0]
     assert "leans one way but is not a verdict" in system and "never state it as the view" in system
     assert "Do not carry a price word from the question" in system
+
+
+def test_assess_returns_the_llms_read_and_sees_the_findings(ask):
+    fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.",
+                   assess={"stance": "bearish", "confidence": "medium", "reason": "Only valuation was checked."})
+    r = ask("Is AAPL cheap?", fake)
+    assert r["confidence"]["llm"] == {"stance": "bearish", "confidence": "medium", "reason": "Only valuation was checked."}
+    system, user, json_mode = next(c for c in fake.calls if c[0].startswith("You review"))
+    assert json_mode and "value analyst (bearish): AAPL trades at 31.2x" in user and "Question: Is AAPL cheap?" in user
+
+
+def test_assess_reason_with_a_digit_is_dropped_but_the_level_is_kept(ask):
+    fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.",
+                   assess={"stance": "bearish", "confidence": "high", "reason": "P/E of 31 is high."})
+    assert ask("Is AAPL cheap?", fake)["confidence"]["llm"] == {"stance": "bearish", "confidence": "high", "reason": None}
+
+
+@pytest.mark.parametrize("bad", [llm.LLMError("timeout"), "not json", {"stance": "up", "confidence": "high"},
+                                 {"stance": "bullish", "confidence": 0.9}])
+def test_a_failed_assessment_is_none_and_the_answer_is_unchanged(ask, bad):
+    fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.", assess=bad)
+    r = ask("Is AAPL cheap?", fake)
+    assert r["confidence"]["llm"] is None and r["answer"] == "AAPL trades at 31.2x earnings."
+    assert r["ownership"]["agrees"] is None and r["ownership"]["llm_stance"] is None
+
+
+def test_a_disagreeing_assessment_is_recorded_and_never_acted_on(ask):
+    fake = FakeLLM(plan={"agents": ["value"], "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.",
+                   assess={"stance": "bullish", "confidence": "low", "reason": "Thin evidence."})
+    r = ask("Is AAPL cheap?", fake)
+    assert r["resolution"]["stance"] == "bearish"
+    assert r["ownership"]["stance"] == "model" and r["ownership"]["llm_stance"] == "bullish"
+    assert r["ownership"]["agrees"] is False and "bullish" in r["ownership"]["reason"]
+
+
+def test_the_llm_is_not_asked_to_assess_when_it_is_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "complete", lambda *a, **k: pytest.fail("LLM must not be called"))
+    r = lead_graph.run("Is AAPL cheap?", log=SqliteToolLog(str(tmp_path / "t.db")),
+                       graph=lead_graph.build_graph(STUBS))
+    assert r["confidence"] == {"llm": None, "statistical": []}
+    assert r["ownership"]["wording"] == "model" and r["ownership"]["numbers"] == "model"

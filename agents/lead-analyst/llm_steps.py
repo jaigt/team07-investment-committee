@@ -1,8 +1,8 @@
-"""The lead analyst's two LLM steps: plan the question, and word the answer.
+"""The lead analyst's three LLM steps: plan the question, word the answer, and give its own read of the findings.
 
-Both raise common.llm.LLMError on any failure; lead_graph falls back to the
-keyword router and the plain joined draft. Neither step may introduce a number:
-the plan has none, and the worded answer goes through the fact checker.
+All raise common.llm.LLMError on any failure; lead_graph falls back to the keyword router and the plain joined
+draft, and records no LLM read. No step may introduce a number: the plan has none, the worded answer goes
+through the fact checker, and the read's reason is dropped if it contains a digit.
 """
 from __future__ import annotations
 
@@ -80,6 +80,17 @@ _DRAFT_SYSTEM = (
     "- Plain prose, at most 8 sentences, each sentence complete on its own."
 )
 
+_ASSESS_SYSTEM = (
+    "You review findings from specialist analysts against the user's question. Reply with a JSON object "
+    '{"stance": "bullish|bearish|neutral", "confidence": "low|medium|high", "reason": "..."}.\n'
+    "stance: the overall lean of the findings as they bear on the question.\n"
+    "confidence: how well the findings answer the question and how much they agree with each other. "
+    "Low if they miss what was asked or conflict, high only if they answer it directly and agree.\n"
+    "reason: one plain sentence, under 30 words, with no digits and no figures of any kind."
+)
+_STANCES, _LEVELS = ("bullish", "bearish", "neutral"), ("low", "medium", "high")
+_DIGIT = re.compile(r"\d")
+
 
 def plan(question: str) -> dict:
     """{"agents": [...], "tickers": [...]} with unknown agents and malformed tickers removed."""
@@ -100,3 +111,17 @@ def word_answer(question: str, findings: list[Finding], conclusion: str) -> str:
     if conclusion:
         lines += ["", f"Conclusion: {conclusion}"]
     return llm.complete(_DRAFT_SYSTEM, "\n".join(lines))
+
+
+def assess(question: str, findings: list[Finding]) -> dict:
+    """The LLM's own read: {"stance", "confidence", "reason"}. reason is None if it held a digit, because
+    it does not go through the fact checker."""
+    lines = [f"Question: {question}", "", "Findings:"]
+    lines += [f"- {f.agent} analyst ({f.stance}): {f.summary}" for f in findings]
+    data = llm.complete_json(_ASSESS_SYSTEM, "\n".join(lines), max_tokens=1000)
+    stance, level, reason = data.get("stance"), data.get("confidence"), data.get("reason")
+    if stance not in _STANCES or level not in _LEVELS:
+        raise llm.LLMError(f"assessment has the wrong shape: {data!r}")
+    if not isinstance(reason, str) or not reason.strip() or _DIGIT.search(reason):
+        reason = None
+    return {"stance": stance, "confidence": level, "reason": reason}

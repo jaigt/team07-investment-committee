@@ -232,3 +232,20 @@ def test_briefings_are_listed_newest_first(client):
     found = client.get("/portfolio/demo/briefings").json()
     assert len(found) == 2 and found[0]["id"] > found[1]["id"]
     assert found[0]["text"].startswith(f"Your portfolio is worth ${found[0]['portfolio_value']:,.2f}.")
+
+
+def test_ask_reports_who_owns_the_answer_and_both_kinds_of_confidence(client):
+    body = client.post("/ask", json={"question": "Is AAPL cheap?"}).json()
+    assert body["ownership"]["numbers"] == body["ownership"]["stance"] == "model"
+    assert body["ownership"]["wording"] == "model" and body["ownership"]["agrees"] is None   # mock mode never uses the LLM
+    assert body["confidence"] == {"llm": None, "statistical": []}
+
+
+def test_confidence_models_carry_the_row_ids_and_levels():
+    c = api.Confidence.model_validate({
+        "llm": {"stance": "neutral", "confidence": "medium", "reason": None},
+        "statistical": [{"measure": "typical_month_move", "value": 0.083, "ticker": "AAPL", "basis": "x", "row": 3},
+                        {"measure": "var_95", "value": 0.021, "usd": 1234.5, "portfolio": "demo", "basis": "y", "row": 4}]})
+    assert c.llm.confidence == "medium" and [s.row for s in c.statistical] == [3, 4]
+    with pytest.raises(Exception):
+        api.LlmConfidence.model_validate({"stance": "bullish", "confidence": 0.9, "reason": None})

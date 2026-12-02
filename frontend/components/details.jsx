@@ -61,11 +61,43 @@ function HoldingsCard({ o, label }) {
   );
 }
 
+// Two kinds of confidence, kept apart: the language model's judgement of how well the findings answer the question,
+// and ranges the analysts already logged. Left out entirely when neither is present.
+function ConfidenceCard({ r }) {
+  const c = r.confidence || {};
+  const llm = c.llm;
+  const stats = c.statistical || [];
+  const move = stats.find((s) => s.measure === "typical_month_move");
+  const risk = stats.find((s) => s.measure === "var_95");
+  if (!llm && stats.length === 0) return null;
+  const items = [
+    ["Typical one-month move", move && `±${fmt.pct(move.value)}`, move && `${move.ticker || "this stock"}, 2 months in 3`],
+    ["One-day value at risk", risk && (risk.usd != null ? fmt.usd(risk.usd) : fmt.pct(risk.value, 2)),
+      risk && "19 days in 20 lose less"],
+  ];
+  return (
+    <div className="card detail">
+      <h2>How sure is this?</h2>
+      {llm && (
+        <p>
+          <b>Confidence: {llm.confidence}.</b> {llm.reason}
+          <small className="muted"> The language model's view of how well the findings answer the question. It is not a probability.</small>
+        </p>
+      )}
+      {llm && r.ownership && r.ownership.agrees === false && (
+        <p className="muted small">The language model read the findings as {llm.stance}; the committee's verdict follows its fixed rules.</p>
+      )}
+      {stats.length > 0 && <Stats items={items} />}
+    </div>
+  );
+}
+
 function DetailCards({ r, label }) {
   return (
     <>
       {traceOutputs(r, "value_snapshot").slice(0, 3).map((o) => <ValueCard key={o.ticker} o={o} />)}
       {traceOutputs(r, "portfolio_weights").slice(0, 1).map((o, i) => <HoldingsCard key={i} o={o} label={label} />)}
+      <ConfidenceCard r={r} />
     </>
   );
 }

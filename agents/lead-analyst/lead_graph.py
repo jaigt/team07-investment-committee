@@ -1,6 +1,6 @@
 """Lead analyst: LangGraph supervisor graph.
 
-    route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check
+    route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership
 
 With OPENAI_API_KEY set, an LLM plans the question (which specialists, which
 tickers) and words the final answer (llm_steps.py). Without a key, or if a call
@@ -8,6 +8,11 @@ fails, the keyword router and the plain joined draft are used instead, so the
 graph always runs. The LLM never supplies a number: its answer goes through the
 fact checker like everything else. result["plan_source"] and
 result["draft_source"] say which path ran.
+
+`assess` runs beside `draft` and asks the LLM for its own read of the findings. `ownership` (ownership.py) then
+records who owns the numbers, the stance and the wording, picks the wording, and gathers the confidence figures:
+result["ownership"] and result["confidence"] = {"llm": {...} | None, "statistical": [...]}. Both nodes record
+None and move on if anything fails, so they cannot change or empty an answer.
 
 Conflict rules: rule 2 (untraceable claims dropped) is the fact checker, run on
 each finding before `resolve` and again on the final answer. Rules 1, 3 and 4
@@ -20,6 +25,7 @@ and returning {"stance", "rule", "show_both_sides", "trace"}.
 from __future__ import annotations
 
 import operator
+import re
 from dataclasses import replace
 from typing import Annotated, Callable, TypedDict
 
@@ -28,6 +34,7 @@ from langgraph.graph import END, START, StateGraph
 
 import factcheck
 import llm_steps
+import ownership
 from common import llm
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog, new_run, use_run
@@ -46,8 +53,15 @@ class State(TypedDict, total=False):
     draft: str
     draft_plain: str                                   # the non-LLM draft, kept as the fallback
     draft_source: str
+    assessment: dict | None                            # the LLM's own read of the findings
     answer: str
+    answer_plain: str | None                           # the checked plain draft, when an LLM draft was written
+    llm_dropped: int
+    llm_kept: int | None
+    plain_dropped: int
     dropped: list[str]
+    ownership: dict
+    confidence: dict
 
 
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
@@ -108,15 +122,41 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 out["draft_source"] = f"plain (llm failed: {e})"
         return out
 
+    def assess(state: State, config: RunnableConfig) -> dict:
+        if not (config["configurable"].get("use_llm") and state["plan"] and state["checked"]):
+            return {"assessment": None}
+        try:
+            return {"assessment": llm_steps.assess(state["request"].question, state["checked"])}
+        except Exception:   # a second opinion only: never let it touch the answer
+            return {"assessment": None}
+
     def fact_check(state: State, config: RunnableConfig) -> dict:
         rows = config["configurable"]["log"].for_run(state["request"].run_id)
-        res = factcheck.check(state["draft"], rows, state["request"].run_id)
-        dropped = state["dropped"] + [c.text for c in res.dropped]
-        answer = res.clean_text
-        if not answer and state["draft"] != state["draft_plain"]:   # the checker removed all of the LLM's wording
-            answer = factcheck.check(state["draft_plain"], rows, state["request"].run_id).clean_text
-            return {"answer": answer, "dropped": dropped, "draft_source": "plain (llm draft failed the fact check)"}
-        return {"answer": answer, "dropped": dropped}
+        run_id = state["request"].run_id
+        res = factcheck.check(state["draft"], rows, run_id)
+        out = {"answer": res.clean_text, "answer_plain": None, "llm_dropped": 0, "plain_dropped": 0, "llm_kept": None,
+               "dropped": state["dropped"] + [c.text for c in res.dropped]}
+        if state["draft"] != state["draft_plain"]:   # an LLM draft: also check the plain one so ownership can choose
+            plain = factcheck.check(state["draft_plain"], rows, run_id)
+            out.update(answer_plain=plain.clean_text, llm_dropped=len(res.dropped_sentences),
+                       plain_dropped=len(plain.dropped_sentences),
+                       llm_kept=len(re.split(r"(?<=[.!?])\s+", state["draft"].strip())) - len(res.dropped_sentences))
+        return out
+
+    def ownership_node(state: State, config: RunnableConfig) -> dict:
+        try:
+            rows = config["configurable"]["log"].for_run(state["request"].run_id)
+            picked = ownership.decide(
+                stance=state["resolution"]["stance"], assessment=state.get("assessment"),
+                draft_source=state["draft_source"], answer=state["answer"], answer_plain=state.get("answer_plain"),
+                llm_dropped=state.get("llm_dropped", 0), plain_dropped=state.get("plain_dropped", 0),
+                llm_kept=state.get("llm_kept"))
+            llm_read = state.get("assessment")
+            return {"answer": picked["answer"], "draft_source": picked["draft_source"],
+                    "ownership": picked["ownership"],
+                    "confidence": {"llm": llm_read, "statistical": ownership.statistical(rows)}}
+        except Exception:   # the answer from fact_check stands; only the record is lost
+            return {"ownership": None, "confidence": {"llm": None, "statistical": []}}
 
     g = StateGraph(State)
     g.add_node("route", route)
@@ -126,13 +166,17 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
     g.add_node("check_findings", check_findings)
     g.add_node("resolve", resolve)
     g.add_node("draft", draft)
+    g.add_node("assess", assess)
     g.add_node("fact_check", fact_check)
+    g.add_node("ownership", ownership_node)
     g.add_edge(START, "route")
     g.add_conditional_edges("route", fan_out, [*specialists, "check_findings"])
     g.add_edge("check_findings", "resolve")
     g.add_edge("resolve", "draft")
-    g.add_edge("draft", "fact_check")
-    g.add_edge("fact_check", END)
+    g.add_edge("resolve", "assess")       # runs beside draft, so its LLM call adds no wait
+    g.add_edge(["draft", "assess"], "fact_check")
+    g.add_edge("fact_check", "ownership")
+    g.add_edge("ownership", END)
     return g.compile()
 
 
