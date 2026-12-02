@@ -85,9 +85,12 @@ function Verdict({ r }) {
           {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
           {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
         </div>
+        {(res.rule === 3 || res.rule === 4) && (
+          <small className="votenote">The scores above are each analyst's signal strength, weighted by time frame. They are scores, not probabilities.</small>
+        )}
         {v && total > 0 && (
           <div className="votes">
-            <div className="votebar" role="img" aria-label={`Weighted vote: bullish ${v.bullish}, bearish ${v.bearish}`}>
+            <div className="votebar" role="img" aria-label={`Weighted vote, from signal strength: bullish ${v.bullish}, bearish ${v.bearish}`}>
               <div className="b" style={{ width: `${(v.bullish / total) * 100}%` }} />
               <div className="r" style={{ width: `${(v.bearish / total) * 100}%` }} />
             </div>

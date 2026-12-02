@@ -90,7 +90,8 @@ class FindingOut(BaseModel):
 
     agent: Agent
     stance: Stance
-    confidence: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1, description="Signal strength, 0 to 1: how strongly the analyst's own numbers lean "
+                                                      "one way. A hand-made score, not a probability that the call is right.")
     summary: str = Field(description="Plain sentences. Every number in them is in a `trace` row.")
     evidence: list[int] = Field(description="Ids of the `trace` rows this finding's numbers came from.")
     risk_flags: list[str] = Field(description="Risk manager only: one entry per breached risk limit.")

@@ -13,7 +13,7 @@ python3 -m http.server 5173 --directory frontend      # open http://localhost:51
 | 0:20 | Type "Should I buy AAPL?" | "A trader would ask one thing first: over what time frame? So does the committee." |
 | 0:35 | Click **Long** | "Long means the analysts read the weekly chart, not the daily one." |
 | 0:50 | The answer card | "One plain answer, and which analysts it came from." |
-| 1:10 | The verdict card | "Value says bearish, technical says bullish. Rule 3 weighs them by horizon. This is not an average." |
+| 1:10 | The verdict card | "Value says bearish, technical says bullish. Rule 3 weighs them by horizon. This is not an average. The percentages are signal strength, how strongly each analyst leans, not the chance it is right." |
 | 1:35 | The technical analyst card and the price chart (live data) | "The technical analyst leads with the numbers: trend, volatility, the deepest fall, a typical monthly range. Chart patterns and the level to watch come last, and it says what would change its mind." |
 | 2:00 | Click an evidence chip, then open the tool trace | "Every number in the answer is a row in this log. The fact checker removes any sentence it cannot trace." |
 | 2:30 | Ask "How risky is my portfolio?" | "A question that needs no time frame goes straight through." |

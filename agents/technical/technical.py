@@ -310,6 +310,17 @@ TIMING_NOTE = ("I cannot tell you when to buy or sell, or what the price will do
                "that reliably. What I can show is where the picture would change.")
 
 
+_VOLATILITY = re.compile(r"\bvolatil|\bhow (?:risky|jumpy|bumpy|wild|much does .{0,30} (?:move|swing))", re.I)
+_DIRECTION = re.compile(r"\b(buy|sell|hold|should|trend|uptrend|downtrend|overextended|momentum|go up|go down|bullish|bearish)\b", re.I)
+VOLATILITY_NOTE = ("You asked about volatility, which is the size of the swings and not their direction, so I am not "
+                   "giving a directional view; here are the numbers.")
+
+
+def is_volatility_question(question: str) -> bool:
+    """A question about how big the swings are, with no ask about direction. It gets the numbers and no stance."""
+    return bool(_VOLATILITY.search(question)) and not _DIRECTION.search(question)
+
+
 def is_timing_question(question: str) -> bool:
     """A question that wants a date or a next-few-days call, which no price chart can honestly give."""
     return bool(_TIMING.search(question))
@@ -337,6 +348,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
 
     snap = technical_snapshot(prices, ticker)
     timing = is_timing_question(req.question)
+    volatility_only = is_volatility_question(req.question) and not timing
     horizon = req.horizon if req.horizon in FRAMES else DEFAULT_HORIZON
     frame, threshold, frame_label = pattern_frame(prices, horizon)
     found = detect_patterns(frame, threshold)
@@ -356,7 +368,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                      run_id=req.run_id, source="agent", as_of_date=snap["as_of"], derived=True)
 
     currency = "¥" if ticker.endswith(".T") else "$"
-    parts = [TIMING_NOTE] if timing else []
+    parts = [TIMING_NOTE] if timing else [VOLATILITY_NOTE] if volatility_only else []
     parts.append(f"{ticker} closed at {currency}{snap['close']:.2f}.")
     if snap["sma_50"] is not None and snap["sma_200"] is not None:
         rel = "above" if snap["sma_50"] > snap["sma_200"] else "below"
@@ -401,7 +413,8 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                          f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
     parts.append(f"Chart patterns, a minor input here, were read on the {frame_label}.")
     parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
-    stance, confidence = ("neutral", min(verdict["confidence"], 0.3)) if timing else (verdict["stance"], verdict["confidence"])
+    stance, confidence = (("neutral", min(verdict["confidence"], 0.3)) if timing or volatility_only
+                          else (verdict["stance"], verdict["confidence"]))
     if len(req.tickers) > 1:
         others = ", ".join(req.tickers[1:])
         parts.append(f"You also named {others}; I read only {ticker} here, so ask about {others} separately.")
