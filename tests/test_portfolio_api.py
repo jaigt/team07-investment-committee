@@ -53,6 +53,23 @@ def test_a_portfolio_is_capped_at_200_positions(client):
     assert client.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares\n" + rows[:-len("T200,1\n")]}).status_code == 200
 
 
+@pytest.mark.parametrize("typed", [
+    "AAPL,10,150\nMSFT,5\n",                       # no header row
+    "AAPL 10 150\nMSFT 5\n",                       # spaces
+    "AAPL\t10\t$150\nMSFT\t5\n",                   # pasted from a spreadsheet
+    "Symbol,Quantity,Cost\nAAPL,10,$150\n\nMSFT,5,\n",
+])
+def test_holdings_typed_by_hand_are_accepted(client, typed):
+    r = client.post("/portfolio", json={"name": "p-abc123", "csv": typed})
+    assert r.status_code == 200, r.json()
+    assert [(p["ticker"], p["shares"], p["cost_basis"]) for p in r.json()["positions"]] == [("AAPL", 10.0, 150.0), ("MSFT", 5.0, None)]
+
+
+def test_tickers_typed_without_shares_say_what_is_missing(client):
+    r = client.post("/portfolio", json={"name": "p-abc123", "csv": "AAPL\nMSFT\n"})
+    assert r.status_code == 422 and "shares for AAPL" in r.json()["detail"]
+
+
 def test_an_unknown_portfolio_is_a_404(client):
     assert client.get("/portfolio/p-nothing").status_code == 404
 

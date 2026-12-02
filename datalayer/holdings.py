@@ -14,6 +14,23 @@ from datalayer.cache import as_of
 TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
 # Reading a portfolio looks up one price per position, so its size bounds the outbound requests of one call.
 MAX_POSITIONS = 200
+_ALIASES = {"symbol": "ticker", "quantity": "shares", "qty": "shares", "cost": "cost_basis", "price": "cost_basis"}
+
+
+def _as_csv(text: str) -> str:
+    """Holdings typed by hand into CSV: rows split on tabs, semicolons or spaces become comma rows, and a first
+    row that is already a holding (its second cell is a number) gets the header it is missing."""
+    lines = [ln.strip() for ln in text.lstrip("\ufeff").splitlines() if ln.strip()]
+    lines = [ln if "," in ln else ",".join(re.split(r"[\t; ]+", ln)) for ln in lines]
+    if lines:
+        cells = lines[0].split(",")
+        try:
+            float(cells[1])
+            lines.insert(0, "ticker,shares,cost_basis")
+        except (IndexError, ValueError):
+            if len(cells) == 1 and cells[0].lower() not in ("ticker", "symbol"):
+                lines.insert(0, "ticker,shares,cost_basis")
+    return "\n".join(lines) + "\n"
 
 
 def import_holdings(csv_path: str, portfolio: str = "default",
@@ -35,8 +52,8 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
 
     positions: dict[str, tuple[float, float | None]] = {}
     problems: list[str] = []
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-    cols = {c.strip().lower(): c for c in (reader.fieldnames or [])}
+    reader = csv.DictReader(io.StringIO(_as_csv(text)))
+    cols = {_ALIASES.get(c.strip().lower(), c.strip().lower()): c for c in (reader.fieldnames or [])}
     if "ticker" not in cols or "shares" not in cols:
         reject("CSV needs columns: ticker, shares (optional: cost_basis)")
     for i, row in enumerate(reader, start=2):
@@ -64,7 +81,7 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
         cost = None
         if "cost_basis" in cols and (row.get(cols["cost_basis"]) or "").strip():
             try:
-                cost = float(row[cols["cost_basis"]])
+                cost = float(row[cols["cost_basis"]].strip().lstrip("$"))
             except ValueError:
                 problems.append(f"row {i}: cost_basis for {ticker} is not a number")
                 continue
