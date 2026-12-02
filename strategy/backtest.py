@@ -104,10 +104,11 @@ def target_weights(score: np.ndarray, eligible: np.ndarray, top_fraction: float 
     return w
 
 
-def first_signal_day(eligible: pd.DataFrame, min_names: int = 3) -> int | None:
-    """First day on which at least half the stocks (and at least `min_names`) can be ranked."""
+def first_signal_day(eligible: pd.DataFrame, min_names: int = 3, half: bool = True) -> int | None:
+    """First day on which at least half the stocks (and at least `min_names`) can be ranked. With half=False only
+    `min_names` are needed: a point-in-time segment holds a changing part of the columns, never half of them."""
     n = eligible.sum(axis=1).to_numpy()
-    need = max(min_names, int(np.ceil(eligible.shape[1] / 2)))
+    need = max(min_names, int(np.ceil(eligible.shape[1] / 2))) if half else min_names
     hits = np.flatnonzero(n >= need)
     return int(hits[0]) if len(hits) else None
 

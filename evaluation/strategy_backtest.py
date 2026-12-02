@@ -62,10 +62,13 @@ def strategy_row(res: bt.Result, ew: bt.Result, spy: pd.Series, mult: float = 1.
             "net_by_cost": {m: stats.sharpe(res.net(m)) for m in COST_MULTS}, "holdings": res.holdings}
 
 
+MIN_SEGMENT_NAMES = 6   # a point-in-time segment starts once this many of its stocks can be ranked
+
+
 def run_set(inp: bt.Inputs, cols: list[str], mask: pd.DataFrame | None, freqs, spy: pd.Series) -> dict:
     """Every variant and frequency on one set of stocks, all starting on the same day."""
     elig = inp.eligible[cols] if mask is None else inp.eligible[cols] & mask[cols].fillna(False).astype(bool)
-    start = bt.first_signal_day(elig)
+    start = bt.first_signal_day(elig) if mask is None else bt.first_signal_day(elig, MIN_SEGMENT_NAMES, half=False)
     out = {"start": start}
     for freq in freqs:
         ew = bt.simulate(inp, 1.0, 0.0, freq, cols, mask, equal_weight=True, start=start)

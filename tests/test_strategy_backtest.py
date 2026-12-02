@@ -102,3 +102,12 @@ def test_drawdown_and_annual_return_by_hand():
     assert stats.max_drawdown([0.1, -0.5, 0.2]) == pytest.approx(-0.5)
     assert stats.max_drawdown([0.01, 0.01]) == 0.0
     assert stats.annual_return([0.01] * 252) == pytest.approx(1.01 ** 252 - 1)
+
+
+def test_a_point_in_time_segment_starts_without_half_the_columns():
+    import numpy as np
+    import pandas as pd
+    elig = pd.DataFrame(False, index=range(10), columns=list("abcdefgh"))
+    elig.loc[4:, ["a", "b", "c"]] = True          # the segment never holds half of the eight columns
+    assert bt.first_signal_day(elig) is None
+    assert bt.first_signal_day(elig, 3, half=False) == 4
