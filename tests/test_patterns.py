@@ -128,16 +128,22 @@ def ask(log, prices, horizon="medium", run_id="rp"):
     return tech.technical(req, log, prices=prices)
 
 
-def test_analyst_turns_a_confirmed_double_top_into_a_bearish_finding(log):
+def pattern_score_of(log, run_id):
+    return log.for_run(run_id)[0]["output"]["pattern_score"]
+
+
+def test_a_confirmed_double_top_is_reported_and_scored_bearish_but_cannot_decide_alone(log):
     f = ask(log, chart(DOUBLE_TOP))
-    assert f.stance == "bearish"
+    assert pattern_score_of(log, "rp") < 0 and tech.PATTERN_WEIGHT <= 0.2
+    assert f.stance in ("bearish", "neutral")        # patterns only nudge; the numbers lead
     assert "double top is confirmed" in f.summary and "$108.00" in f.summary
     assert "invalidate the double top" in f.would_change
 
 
-def test_analyst_turns_a_double_bottom_into_a_bullish_finding(log):
+def test_a_double_bottom_is_reported_and_scored_bullish(log):
     f = ask(log, chart(DOUBLE_BOTTOM))
-    assert f.stance == "bullish" and "double bottom is confirmed" in f.summary
+    assert pattern_score_of(log, "rp") > 0 and "double bottom is confirmed" in f.summary
+    assert f.stance in ("bullish", "neutral")
 
 
 def test_pattern_summaries_survive_the_fact_checker(log):
@@ -246,7 +252,9 @@ def test_a_forming_symmetrical_triangle_has_no_direction_and_scores_zero():
 def test_round_two_patterns_reach_the_finding_and_pass_the_fact_checker(log, path, phrase, stance):
     rid = "r2-" + phrase.split()[0]
     f = ask(log, chart(*path), run_id=rid)
-    assert phrase in f.summary and f.stance == stance
+    assert phrase in f.summary
+    score = pattern_score_of(log, rid)
+    assert score < 0 if stance == "bearish" else score > 0
     res = fc.check(f.summary, log.for_run(rid), run_id=rid)
     assert res.dropped == [], res.report()
 
@@ -279,3 +287,34 @@ def test_a_wider_swing_threshold_demands_a_taller_pattern():
     # 15% tall passes at the daily 5% setting (needs 8%) but not at the weekly 10% setting (needs 16%)
     assert "double_bottom" in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.05))
     assert "double_bottom" not in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.10))
+
+
+def seen(found):
+    return {p["pattern"] for p in found["patterns"]}
+
+
+def test_a_hump_that_starts_at_the_edge_of_the_chart_is_not_a_double_bottom():
+    # low, big rise, low, big rise: the first low has nothing before it, so there was no decline into it
+    twin_humps = chart([100, 200, 100.5, 200, 101], days=40)
+    assert "double_bottom" not in seen(pt.detect_patterns(twin_humps))
+    assert "double_top" in seen(pt.detect_patterns(twin_humps))              # the same shape is two humps
+    # with a decline into the first low it is a real double bottom
+    assert "double_bottom" in seen(pt.detect_patterns(chart([160, 100, 130, 100.5, 128], days=40)))
+
+
+def test_a_noisy_chart_is_read_through_its_noise():
+    rng = np.random.default_rng(3)
+    base = chart([100, 200, 150, 200, 140], days=[45, 45, 45, 10])
+    noisy = base.assign(Close=base["Close"] * (1 + rng.normal(0, 0.03, len(base))))     # about 3% of noise every day
+    assert "double_top" in names(pt.detect_patterns(noisy))                              # confirmed through the noise
+
+
+def test_the_swing_threshold_grows_with_how_jumpy_the_chart_is(monkeypatch):
+    calm = chart([100, 120, 108, 119.5, 104], days=20)
+    jumpy = calm.assign(Close=calm["Close"] * (1 + np.where(np.arange(len(calm)) % 2, 0.04, -0.04)))
+    seen_thresholds = []
+    real = pt.find_pivots
+    monkeypatch.setattr(pt, "find_pivots", lambda close, threshold=pt.PIVOT_THRESHOLD: (seen_thresholds.append(threshold), real(close, threshold))[1])
+    pt.detect_patterns(calm)
+    pt.detect_patterns(jumpy)
+    assert seen_thresholds[0] == pt.PIVOT_THRESHOLD and seen_thresholds[1] > 0.25
