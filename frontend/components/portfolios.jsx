@@ -101,11 +101,12 @@ function AddPortfolio({ brokers, onSaved }) {
       </section>
 
       <section>
-        <b>Upload or paste a CSV</b>
+        <b>Type your holdings, or upload a CSV</b>
         <input type="file" accept=".csv,text/csv" onChange={(e) => readFile(e.target.files[0])} aria-label="Choose a CSV file" />
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} spellCheck={false}
-                  placeholder={"ticker,shares,cost_basis\nAAPL,10,150\nMSFT,5"} aria-label="CSV text" />
-        <small>Columns: <code>ticker</code>, <code>shares</code>, and optionally <code>cost_basis</code> (per share).{" "}
+                  placeholder={"Type one holding per line, for example:\nAAPL, 10, 150\nMSFT, 5"} aria-label="Holdings" />
+        <small>Each line is a ticker, the number of shares, and optionally what you paid per share. A CSV with{" "}
+          <code>ticker</code>, <code>shares</code> and <code>cost_basis</code> columns works too.{" "}
           <button type="button" className="link" onClick={() => setText(SAMPLE_CSV)}>Use a sample</button></small>
         <div className="row">
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name it (optional)" aria-label="Portfolio name" maxLength={30} />

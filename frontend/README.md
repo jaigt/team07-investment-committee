@@ -19,7 +19,7 @@ a new file has to be added there, after the files it uses.
 
 ## Your portfolio
 
-The Portfolio menu under the question box has `+ Add my portfolio…` (the sidebar's Portfolios button opens the same dialog, with each portfolio's holdings and past briefings): upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
+The Portfolio menu under the question box has `+ Add my portfolio…` (the sidebar's Portfolios button opens the same dialog, with each portfolio's holdings and past briefings): type your holdings one per line, upload a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
 
 ## Run it (two terminals, from the repo root)
 
