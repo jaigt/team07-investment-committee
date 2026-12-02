@@ -292,12 +292,15 @@ def _triangles(prices, close, n, pivots) -> list[dict]:
     return _latest_per_name(out)
 
 
-def detect_patterns(prices: pd.DataFrame) -> dict:
-    """{'levels': [...], 'patterns': [...]} for one ticker's OHLCV frame (only 'Close' is required)."""
+def detect_patterns(prices: pd.DataFrame, threshold: float = PIVOT_THRESHOLD) -> dict:
+    """{'levels': [...], 'patterns': [...]} for one ticker's OHLCV frame (only 'Close' is required).
+
+    `threshold` is the smallest reversal that counts as a swing: smaller finds shorter patterns, larger finds
+    bigger ones. Bars can be days or weeks; the caller decides."""
     close_s = prices["Close"].dropna()
     prices = prices.loc[close_s.index]
     close, n = close_s.to_numpy(dtype=float), len(close_s)
-    pivots = find_pivots(close_s)
+    pivots = find_pivots(close_s, threshold)
     levels = key_levels(pivots)
     patterns = (_level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots)
                 + _head_shoulders(prices, close, n, pivots) + _triangles(prices, close, n, pivots))
