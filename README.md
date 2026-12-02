@@ -5,8 +5,10 @@ A multi-agent AI investment committee. A lead analyst routes each question to sp
 ## How a question flows
 
 ```
-route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership
+route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership -> final_guard
 ```
+
+An input guard runs before `route` and an output guard (`final_guard`) after the fact checker; see [docs/safety.md](docs/safety.md).
 
 Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`). It computes its numbers in Python, records them in the SQLite `tool_log`, and returns the log row ids as evidence. Conflict rules, in order:
 
@@ -22,6 +24,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. Each answer records who owns what (`ownership.py`): numbers and the stance always come from the Python specialists and the conflict rules, and the LLM only words the answer; if the fact checker removes at least as many sentences from its draft as it keeps, the plain draft is used. The LLM also gives its own read of the findings (stance, low/medium/high confidence, a one-line reason), recorded as a second opinion and never acted on. Beside it the answer reports statistical ranges read from the tool log: the typical one-month move and the one-day value at risk. |
 | Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. The horizon is read from the question (`infer_horizon`). When rule 4 applies, the answer shows both sides and reports which way the confidence-weighted vote leans ("on balance", never a verdict). |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
+| Guardrails | `common/guards/`, `evaluation/red_team.py` | Input guard (injection, trade requests, personal data), output guard (advice, predictions, direction words and tickers checked against the tool log), rate limits, tool-call budget, audit trail, and a pass^k red-team set. See [docs/safety.md](docs/safety.md). |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`, plus "what has changed since I last looked". Reads live prices, rates, 8-Ks, Form 4s and earnings dates with `BRIEFER_DATA=live` (what `ask.py`, the API and the evaluation set); the default `mock` reads `data/mock/`. Reads the time window, filing forms and series from the question. |
 | Technical analyst | `agents/technical/` | A momentum sub-analyst and a mean-reversion sub-analyst (3-day, 5-day and 1-month reversals), defined once in `strategy/signals.py`, plus double top/bottom and support/resistance detection on live prices. The stance rests on momentum alone: the horizon weights in `data/strategy_weights.json` are used only where the walk-forward fit passed its adoption rule, and none did. Also reports the 1-year return next to SPY's, the cap segment and the liquidity percentile within `data/universe.json`. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E (on trailing-twelve-month EPS when the 10-Qs give it) against the company's own history and a peer median, plus margins, returns, leverage, growth and price multiples (EV/EBITDA, P/FCF, P/S) from Mosaic's valuation engine, on SEC financials and yfinance prices. Banks and other financials get price-to-book and return on equity instead of the cash-flow and EV items; foreign filers (20-F / 40-F) get no price-based multiples; funds get no valuation. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |

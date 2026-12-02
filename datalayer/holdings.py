@@ -4,9 +4,11 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import sqlite3
+from datetime import datetime, timezone
 
 from common.sqlite_log import SqliteToolLog
 from datalayer.cache import as_of
@@ -14,6 +16,10 @@ from datalayer.cache import as_of
 TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
 # Reading a portfolio looks up one price per position, so its size bounds the outbound requests of one call.
 MAX_POSITIONS = 200
+# Bounds on what one row may say. float() also accepts "inf" and "nan", which would break every weight and ratio.
+MAX_SHARES = 1e9
+MAX_PRICE = 1e7
+KEEP_VERSIONS = 5       # previous versions of a portfolio kept for undo
 _ALIASES = {"symbol": "ticker", "quantity": "shares", "qty": "shares", "cost": "cost_basis", "price": "cost_basis"}
 
 
@@ -73,17 +79,19 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
             continue
         try:
             shares = float(row.get(cols["shares"]))
-            if shares <= 0:
+            if not math.isfinite(shares) or not 0 < shares <= MAX_SHARES:
                 raise ValueError
         except (TypeError, ValueError):
-            problems.append(f"row {i}: shares for {ticker} must be a positive number")
+            problems.append(f"row {i}: shares for {ticker} must be a positive number up to {MAX_SHARES:,.0f}")
             continue
         cost = None
         if "cost_basis" in cols and (row.get(cols["cost_basis"]) or "").strip():
             try:
                 cost = float(row[cols["cost_basis"]].strip().lstrip("$"))
+                if not math.isfinite(cost) or not 0 < cost <= MAX_PRICE:
+                    raise ValueError
             except ValueError:
-                problems.append(f"row {i}: cost_basis for {ticker} is not a number")
+                problems.append(f"row {i}: cost_basis for {ticker} must be a positive number")
                 continue
         positions[ticker] = (shares, cost)
 
@@ -93,6 +101,7 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
         reject("CSV has no holdings")
 
     with sqlite3.connect(log.db_path) as conn:
+        _archive(conn, portfolio)           # a replace keeps the old version, so it can be undone
         conn.execute("DELETE FROM holdings WHERE portfolio = ?", (portfolio,))
         conn.executemany(
             "INSERT INTO holdings (portfolio, ticker, shares, cost_basis) VALUES (?,?,?,?)",
@@ -103,6 +112,44 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
         "n_positions": len(positions),
         "shares": {t: s for t, (s, _) in positions.items()},
     }, source=source, as_of_date=as_of().isoformat())
+    return get_holdings(portfolio, log)
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _archive(conn: sqlite3.Connection, portfolio: str) -> bool:
+    """Copy the current rows of a portfolio into holdings_archive as one dated version. Keeps the last KEEP_VERSIONS."""
+    if not conn.execute("SELECT 1 FROM holdings WHERE portfolio = ? LIMIT 1", (portfolio,)).fetchone():
+        return False
+    conn.execute("INSERT INTO holdings_archive (portfolio, ticker, shares, cost_basis, replaced_at) "
+                 "SELECT portfolio, ticker, shares, cost_basis, ? FROM holdings WHERE portfolio = ?", (_stamp(), portfolio))
+    old = conn.execute("SELECT DISTINCT replaced_at FROM holdings_archive WHERE portfolio = ? "
+                       "ORDER BY replaced_at DESC LIMIT -1 OFFSET ?", (portfolio, KEEP_VERSIONS)).fetchall()
+    for (ts,) in old:
+        conn.execute("DELETE FROM holdings_archive WHERE portfolio = ? AND replaced_at = ?", (portfolio, ts))
+    return True
+
+
+def restore_previous(portfolio: str, log: SqliteToolLog | None = None) -> list[dict]:
+    """Undo the last replace: bring back the newest archived version. The version being replaced is archived in turn,
+    so calling this twice swaps back. Raises ValueError when there is nothing to restore."""
+    log = log or SqliteToolLog()
+    with sqlite3.connect(log.db_path) as conn:
+        row = conn.execute("SELECT MAX(replaced_at) FROM holdings_archive WHERE portfolio = ?", (portfolio,)).fetchone()
+        if not row or not row[0]:
+            raise ValueError("There is no earlier version of this portfolio to restore.")
+        version = row[0]
+        saved = conn.execute("SELECT ticker, shares, cost_basis FROM holdings_archive WHERE portfolio = ? AND replaced_at = ?",
+                             (portfolio, version)).fetchall()
+        conn.execute("DELETE FROM holdings_archive WHERE portfolio = ? AND replaced_at = ?", (portfolio, version))
+        _archive(conn, portfolio)
+        conn.execute("DELETE FROM holdings WHERE portfolio = ?", (portfolio,))
+        conn.executemany("INSERT INTO holdings (portfolio, ticker, shares, cost_basis) VALUES (?,?,?,?)",
+                         [(portfolio, *r) for r in saved])
+    log.record("restore_holdings", {"portfolio": portfolio}, {"portfolio": portfolio, "n_positions": len(saved)},
+               source="user_action", as_of_date=as_of().isoformat())
     return get_holdings(portfolio, log)
 
 

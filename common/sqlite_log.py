@@ -5,9 +5,14 @@ import json, os, sqlite3, uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
 
+from common.guards.limits import ToolBudgetExceeded, env_int
 from db.init_db import init_db
 
 DB_PATH = os.getenv("DB_PATH", "db/committee.db")
+# A run is a handful of tool calls per ticker. A cap well above any real run stops a loop or an oversized portfolio
+# from making thousands of outbound requests for one question. Specialists run in parallel threads, so the count can
+# overshoot by a few calls; it is a runaway stop, not an exact meter.
+MAX_TOOL_CALLS_PER_RUN = env_int("MAX_TOOL_CALLS_PER_RUN", 400)
 _run_id: ContextVar[str] = ContextVar("run_id", default="no-run")
 
 
@@ -35,6 +40,10 @@ class SqliteToolLog:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         rid = run_id or _run_id.get()
         with sqlite3.connect(self.db_path) as conn:
+            if rid != "no-run" and MAX_TOOL_CALLS_PER_RUN > 0:
+                used = conn.execute("SELECT COUNT(*) FROM tool_log WHERE run_id = ?", (rid,)).fetchone()[0]
+                if used >= MAX_TOOL_CALLS_PER_RUN:
+                    raise ToolBudgetExceeded(f"more than {MAX_TOOL_CALLS_PER_RUN} tool calls in one run")
             cur = conn.execute(
                 "INSERT INTO tool_log (run_id, tool, args, output, ts, source,"
                 " as_of_date, derived, status, error) VALUES (?,?,?,?,?,?,?,?,?,?)",

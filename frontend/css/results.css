@@ -208,3 +208,6 @@ pre { padding: 10px 12px; margin: 6px 0 0; overflow-x: auto; max-height: 260px; 
   .q { max-width: 94%; }
   .answer { font-size: 16px; }
 }
+
+.guard-notice p { margin: 8px 0 0; }
+.disclaimer { margin: 12px 0 0; }

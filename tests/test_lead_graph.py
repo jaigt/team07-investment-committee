@@ -93,7 +93,9 @@ def test_log_rows_from_an_earlier_question_cannot_verify_this_one(ask):
     def liar(req: Request, log) -> Finding:
         return Finding("value", "bullish", 0.9, summary="AAPL trades at 31.2x earnings.")
     r = ask("Is AAPL cheap?", graph=lead_graph.build_graph({"value": liar}))
-    assert r["dropped"] == ["31.2"] and r["answer"] == ""
+    # nothing traceable is left, so the answer is held with a message, never shown blank or unchecked
+    assert r["dropped"] == ["31.2"] and r["guards"]["status"] == "held"
+    assert r["answer"].startswith("I could not produce an answer that passed the checks")
 
 
 def test_resolver_gets_fact_checked_findings_and_the_horizon(ask):

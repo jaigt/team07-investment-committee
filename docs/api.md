@@ -24,7 +24,7 @@ Mock or live is fixed when the server starts. A request cannot switch it, becaus
 | Endpoint | What it does |
 |---|---|
 | `POST /clarify` | `{"question": "..."}`. Says whether to ask the user for a time frame first: true only for a buy, sell or hold question about a named stock that gives none. Returns the prompt and the short, medium and long options to offer. Only the chat UI uses it; `/ask` is unchanged. |
-| `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, and the run's tool-log rows. |
+| `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, the run's tool-log rows, a `guardrails` report (`passed`, `modified`, `held`, `blocked` or `declined`, plus any reasons a person should check it) and a `disclaimer` to show beside the answer. A blocked or declined question returns 200 with a refusal and an empty trace. See `docs/safety.md`. |
 | `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
 | `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. `?frame=weekly` returns five years of weekly closes with the 10- and 40-week averages, the chart the technical analyst reads for a long horizon. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
 | `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
@@ -130,7 +130,7 @@ On a what-if purchase the risk manager's `portfolio_weights` row also carries `p
 
 Each finding's `evidence` lists the ids of the `trace` rows its numbers came from, which is the link the visible tool trace needs.
 
-A bad request (blank `question`, unknown `horizon`) returns 422. If the graph raises, the response is a 500 whose `detail` names only the error type; the full error is in the server log, because it can contain request URLs.
+A bad request (blank `question`, unknown `horizon`, a `portfolio` that is not 3 to 40 letters, digits, `-` or `_`) returns 422. With `API_KEY` set, a missing or wrong `X-API-Key` returns 401. Past a rate limit the response is 429 with `Retry-After`. If the graph raises, the response is a 500 whose `detail` names only the error type; the full error is in the server log, because it can contain request URLs.
 
 ## Portfolios
 
@@ -138,9 +138,10 @@ A portfolio is a name for a set of saved positions. The frontend makes up a priv
 
 | Call | What it does |
 |---|---|
-| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. The header row is optional: without one, each line is ticker, shares, then cost per share, split on commas, spaces or tabs. Tickers must look like tickers and a portfolio holds at most 200 positions. 422 with the reason if the CSV is wrong. |
+| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name; the previous version is kept for `restore`. Shares must be positive and at most 1,000,000,000, and cost per share positive and at most 10,000,000 (`inf`, `nan` and negative values are refused). The header row is optional: without one, each line is ticker, shares, then cost per share, split on commas, spaces or tabs. Tickers must look like tickers and a portfolio holds at most 200 positions. 422 with the reason if the CSV is wrong. |
 | `GET /portfolio/{name}` | The saved positions, or 404. On a live server each position also has `last_price`, `market_value`, `weight` (share of the priced total) and `gain_pct` (against `cost_basis`); a ticker with no price comes back without them. |
 | `GET /portfolio/{name}/briefings` | The briefings saved for that portfolio, newest first, up to 20. One is saved each time the market briefer answers about it. `text` is rendered from the saved snapshot. |
+| `POST /portfolio/{name}/restore` | Undoes the last replace: brings back the previous version (the last 5 are kept), and keeps the version it replaces so calling it again swaps back. 404 if there is no earlier version. |
 | `POST /portfolio/sync` `{"name", "provider": "alpaca", "key_id"?, "secret"?}` | Reads the long positions from an Alpaca account and saves them. With `key_id` and `secret` (the caller's own **paper** keys) it uses those; without them it uses the server's own account, if it has one. 502 if the broker is unreachable or refuses the keys. |
 
 `GET /health` lists `brokers`: the providers this server has keys for. Broker keys stay in the server's environment (`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, and `ALPACA_BASE_URL`, which defaults to Alpaca's paper-trading account). The caller's own keys are used for that one request only: never saved, never logged, never echoed back (validation errors leave the request body out), and only ever sent to Alpaca's paper-trading address. The code only reads positions; it has no order calls. A saved portfolio is then used by passing its name as `portfolio` to `/ask`.
@@ -150,7 +151,6 @@ A portfolio is a name for a set of saved positions. The frontend makes up a priv
 These were left out of the first version on purpose. Each one waits on a decision.
 
 - **Listing portfolios.** There is no list endpoint on purpose: there are no accounts, so a list would show everyone's portfolios. The browser remembers its own ids.
-- **Authentication.** Anyone who can reach the server can call `/ask`. The plan is to restrict access at the Cloud Run level when it is deployed, so do not put this on a public URL before then: every request spends the class OpenAI key.
-- **Rate limiting and a cap on output tokens.** Same reason, decided with deployment.
+- **User accounts.** `API_KEY` (one shared key, optional) and per-client rate limits now exist, but there are no per-user accounts. Do not put this on a public URL without at least `API_KEY` and `ASK_RATE_PER_MINUTE` set, and restrict access at the Cloud Run level too: every request spends the class OpenAI key. `docs/safety.md` lists the settings.
 - **Streaming.** `/ask` returns once the whole graph has finished. There are no partial results while specialists run.
 - **Conversation history.** Each request is one independent question with its own `run_id`.

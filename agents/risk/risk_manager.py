@@ -230,13 +230,13 @@ def risk_manager(req: Request, log, period: str = PERIOD,
                         for h in holdings]
             projected = portfolio_weights(proposed, closes, weight_limit)
             apple = next(p for p in projected["positions"] if p["ticker"] == "AAPL")
-            breaches = ["AAPL"] if "AAPL" in projected["breaches"] else []
+            breaches = projected["breaches"]
             limit = _pct(weight_limit).rstrip("0").rstrip(".")
             value = added * closes["AAPL"]
             out["post_trade"] = {"added_shares": added, **projected, "trade_value": round(value, 2),
                                  "trade_cost_usd": round(trade_cost(value), 2),
                                  "trade_cost_fraction": one_way_bps() / 10_000}
-            limit_result = "above" if breaches else "at or below"
+            limit_result = "above" if "AAPL" in breaches else "at or below"
             trade_summary = (
                 f" Assuming the {added} additional AAPL shares are funded with new cash, "
                 f"AAPL would be {_pct(apple['weight'])}% of the portfolio, "

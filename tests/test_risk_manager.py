@@ -197,8 +197,10 @@ def test_rendered_percentages_always_match_the_logged_weights(log, tmp_path, fak
         tickers = [f"Z{k}{i}" for i in range(rng.randint(2, 8))]
         save(log, tmp_path, {t: rng.randint(1, 900) for t in tickers}, portfolio=f"p{k}")
         fake_prices({t: round(rng.uniform(1, 1500), 2) for t in tickers})
-        f = risk_manager(req(portfolio=f"p{k}"), log)
-        assert clean(f.summary, log) == [], f.summary
+        rid = f"k{k}"
+        use_run(rid)         # one run per portfolio: a run has a tool-call budget, and rows from another portfolio must not verify this one
+        f = risk_manager(Request(question="How risky is my portfolio?", run_id=rid, portfolio=f"p{k}"), log)
+        assert [c.text for c in factcheck.check(f.summary, log.for_run(rid), rid).dropped] == [], f.summary
 
 
 # ---- through the lead analyst graph ----
@@ -289,6 +291,16 @@ def test_a_plain_risk_question_logs_no_trade_cost(log, tmp_path, fake_prices):
     fake_prices({"AAPL": 200.0, "VTI": 100.0})
     f = risk_manager(req(), log)
     assert "post_trade" not in log.for_run("r1")[-1]["output"] and "trading cost" not in f.summary
+
+
+def test_apple_purchase_keeps_other_projected_breaches(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 1, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("Should I add 2 more shares of AAPL?"), log)
+    assert finding.risk_flags == ["single_stock_limit"]
+    assert finding.stance == "bearish"
+    assert "AAPL would be" in finding.summary and "at or below" in finding.summary
+    assert "Trimming VTI" in finding.would_change
 
 
 def test_mock_mode_still_uses_the_fixed_number_stub():
