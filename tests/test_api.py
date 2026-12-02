@@ -143,3 +143,50 @@ def test_a_failed_tool_call_and_llm_call_reach_the_browser_redacted(tmp_path, mo
     body = r.json()
     assert body["plan_source"] == "keyword (llm failed: APIConnectionError)"
     assert [row["error"] for row in body["trace"] if row["status"] == "error"] == ["HTTPError: 500 Server Error for url: [url]"]
+
+
+# --- price chart ------------------------------------------------------------
+
+def _closes(n=300):
+    import numpy as np
+    import pandas as pd
+    idx = pd.bdate_range("2024-01-01", periods=n)
+    return pd.DataFrame({"Close": np.linspace(100, 160, n)}, index=idx)
+
+
+@pytest.fixture
+def live_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRIEFER_DATA", "mock")
+    return TestClient(api.create_app(mock=False, log=SqliteToolLog(str(tmp_path / "t.db"))))
+
+
+def test_chart_is_refused_on_mock_data(client):
+    r = client.get("/chart/AAPL")
+    assert r.status_code == 409 and "mock" in r.json()["detail"]
+
+
+def test_chart_returns_a_year_of_closes_with_averages(live_client, monkeypatch):
+    calls = []
+
+    def fake(ticker, period, log):
+        calls.append((ticker, period, log.record("get_prices", {}, {})))
+        return _closes()
+    monkeypatch.setattr(api.prices, "get_prices", fake)
+    d = live_client.get("/chart/aapl").json()
+    assert d["ticker"] == "AAPL" and d["source"] == "yfinance"
+    assert len(d["dates"]) == len(d["close"]) == len(d["sma_50"]) == len(d["sma_200"]) == api.CHART_DAYS
+    assert calls == [("AAPL", "2y", {"id": 0})]          # the pull is not written to the tool log
+    assert d["close"][-1] == 160.0
+    assert d["sma_50"][-1] == pytest.approx(sum(_closes()["Close"].iloc[-50:]) / 50, abs=0.01)
+    assert d["sma_200"][0] is None and d["sma_200"][-1] is not None
+
+
+def test_chart_for_an_unknown_ticker_is_a_404(live_client, monkeypatch):
+    def none(*a, **k):
+        raise api.prices.DataUnavailable("no data")
+    monkeypatch.setattr(api.prices, "get_prices", none)
+    assert live_client.get("/chart/ZZZZ").status_code == 404
+
+
+def test_chart_rejects_text_that_is_not_a_ticker(live_client):
+    assert live_client.get("/chart/not a ticker!").status_code == 422

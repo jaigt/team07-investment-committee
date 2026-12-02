@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 import lead_graph
 from common import llm
 from common.sqlite_log import SqliteToolLog
+from datalayer import prices
 from specialists import STUBS
 
 logger = logging.getLogger("committee.api")
@@ -165,6 +166,28 @@ class Error(BaseModel):
     detail: str
 
 
+class ChartData(BaseModel):
+    """About one year of daily closes with the 50- and 200-day averages, for drawing the price chart.
+
+    Display only: these numbers are not evidence for any answer, so they are not written to the tool log."""
+    ticker: str
+    dates: list[str] = Field(description="Trading days, oldest first, YYYY-MM-DD.")
+    close: list[float]
+    sma_50: list[float | None] = Field(description="`null` until 50 closes are available.")
+    sma_200: list[float | None] = Field(description="`null` until 200 closes are available.")
+    source: str
+
+
+class _NoLog:
+    """get_prices logs every pull; chart data is not evidence, so its pull goes nowhere."""
+    def record(self, *args, **kwargs) -> dict:
+        return {"id": 0}
+
+
+_TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
+CHART_DAYS = 252
+
+
 def _is_on(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -219,5 +242,28 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             dropped=r["dropped"],
             trace=[TraceRow.model_validate(row) for row in r["log"]],
         )
+
+    @app.get("/chart/{ticker}", summary="Daily closes and moving averages for the price chart",
+             responses={404: {"model": Error, "description": "No price data for this ticker."},
+                        409: {"model": Error, "description": "The server runs on mock data, which has no price history."}})
+    def chart(ticker: str) -> ChartData:
+        if mock:
+            raise HTTPException(409, "Price charts need live data; this server runs on mock data.")
+        t = ticker.strip().upper()
+        if not _TICKER.fullmatch(t):
+            raise HTTPException(422, "That does not look like a ticker.")
+        try:
+            df = prices.get_prices(t, "2y", log=_NoLog())   # two years, so the 200-day average covers the last one
+        except prices.DataUnavailable:
+            raise HTTPException(404, f"No price data for {t}.")
+        close = df["Close"].dropna()
+        keep = close.index[-CHART_DAYS:]
+
+        def cents(series) -> list[float | None]:
+            return [None if v != v else round(float(v), 2) for v in series.loc[keep]]   # v != v is NaN
+
+        return ChartData(ticker=t, dates=[d.strftime("%Y-%m-%d") for d in keep], close=cents(close),
+                         sma_50=cents(close.rolling(50).mean()), sma_200=cents(close.rolling(200).mean()),
+                         source="yfinance")
 
     return app
