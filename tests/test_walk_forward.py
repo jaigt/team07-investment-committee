@@ -108,6 +108,9 @@ def test_the_backtest_report_runs_end_to_end_with_walk_forward_sections():
     assert "## Walk-forward: choosing the strategy without hindsight" in md
     assert "### 3-month buffer (63 trading days)" in md and "### 6-month buffer (126 trading days)" in md
     assert "| walk-forward pick |" in md and "| SPY buy and hold |" in md
+    assert "## By liquidity tier (monthly rebalancing, costs at 1x)" in md
+    for tier in ("high", "mid", "low"):
+        assert f"| {tier} | momentum |" in md and f"{tier} liquidity" in out["sets"]
     section = md.split("## Walk-forward")[1].split("## By cap")[0]
     assert not [ln for ln in section.splitlines() if ln.startswith("| ") and ln.rstrip().endswith("% |")
                 and ln.split("|")[-2].strip().startswith("-")]          # max drawdown, the last column, is positive

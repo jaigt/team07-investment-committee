@@ -112,3 +112,15 @@ def test_a_point_in_time_segment_starts_without_half_the_columns():
     elig.loc[4:, ["a", "b", "c"]] = True          # the segment never holds half of the eight columns
     assert bt.first_signal_day(elig) is None
     assert bt.first_signal_day(elig, 3, half=False) == 4
+
+
+def test_liquidity_mask_uses_the_cost_tier_bands_on_each_day():
+    pct = pd.DataFrame({"A": [0.9, 0.5, np.nan], "B": [0.2, 2 / 3, 1 / 3]})
+    assert bt.liquidity_mask(pct, "high")["A"].tolist() == [True, False, False]
+    assert bt.liquidity_mask(pct, "high")["B"].tolist() == [False, True, False]      # 2/3 is the high band's edge
+    assert bt.liquidity_mask(pct, "mid")["B"].tolist() == [False, False, True]
+    assert bt.liquidity_mask(pct, "low")["B"].tolist() == [True, False, False]
+    total = sum(bt.liquidity_mask(pct, t).astype(int) for t in bt.LIQUIDITY_TIERS)
+    assert total["A"].tolist() == [1, 1, 0]                                           # one tier each, none when unknown
+    with pytest.raises(ValueError):
+        bt.liquidity_mask(pct, "large")

@@ -8,7 +8,7 @@ each stock's liquidity tier that day (common/costs.py), and at half and double t
 Each Sharpe ratio comes with a 95% block-bootstrap interval, so the low end is visible, and each strategy is set
 against the equal-weight universe over the same days with an interval for the difference. Weekly, monthly and
 quarterly rebalancing are compared for turnover and cost drag. Results are for the whole universe and for each cap
-segment. A walk-forward test (strategy/walkforward.py) then picks among the nine strategies each quarter using only
+segment and liquidity tier. A walk-forward test (strategy/walkforward.py) then picks among the nine strategies each quarter using only
 earlier days, with a 3- and a 6-month buffer, and reports the stitched out-of-sample record next to the hindsight pick.
 
     python -m evaluation.strategy_backtest
@@ -91,6 +91,9 @@ def run(panel, universe: dict) -> dict:
             sets[seg] = run_set(inp, tickers, bt.segment_mask(panel.cap[tickers], seg), [SEGMENT_FREQ], spy)
         else:
             sets[seg] = run_set(inp, [t for t in tickers if members[t] == seg], None, [SEGMENT_FREQ], spy)
+    for tier in bt.LIQUIDITY_TIERS:
+        sets[f"{tier} liquidity"] = run_set(inp, tickers, bt.liquidity_mask(inp.liquidity_pct[tickers], tier),
+                                            [SEGMENT_FREQ], spy)
     first = sets["all"][("momentum", "monthly")]["result"].dates
     held = inp.cost_bps.loc[first[0]:].where(inp.eligible.loc[first[0]:])
     return {"sets": sets, "spy": metrics(spy_on(spy, first)), "dates": first, "tickers": tickers,
@@ -122,6 +125,21 @@ def _s(m: dict) -> str:
 
 def _d(r: dict, vs: str) -> str:
     return f"{r['vs_' + vs]:+.2f} ({r[f'vs_{vs}_lo']:+.2f} to {r[f'vs_{vs}_hi']:+.2f})"
+
+
+def segment_table(sets: dict, keys: dict[str, str], label: str) -> list[str]:
+    """One row per (set, strategy) at the segment frequency; keys maps set name -> label shown."""
+    L = [f"| {label} | Strategy | Stocks held | Net Sharpe (95% interval) | Net minus {label.lower()} equal weight (95% "
+         "interval) | Net minus SPY (95% interval) | Annual return net | Turnover per year | Cost drag per year "
+         "| Max drawdown |",
+         "|---|---|---:|---|---|---|---:|---:|---:|---:|"]
+    for key, shown in keys.items():
+        for name in ["equal weight", *VARIANTS]:
+            r = sets[key][(name, SEGMENT_FREQ)]
+            vs = "" if name == "equal weight" else _d(r, "ew")
+            L.append(f"| {shown} | {name} | {r['holdings']} | {_s(r['net'])} | {vs} | {_d(r, 'spy')} | "
+                     f"{r['net']['cagr']:+.1%} | {r['turnover']:.0%} | {r['drag']:.2%} | {r['net']['max_dd']:.1%} |")
+    return L
 
 
 def walk_forward_markdown(walk: dict) -> list[str]:
@@ -199,18 +217,16 @@ def to_markdown(out: dict, meta: dict) -> str:
             L.append(f"| {name} | {freq} | {r['gross']['sharpe']:.2f} | "
                      + " | ".join(f"{r['net_by_cost'][m]:.2f}" for m in COST_MULTS) + " |")
     L += walk_forward_markdown(out["walk"])
-    L += ["", f"## By cap segment ({SEGMENT_FREQ} rebalancing, costs at 1x)", "",
-          meta["segment_note"], "",
-          "| Segment | Strategy | Stocks held | Net Sharpe (95% interval) | Net minus segment equal weight (95% interval) "
-          "| Net minus SPY (95% interval) | Annual return net | Turnover per year | Cost drag per year | Max drawdown |",
-          "|---|---|---:|---|---|---|---:|---:|---:|---:|"]
-    for seg in SEGMENTS:
-        for name in ["equal weight", *VARIANTS]:
-            r = sets[seg][(name, SEGMENT_FREQ)]
-            vs = "" if name == "equal weight" else _d(r, "ew")
-            L.append(f"| {seg} | {name} | {r['holdings']} | {_s(r['net'])} | {vs} | {_d(r, 'spy')} | "
-                     f"{r['net']['cagr']:+.1%} | {r['turnover']:.0%} | {r['drag']:.2%} | {r['net']['max_dd']:.1%} |")
-    runs = [("all", f) for f in FREQS] + [(seg, SEGMENT_FREQ) for seg in SEGMENTS]
+    L += ["", f"## By cap segment ({SEGMENT_FREQ} rebalancing, costs at 1x)", "", meta["segment_note"], ""]
+    L += segment_table(sets, {seg: seg for seg in SEGMENTS}, "Segment")
+    L += ["", f"## By liquidity tier ({SEGMENT_FREQ} rebalancing, costs at 1x)", "",
+          "Membership is point-in-time: on each rebalance day a stock belongs to the tier of its 63-day average dollar "
+          "volume percentile within the whole universe that day (high: top third, mid: middle third, low: bottom "
+          "third), the same tiers that set its trading cost, so every stock in a tier pays that tier's cost. A stock "
+          "can move between tiers over the years; it is ranked within its tier only.", ""]
+    L += segment_table(sets, {f"{t} liquidity": t for t in bt.LIQUIDITY_TIERS}, "Liquidity")
+    runs = ([("all", f) for f in FREQS] + [(seg, SEGMENT_FREQ) for seg in SEGMENTS]
+            + [(f"{t} liquidity", SEGMENT_FREQ) for t in bt.LIQUIDITY_TIERS])
 
     def listed(test) -> str:
         hits = [f"{name} ({'whole universe' if s == 'all' else s}, {f})" for s, f in runs for name in VARIANTS

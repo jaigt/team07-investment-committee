@@ -85,6 +85,17 @@ def segment_mask(cap: pd.DataFrame, seg: str) -> pd.DataFrame:
     return (cap >= lo) & (cap < hi)
 
 
+LIQUIDITY_TIERS = ("high", "mid", "low")
+
+
+def liquidity_mask(pct: pd.DataFrame, tier: str) -> pd.DataFrame:
+    """Point-in-time membership by liquidity: the stock's dollar-volume percentile that day falls in `tier`, the same
+    bands that set its trading cost (common.costs.liquidity_tier). False where the percentile is not known yet."""
+    if tier not in LIQUIDITY_TIERS:
+        raise ValueError(f"unknown liquidity tier {tier!r}")
+    return pct.apply(lambda col: col.map(lambda p: not pd.isna(p) and costs.liquidity_tier(float(p)) == tier))
+
+
 def rebalance_days(index: pd.DatetimeIndex, freq: str) -> np.ndarray:
     """Positions of the last trading day of each week, month or quarter."""
     pos = pd.Series(np.arange(len(index)), index=index)
