@@ -167,3 +167,11 @@ header.top h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
   .modal-side { border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
   .modal-main { overflow: visible; }
 }
+
+/* data sources dialog */
+.modal.slim { width: min(560px, 100%); height: auto; max-height: min(640px, 100%); }
+.chip-btn { padding: 7px 13px; border: 1px solid var(--border-strong); border-radius: 11px; background: var(--panel); color: var(--text); font-size: 13px; }
+.chip-btn.on { background: var(--strong); color: var(--strong-ink); border-color: var(--strong); font-weight: 600; }
+.chip-btn:disabled { opacity: .5; }
+.modal.slim .modal-main { min-height: 0; flex: 1 1 auto; }
+.add table.kv td:first-child { color: var(--muted); }

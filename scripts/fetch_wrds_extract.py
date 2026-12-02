@@ -319,6 +319,40 @@ def extract(db, tickers: list[str], start: str, end: str, out_dir: str = OUT_DIR
     return manifest
 
 
+def refresh_secd(db, out_dir: str = OUT_DIR, end: str | None = None) -> dict:
+    """Re-pull only the comp.secd days after CRSP's last day, for the tickers already in the extract.
+
+    Takes seconds instead of the full pull. It rewrites prices_comp_secd.csv and the `secd` block of manifest.json
+    and leaves every other file alone, so it needs an existing extract made with --with-secd or without it.
+    """
+    manifest_path = os.path.join(out_dir, "manifest.json")
+    if not os.path.exists(manifest_path):
+        raise FileNotFoundError("No WRDS extract yet; run the full extract first.")
+    with open(manifest_path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    crsp_last = manifest.get("returns_last_date")
+    if not crsp_last:
+        raise ValueError("The extract has no CRSP return dates to continue from.")
+    end = end or date.today().isoformat()
+    tickers = sorted(pd.read_csv(os.path.join(out_dir, "mapping.csv"))["ticker"].dropna().astype(str).unique())
+    secd = fetch_secd(db, tickers, crsp_last, end)
+    secd.to_csv(os.path.join(out_dir, "prices_comp_secd.csv"), index=False)
+    manifest["secd"] = {
+        "n_rows": int(len(secd)),
+        "first_date": secd["date"].min() if len(secd) else None,
+        "overlap_date": crsp_last,
+        "last_date": secd["date"].max() if len(secd) else None,
+        "adjustment": "prccd / ajexdi * trfd (price-only when a ticker has no trfd)",
+        "file": "prices_comp_secd.csv",
+        "refreshed": date.today().isoformat(),
+    }
+    if "comp.secd" not in manifest.get("tables", []):
+        manifest.setdefault("tables", []).append("comp.secd")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    return manifest
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", help="first return date, YYYY-MM-DD (default: five years before --end)")
@@ -327,6 +361,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--with-secd", action="store_true",
                     help="also pull comp.secd prices for the days after the CRSP file ends")
     ap.add_argument("--out", default=OUT_DIR)
+    ap.add_argument("--secd-only", action="store_true",
+                    help="only refresh the comp.secd days after CRSP's last day (needs an existing extract)")
     args = ap.parse_args(argv)
     load_dotenv()
     import wrds     # imported here so tests and the loaders work without the wrds package
@@ -343,6 +379,14 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Tickers requested ({len(tickers)}): {tickers}\nWindow {start} to {end}")
 
     db = wrds.Connection(wrds_username=os.getenv("WRDS_USERNAME"))
+    if args.secd_only:
+        try:
+            manifest = refresh_secd(db, args.out, args.end)
+        finally:
+            db.close()
+        print(f"comp.secd rows: {manifest['secd']['n_rows']} "
+              f"({manifest['secd']['first_date']} to {manifest['secd']['last_date']})")
+        return
     try:
         manifest = extract(db, tickers, start, end, args.out, args.with_secd, universe_used)
     finally:

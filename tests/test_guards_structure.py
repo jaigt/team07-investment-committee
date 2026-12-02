@@ -41,7 +41,7 @@ def test_the_broker_module_can_only_read():
 def test_the_api_never_hands_a_key_back_and_has_no_delete_route():
     src = (ROOT / "api.py").read_text(encoding="utf-8")
     assert "@app.delete" not in src and "@app.put" not in src
-    assert src.count("get_secret_value()") == 2           # only at the one call that forwards them to the broker
+    assert src.count("get_secret_value()") == 3           # the broker call (two keys) and the one WRDS login call; nowhere else
 
 
 def test_both_system_prompts_tell_the_model_the_question_is_data():

@@ -53,3 +53,10 @@ const savePortfolio = (id, csv) => callApi("/portfolio", { name: id, csv });
 const syncPortfolio = (id, keys) => callApi("/portfolio/sync", { name: id, provider: "alpaca", ...keys });
 
 const fetchHealth = () => fetch(`${API}/health`).then((r) => r.json());
+
+// WRDS (docs/api.md): your own WRDS login is held in the server's memory only, never saved.
+const wrdsStatus = () => callApi("/wrds/status");
+const wrdsConnect = (username, password) => callApi("/wrds/connect", { username, password });
+const wrdsDisconnect = () => callApi("/wrds/disconnect", {});
+const wrdsRefresh = (full) => callApi("/wrds/refresh", { full });
+const setPriceSource = (source) => callApi("/settings/price-source", { source });

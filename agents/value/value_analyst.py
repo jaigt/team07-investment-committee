@@ -251,7 +251,7 @@ def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
         fin = get_fundamentals(ticker, years=1, log=log)
         if fin.get("foreign_filer"):
             return None     # EPS in another currency and per ordinary share, against a US price
-        prices = get_prices(ticker, period="5y", log=log)
+        prices = get_prices(ticker, period="5y", log=log, source="yahoo")
     except DataUnavailable:
         return None
     latest = (fin["metrics"].get("eps_diluted") or [{}])[0]
@@ -278,7 +278,7 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
         out = {"ticker": ticker, **compute_metrics(fin, None), "split_adjusted_years": [],
                "history_closes_dividend_adjusted": None}
     else:
-        prices = get_prices(ticker, period="5y", log=log)
+        prices = get_prices(ticker, period="5y", log=log, source="yahoo")
         adjusted = split_adjust(fin, splits_in(prices))
         raw = unadjusted_closes(prices)
         out = {"ticker": ticker, **compute_metrics(fin, prices["Close"] if raw is None else raw),

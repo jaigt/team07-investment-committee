@@ -146,6 +146,20 @@ A portfolio is a name for a set of saved positions. The frontend makes up a priv
 
 `GET /health` lists `brokers`: the providers this server has keys for. Broker keys stay in the server's environment (`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, and `ALPACA_BASE_URL`, which defaults to Alpaca's paper-trading account). The caller's own keys are used for that one request only: never saved, never logged, never echoed back (validation errors leave the request body out), and only ever sent to Alpaca's paper-trading address. The code only reads positions; it has no order calls. A saved portfolio is then used by passing its name as `portfolio` to `/ask`.
 
+## Data sources (WRDS)
+
+The chat UI's **Data sources** panel logs in to WRDS with the user's own account, brings the saved extract (`data/wrds/`) up to date, and chooses where answers get **prices**: Yahoo (the default, and what the saved benchmark used) or the WRDS extract (CRSP daily data continued with Compustat daily prices, so it runs to the extract's end date). Company financials always come from SEC EDGAR, and a ticker the extract does not have falls back to Yahoo. Each price pull is logged with its source (`yfinance` or `wrds_extract`) and dates.
+
+| Call | What it does |
+|---|---|
+| `GET /wrds/status` | `connected`, `username`, the saved extract's date coverage (`extract`, null if none), the current `price_source` and the state of any refresh. |
+| `POST /wrds/connect` `{"username", "password"}` | Checks the login against WRDS and keeps it **in the server's memory only**: never written to disk, the tool log or the audit trail, never echoed in an error (validation errors leave the body out), forgotten on restart. 400 with WRDS's reason if it is refused. |
+| `POST /wrds/disconnect` | Forgets the login. |
+| `POST /wrds/refresh` `{"full"?: false}` | Runs in the background, one at a time. `full` false re-pulls only the Compustat daily prices after CRSP's last day (seconds); true re-runs the whole extract (minutes). Poll `GET /wrds/status`. 400 if not connected or already running. |
+| `POST /settings/price-source` `{"source": "yahoo" \| "wrds"}` | Chooses where answers get prices for this server. Also set at start by `PRICE_SOURCE`. |
+
+The login is one for the whole server, so the three `POST` calls above are refused (403) from any other machine unless the server has an `API_KEY`. They are rate-limited (`WRDS_RATE_PER_MINUTE`, default 10). `WRDS_USERNAME` and `WRDS_PASSWORD` set in the server's environment count as a login too. The value analyst always reads Yahoo prices, because it needs the dividend and split columns the WRDS frame does not carry.
+
 ## Not included yet
 
 These were left out of the first version on purpose. Each one waits on a decision.
