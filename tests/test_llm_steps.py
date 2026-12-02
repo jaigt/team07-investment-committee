@@ -142,3 +142,14 @@ def test_draft_prompt_tells_the_llm_not_to_repeat_a_premise_the_findings_contrad
     assert "Never repeat that view as your own" in system
     assert "if a finding says otherwise, open by saying plainly" in system
     assert "Question: Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings
+
+
+def test_draft_prompt_keeps_a_hedged_conclusion_hedged_and_limits_price_words(ask):
+    """Live Q45 rerun: 'leans bearish, not a verdict' came out as 'the view here is bearish', and 'cheap' was
+    attached to quality checks. Both are wording, so the prompt is where they are held."""
+    fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
+                   answer="The weighted vote leans bearish, but that is not a verdict.")
+    ask("Exxon looks cheap but its trend is down. What is your view?", fake)
+    system = fake.calls[1][0]
+    assert "leans one way but is not a verdict" in system and "never state it as the view" in system
+    assert "Do not carry a price word from the question" in system

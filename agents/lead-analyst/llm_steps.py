@@ -67,6 +67,10 @@ _DRAFT_SYSTEM = (
     "Never repeat that view as your own. Check it against the findings: if a finding supports it, you may say so; "
     "if a finding says otherwise, open by saying plainly what the findings show instead "
     '(for example "Exxon is not cheap on these figures: ..."); if the findings only partly support it, say which part.\n'
+    "- Keep a given conclusion's strength. If it says the weighted vote leans one way but is not a verdict, say it "
+    "leans that way and is not a verdict; never state it as the view or as a firm call.\n"
+    "- Do not carry a price word from the question (cheap, expensive, pricey) onto something that is not a price "
+    "measure, such as quality checks, growth or margins. Use those words only for the multiples the findings give.\n"
     "- Write for the user, not about the process. You may name what a view rests on (valuation, trend, "
     "portfolio risk), but do not say who produced it, how many analysts or specialists reported, or whether "
     "they agree, unless a given conclusion says they disagree. Do not point out what the findings leave out, "
