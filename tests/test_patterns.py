@@ -255,3 +255,27 @@ def test_forming_symmetrical_triangle_sentence_passes_the_fact_checker(log):
     f = ask(log, chart([100, 120, 103, 117, 106, 110], [20, 20, 20, 20, 8]), run_id="sym-forming")
     assert "symmetrical triangle may be forming between" in f.summary
     assert fc.check(f.summary, log.for_run("sym-forming"), run_id="sym-forming").dropped == []
+
+
+# Real charts are full of small ranges and long drifting bases. They are not patterns a trader would draw.
+def test_a_small_range_is_not_a_double_bottom():
+    tiny = [106, 100, 106, 100.3, 108]                           # 6% tall: the swings are big enough, the pattern is not
+    assert "double_bottom" not in names(pt.detect_patterns(chart(tiny)))
+    assert "double_bottom" in names(pt.detect_patterns(chart(DOUBLE_BOTTOM)))   # 15% tall still counts
+
+
+def test_tops_a_week_apart_are_not_a_double_top():
+    close_together = [100, 120, 108, 119.5, 104]
+    assert "double_top" not in names(pt.detect_patterns(chart(close_together, days=[20, 5, 5, 20])))
+    assert "double_top" in names(pt.detect_patterns(chart(close_together)))
+
+
+def test_a_triangle_that_takes_longer_than_six_months_is_a_base_not_a_triangle():
+    assert "ascending_triangle" in names(pt.detect_patterns(chart(ASCENDING)))
+    assert "ascending_triangle" not in names(pt.detect_patterns(chart(ASCENDING, days=[20, 45, 45, 45, 20])))
+
+
+def test_a_wider_swing_threshold_demands_a_taller_pattern():
+    # 15% tall passes at the daily 5% setting (needs 8%) but not at the weekly 10% setting (needs 16%)
+    assert "double_bottom" in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.05))
+    assert "double_bottom" not in names(pt.detect_patterns(chart(DOUBLE_BOTTOM), 0.10))

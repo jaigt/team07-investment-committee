@@ -23,7 +23,9 @@ PEAK_TOL = 0.03          # the two tops / bottoms of a double pattern agree with
 BREAK_BUFFER = 0.005     # a close must clear the level by 0.5% to count as a break
 RECENT_DAYS = 10         # a breakout counts if it happened in the last 10 trading days
 FORMING_MAX_AGE = 60     # a not-yet-broken pattern is reported only if it ended this recently
-MIN_SPACING = 10         # trading days between the two tops (or bottoms)
+MIN_SPACING = 15         # bars between the two tops (or bottoms); about three weeks on a daily chart
+HEIGHT_FACTOR = 1.6      # a pattern must be at least 1.6 swing-sizes tall (8% on a daily chart), so small ranges do not count
+MAX_TRIANGLE_BARS = 120  # a triangle longer than this is a base, not a triangle
 MIN_TOUCHES = 2
 BASE_STRENGTH = 0.6
 VOLUME_BONUS = 0.2       # breakout volume at least 1.5x the 20-day average
@@ -128,7 +130,7 @@ def _level_breaks(prices, close, n, levels) -> list[dict]:
     return out
 
 
-def _doubles(prices, close, n, pivots) -> list[dict]:
+def _doubles(prices, close, n, pivots, min_height) -> list[dict]:
     """Double top (H, L, H) and double bottom (L, H, L) among the latest swings."""
     out = []
     recent = pivots[-8:]
@@ -145,6 +147,8 @@ def _doubles(prices, close, n, pivots) -> list[dict]:
         neck = b["price"]
         mean_ext = (a["price"] + c["price"]) / 2
         height = abs(mean_ext - neck)
+        if height / mean_ext < min_height:
+            continue
         after = close[c["pos"] + 1:]
         if top:
             failed = len(after) and after.max() > max(a["price"], c["price"]) * (1 + PEAK_TOL)
@@ -191,7 +195,7 @@ def _latest_per_name(found: list[dict]) -> list[dict]:
     return list(best.values())
 
 
-def _head_shoulders(prices, close, n, pivots) -> list[dict]:
+def _head_shoulders(prices, close, n, pivots, min_height) -> list[dict]:
     """Head and shoulders (H L H L H, middle high highest) and the inverse (L H L H L, middle low lowest).
 
     The neckline joins the two swings between the shoulders and may slope. Confirmed on a close through it."""
@@ -214,6 +218,8 @@ def _head_shoulders(prices, close, n, pivots) -> list[dict]:
             continue
         neck = _line(n1, n2)
         height = abs(hd["price"] - neck(hd["pos"]))
+        if height / hd["price"] < min_height:
+            continue
         after = close[rs["pos"] + 1:]
         failed = len(after) and (after.max() > hd["price"] if top else after.min() < hd["price"])
         if failed:
@@ -233,7 +239,7 @@ def _head_shoulders(prices, close, n, pivots) -> list[dict]:
     return _latest_per_name(out)
 
 
-def _triangles(prices, close, n, pivots) -> list[dict]:
+def _triangles(prices, close, n, pivots, min_height) -> list[dict]:
     """Ascending (flat top, rising lows), descending (flat floor, falling highs) and symmetrical
     (falling highs, rising lows) triangles from four alternating swings.
 
@@ -246,6 +252,8 @@ def _triangles(prices, close, n, pivots) -> list[dict]:
         highs = [p for p in win if p["kind"] == "H"]
         lows = [p for p in win if p["kind"] == "L"]
         if len(highs) != 2 or len(lows) != 2 or win[-1]["pos"] - win[0]["pos"] < 2 * MIN_SPACING:
+            continue
+        if win[-1]["pos"] - win[0]["pos"] > MAX_TRIANGLE_BARS:
             continue
         (h1, h2), (l1, l2) = highs, lows
         top_flat = abs(h2["price"] - h1["price"]) / h1["price"] <= FLAT_TOL
@@ -265,7 +273,7 @@ def _triangles(prices, close, n, pivots) -> list[dict]:
             continue
         start, last = win[0]["pos"], win[-1]["pos"]
         height = top(start) - bot(start)
-        if height <= 0:
+        if height <= 0 or height / top(start) < min_height:
             continue
         # the lines meet at the apex; a break has to come before that
         apex = next((i for i in range(last, n + 250) if top(i) <= bot(i)), None)
@@ -301,9 +309,10 @@ def detect_patterns(prices: pd.DataFrame, threshold: float = PIVOT_THRESHOLD) ->
     prices = prices.loc[close_s.index]
     close, n = close_s.to_numpy(dtype=float), len(close_s)
     pivots = find_pivots(close_s, threshold)
+    min_height = HEIGHT_FACTOR * threshold
     levels = key_levels(pivots)
-    patterns = (_level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots)
-                + _head_shoulders(prices, close, n, pivots) + _triangles(prices, close, n, pivots))
+    patterns = (_level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots, min_height)
+                + _head_shoulders(prices, close, n, pivots, min_height) + _triangles(prices, close, n, pivots, min_height))
     patterns.sort(key=lambda p: p["end"])
     last = float(close[-1])
     shown = [{"kind": lv["kind"], "price": lv["price"], "touches": lv["touches"]} for lv in levels]
