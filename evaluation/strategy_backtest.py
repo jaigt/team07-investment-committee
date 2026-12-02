@@ -8,7 +8,8 @@ each stock's liquidity tier that day (common/costs.py), and at half and double t
 Each Sharpe ratio comes with a 95% block-bootstrap interval, so the low end is visible, and each strategy is set
 against the equal-weight universe over the same days with an interval for the difference. Weekly, monthly and
 quarterly rebalancing are compared for turnover and cost drag. Results are for the whole universe and for each cap
-segment.
+segment. A walk-forward test (strategy/walkforward.py) then picks among the nine strategies each quarter using only
+earlier days, with a 3- and a 6-month buffer, and reports the stitched out-of-sample record next to the hindsight pick.
 
     python -m evaluation.strategy_backtest
     python -m evaluation.strategy_backtest --source wrds
@@ -27,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.costs import COST_BPS  # noqa: E402
-from strategy import backtest as bt, stats  # noqa: E402
+from strategy import backtest as bt, stats, walkforward as wf  # noqa: E402
 from strategy.data import load_panel  # noqa: E402
 from strategy.universe import CUTOFFS, SEGMENTS, load_universe, membership  # noqa: E402
 
@@ -93,7 +94,26 @@ def run(panel, universe: dict) -> dict:
     first = sets["all"][("momentum", "monthly")]["result"].dates
     held = inp.cost_bps.loc[first[0]:].where(inp.eligible.loc[first[0]:])
     return {"sets": sets, "spy": metrics(spy_on(spy, first)), "dates": first, "tickers": tickers,
-            "tier_share": held.stack().value_counts(normalize=True).sort_index().to_dict()}
+            "tier_share": held.stack().value_counts(normalize=True).sort_index().to_dict(),
+            "walk": walk_forward_rows(inp, sets["all"], tickers, spy)}
+
+
+def walk_forward_rows(inp: bt.Inputs, a: dict, tickers: list[str], spy: pd.Series) -> dict:
+    """{buffer: walk-forward result, picks and comparison rows}, choosing among the nine whole-universe runs."""
+    labels = {f"{name} {freq}": (name, freq) for name in VARIANTS for freq in FREQS}
+    cands = {k: (*VARIANTS[n], f) for k, (n, f) in labels.items()}
+    full = {k: a[nf]["result"] for k, nf in labels.items()}
+    hind = wf.hindsight_pick(full)
+    out = {}
+    for buffer in wf.BUFFERS:
+        w = wf.walk_forward(inp, cands, start=a["start"], buffer=buffer, columns=tickers, full=full)
+        dates = w["result"].dates
+        ew = wf.restrict(a[("equal weight", "monthly")]["result"], dates)
+        out[buffer] = {**w, "hindsight": hind, "spy": metrics(spy_on(spy, dates)), "rows": {
+            "walk-forward pick": strategy_row(w["result"], ew, spy),
+            f"hindsight pick ({hind})": strategy_row(wf.restrict(full[hind], dates), ew, spy),
+            "equal weight monthly": strategy_row(ew, ew, spy)}}
+    return out
 
 
 def _s(m: dict) -> str:
@@ -102,6 +122,38 @@ def _s(m: dict) -> str:
 
 def _d(r: dict, vs: str) -> str:
     return f"{r['vs_' + vs]:+.2f} ({r[f'vs_{vs}_lo']:+.2f} to {r[f'vs_{vs}_hi']:+.2f})"
+
+
+def walk_forward_markdown(walk: dict) -> list[str]:
+    any_w = next(iter(walk.values()))
+    L = ["", "## Walk-forward: choosing the strategy without hindsight", "",
+         "The tables above compare nine strategies (three scores at three rebalance frequencies) over the same days "
+         "they report on, so their best row is picked with hindsight. Here the pick is made the way it would be live. "
+         f"Each quarter ({any_w['test_len']} trading days) the strategy with the highest net Sharpe over the training "
+         f"days is chosen: every day from the backtest's first trade day up to a buffer before the quarter, with at "
+         f"least {any_w['train_min']} trading days of training. The pick is traded through the quarter starting from "
+         "the book the previous quarter ended with, so switching pays its turnover at each stock's cost tier, and "
+         "each quarter opens with a rebalance to the pick. The quarters are back to back, so the stitched series is "
+         "one account's out-of-sample record. The hindsight pick is the strategy with the best net Sharpe over the "
+         "whole backtest, shown on the same days; so are equal weight and SPY. Intervals and costs as above."]
+    for buffer, w in walk.items():
+        res, picks = w["result"], w["picks"]
+        counts = pd.Series([p["pick"] for p in picks]).value_counts()
+        L += ["", f"### {round(buffer / 21)}-month buffer ({buffer} trading days)", "",
+              f"Out-of-sample days: {res.dates[0].date()} to {res.dates[-1].date()} ({len(res.dates)} trading days, "
+              f"{len(picks)} quarters). Picks: " + ", ".join(f"{k} {v} of {len(picks)}" for k, v in counts.items())
+              + f". Strategy changes: {sum(a['pick'] != b['pick'] for a, b in zip(picks, picks[1:]))}.", "",
+              "| Strategy | Net Sharpe (95% interval) | Net minus equal weight (95% interval) | Net minus SPY (95% "
+              "interval) | Annual return net | Volatility | Turnover per year | Cost drag per year | Max drawdown |",
+              "|---|---|---|---|---:|---:|---:|---:|---:|"]
+        for name, r in w["rows"].items():
+            vs = "" if name == "equal weight monthly" else _d(r, "ew")
+            L.append(f"| {name} | {_s(r['net'])} | {vs} | {_d(r, 'spy')} | {r['net']['cagr']:+.1%} | "
+                     f"{r['net']['vol']:.1%} | {r['turnover']:.0%} | {r['drag']:.2%} | {r['net']['max_dd']:.1%} |")
+        sp = w["spy"]
+        L.append(f"| SPY buy and hold | {_s(sp)} |  |  | {sp['cagr']:+.1%} | {sp['vol']:.1%} |  |  | "
+                 f"{sp['max_dd']:.1%} |")
+    return L
 
 
 def to_markdown(out: dict, meta: dict) -> str:
@@ -146,6 +198,7 @@ def to_markdown(out: dict, meta: dict) -> str:
             r = a[(name, freq)]
             L.append(f"| {name} | {freq} | {r['gross']['sharpe']:.2f} | "
                      + " | ".join(f"{r['net_by_cost'][m]:.2f}" for m in COST_MULTS) + " |")
+    L += walk_forward_markdown(out["walk"])
     L += ["", f"## By cap segment ({SEGMENT_FREQ} rebalancing, costs at 1x)", "",
           meta["segment_note"], "",
           "| Segment | Strategy | Stocks held | Net Sharpe (95% interval) | Net minus segment equal weight (95% interval) "
@@ -177,6 +230,8 @@ def to_markdown(out: dict, meta: dict) -> str:
           "ended up large; the large-cap momentum result is the one most exposed to this.",
           "- Many comparisons (three scores, three frequencies, four cost levels, four sets): a single interval that "
           "clears zero by a little is what chance alone would produce somewhere in a table this size.",
+          "- The walk-forward test removes hindsight from the choice among the nine strategies, not from the list "
+          "of nine itself, nor from the universe: both were set after the team had seen the market of these years.",
           "- Costs are assumptions (common/costs.py), not measured fills; there is no market impact beyond the tier "
           "cost, no borrowing (long only) and no taxes. The trade is at the next day's close after the signal.",
           "- Sharpe ratios have no risk-free rate subtracted, which flatters every row, the benchmarks included, by "
