@@ -54,7 +54,7 @@ def test_llm_plan_names_the_ticker_and_the_agents(ask):
     assert r["plan_source"] == "llm" and r["plan"] == ["value"]
     assert r["request"].tickers == ["COST"]
     assert "COST trades at 31.2x" in r["draft_plain"]
-    assert fake.calls[0][1] == "Is Costco cheap?" and fake.calls[0][2] is True
+    assert fake.calls[0][1] == "<question>\nIs Costco cheap?\n</question>" and fake.calls[0][2] is True   # sent as data
 
 
 def test_plan_drops_unknown_agents_and_bad_tickers(monkeypatch):
@@ -78,7 +78,7 @@ def test_llm_wording_is_used_and_sees_findings_and_conclusion(ask):
     assert r["draft_source"] == "llm" and r["dropped"] == []
     assert r["answer"] == "AAPL looks pricey at 31.2x earnings against 27.8x for peers. The trend is up."
     sent = fake.calls[1][1]
-    assert "Question: Is AAPL cheap, and how is the trend?" in sent
+    assert "<question>\nIs AAPL cheap, and how is the trend?\n</question>" in sent
     assert "value analyst (bearish): AAPL trades at 31.2x" in sent
     assert "Conclusion: The specialists disagree, so both views are shown." in sent
 
@@ -141,7 +141,7 @@ def test_draft_prompt_tells_the_llm_not_to_repeat_a_premise_the_findings_contrad
     system, user, _ = fake.calls[1]
     assert "Never repeat that view as your own" in system
     assert "if a finding says otherwise, open by saying plainly" in system
-    assert "Question: Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings
+    assert "Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings
 
 
 def test_draft_prompt_keeps_a_hedged_conclusion_hedged_and_limits_price_words(ask):

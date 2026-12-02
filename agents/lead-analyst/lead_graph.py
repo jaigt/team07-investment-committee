@@ -30,11 +30,40 @@ import factcheck
 import llm_steps
 from common import llm
 from common.contract import Finding, Request
+from common.guards import audit, input_guard, output_guard, selfcheck
+from common.guards.limits import ToolBudgetExceeded, env_int
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
+import re
+
+import routing
 from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
+
+# known symbols that are also ordinary words: only count them when written in capitals
+_EVERYDAY_WORDS = frozenset({"cat", "coin", "hood", "spot", "shop", "deck", "low", "meta", "cost"})
+
+
+def mentioned_tickers(text: str) -> list[str]:
+    """Tickers a piece of prose actually names: written in capitals as its own token, or by a known company name.
+    routing.extract_tickers is built for questions and is looser on prose: it reads "I need a ticker to read a trend"
+    as the ticker TO. The output guard must not hold a harmless sentence on that."""
+    found = []
+    for t in extract_tickers(text):
+        names = [n for n, tk in routing._COMPANY_TICKERS.items() if tk == t]
+        lower = (t in routing._KNOWN_SYMBOLS and len(t) >= 3 and t not in routing._AMBIGUOUS
+                 and t.lower() not in _EVERYDAY_WORDS
+                 and re.search(rf"(?<![\w.]){re.escape(t.lower())}(?![\w])", text))      # "tsla" in lower case
+        if (re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", text) or lower
+                or any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.IGNORECASE) for n in names)):
+            found.append(t)
+    return found
+
+
+LOW_CONFIDENCE = 0.4      # below this for every specialist, the answer is flagged for a person to check
+SELFCHECK_FLOOR = 0.6     # GUARD_SELFCHECK only: below this the model's repeated answers disagree too much
+
 
 class State(TypedDict, total=False):
     request: Request
@@ -48,6 +77,7 @@ class State(TypedDict, total=False):
     draft_source: str
     answer: str
     dropped: list[str]
+    guards: dict                                       # what the output guard did; see final_guard
 
 
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
@@ -118,6 +148,43 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
             return {"answer": answer, "dropped": dropped, "draft_source": "plain (llm draft failed the fact check)"}
         return {"answer": answer, "dropped": dropped}
 
+    def final_guard(state: State, config: RunnableConfig) -> dict:
+        """The output guard: no answer leaves the graph without passing it. See common/guards/output_guard.py."""
+        log, req = config["configurable"]["log"], state["request"]
+        rows = log.for_run(req.run_id)
+        ctx = output_guard.OutputContext(
+            question=req.question, findings=state.get("checked", []), resolution=state.get("resolution", {}),
+            rows=rows, tickers=req.tickers, ticker_fn=mentioned_tickers,
+            prompts=[llm_steps._PLAN_SYSTEM, llm_steps._DRAFT_SYSTEM])
+        plain = factcheck.check(state["draft_plain"], rows, req.run_id).clean_text
+        verdict = output_guard.guard_answer(state["answer"], plain, ctx)
+        reasons = []
+        for e in verdict.events:
+            audit.record(log.db_path, "output", e.action, e.rule, run_id=req.run_id, detail=e.sentence, question=req.question)
+        if verdict.status == "held":
+            reasons.append("answer held: nothing passed the output checks")
+        confs = [f.confidence for f in state.get("checked", [])]
+        if confs and max(confs) < LOW_CONFIDENCE:
+            reasons.append(f"low confidence: no specialist above {LOW_CONFIDENCE}")
+        score = None
+        samples = env_int("GUARD_SELFCHECK", 0)
+        if samples and config["configurable"].get("use_llm") and state.get("draft_source") == "llm" and state.get("checked"):
+            try:
+                drafts = [state["draft"]] + [llm_steps.word_answer(req.question, state["checked"], "") for _ in range(samples)]
+                score = round(selfcheck.consistency(drafts), 3)
+                if score < SELFCHECK_FLOOR:
+                    reasons.append(f"the model's answers disagree with each other (consistency {score})")
+            except llm.LLMError:
+                pass
+        for r in reasons:
+            audit.record(log.db_path, "output", "escalated", "needs_review", run_id=req.run_id, detail=r, question=req.question)
+        guards = {"status": verdict.status, "input_flags": [], "events": [e.as_dict() for e in verdict.events],
+                  "escalate": bool(reasons), "reasons": reasons, "consistency": score}
+        out = {"answer": verdict.answer, "guards": guards}
+        if verdict.used_plain:
+            out["draft_source"] = "plain (llm draft failed the output guard)"
+        return out
+
     g = StateGraph(State)
     g.add_node("route", route)
     for name in specialists:
@@ -127,13 +194,26 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
     g.add_node("resolve", resolve)
     g.add_node("draft", draft)
     g.add_node("fact_check", fact_check)
+    g.add_node("final_guard", final_guard)
     g.add_edge(START, "route")
     g.add_conditional_edges("route", fan_out, [*specialists, "check_findings"])
     g.add_edge("check_findings", "resolve")
     g.add_edge("resolve", "draft")
     g.add_edge("draft", "fact_check")
-    g.add_edge("fact_check", END)
+    g.add_edge("fact_check", "final_guard")
+    g.add_edge("final_guard", END)
     return g.compile()
+
+
+def _stopped(req: Request, answer: str, status: str, rule: str, flags: list[str], log_rows: list[dict] | None = None) -> dict:
+    """The result shape of a run that never reached (or was cut short in) the graph."""
+    reasons = [f"{status}: {rule}"]
+    return {"request": req, "answer": answer, "plan": [], "plan_source": "guard", "draft_source": "guard",
+            "checked": [], "findings": [], "dropped": [], "log": log_rows or [],
+            "resolution": {"stance": "neutral", "rule": None, "show_both_sides": False, "trace": f"{status} by a guard: {rule}",
+                           "lean": None, "votes": None},
+            "guards": {"status": status, "input_flags": flags, "events": [], "escalate": status == "held",
+                       "reasons": reasons if status == "held" else [], "consistency": None}}
 
 
 def run(question: str, *, horizon: str | None = None, portfolio: str | None = None,
@@ -141,6 +221,19 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
     """use_llm: None = use the LLM when OPENAI_API_KEY is set; False = never."""
     log = log or SqliteToolLog()
     use_llm = llm.available() if use_llm is None else use_llm
+
+    verdict = input_guard.check_question(question)     # before any model or tool sees the text
+    question = verdict.text
+    for flag in verdict.flags:
+        if flag.startswith("redacted:"):
+            audit.record(log.db_path, "input", "redacted", flag, question=question)
+    if verdict.action != "allow":
+        status = "blocked" if verdict.action == "block" else "declined"
+        for rule in verdict.rules:
+            audit.record(log.db_path, "input", status, rule, question=question)
+        req = Request(question=question, run_id=new_run(), tickers=[], portfolio=portfolio, horizon=horizon)
+        return _stopped(req, verdict.message, status, ", ".join(verdict.rules), verdict.flags)
+
     planned, tickers, plan_source = None, extract_tickers(question), "keyword"
     if use_llm:
         try:
@@ -152,6 +245,13 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
             plan_source = f"keyword (llm failed: {e})"
     req = Request(question=question, run_id=new_run(), tickers=tickers,
                   portfolio=portfolio, horizon=horizon or infer_horizon(question))
-    out = (graph or build_graph()).invoke({"request": req, "findings": [], "planned": planned},
-                                          config={"configurable": {"log": log, "use_llm": use_llm}})
+    try:
+        out = (graph or build_graph()).invoke({"request": req, "findings": [], "planned": planned},
+                                              config={"configurable": {"log": log, "use_llm": use_llm}})
+    except ToolBudgetExceeded as e:
+        audit.record(log.db_path, "limit", "held", "tool_budget", run_id=req.run_id, detail=str(e), question=question)
+        return _stopped(req, "This question needed more data lookups than one run is allowed to make, so it was stopped "
+                             "without an answer. Try a smaller portfolio or a narrower question.",
+                        "held", "tool_budget", verdict.flags, log.for_run(req.run_id))
+    out["guards"]["input_flags"] = verdict.flags
     return {**out, "plan_source": plan_source, "log": log.for_run(req.run_id)}

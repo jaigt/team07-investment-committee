@@ -28,3 +28,29 @@ CREATE TABLE IF NOT EXISTS briefings (
     created_at TEXT NOT NULL,
     text       TEXT NOT NULL
 );
+
+-- Every guard decision (blocked question, dropped sentence, held answer, rate limit). Each row can be turned into a
+-- red-team case with `python -m common.guards.audit export ID`. The question is stored after redaction, shortened.
+CREATE TABLE IF NOT EXISTS guard_events (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts        TEXT NOT NULL,
+    run_id    TEXT,
+    stage     TEXT NOT NULL,          -- input | output | limit | portfolio
+    action    TEXT NOT NULL,          -- blocked | declined | redacted | dropped | held | flagged | rate_limited | escalated
+    rule      TEXT NOT NULL,
+    detail    TEXT,
+    question  TEXT,
+    reviewed  INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_guard_events_ts ON guard_events(ts);
+
+-- The previous version of a portfolio, kept when an upload replaces it, so a replace can be undone.
+CREATE TABLE IF NOT EXISTS holdings_archive (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    portfolio   TEXT NOT NULL,
+    ticker      TEXT NOT NULL,
+    shares      REAL NOT NULL,
+    cost_basis  REAL,
+    replaced_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_holdings_archive ON holdings_archive(portfolio, replaced_at);

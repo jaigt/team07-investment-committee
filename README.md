@@ -5,8 +5,10 @@ A multi-agent AI investment committee. A lead analyst routes each question to sp
 ## How a question flows
 
 ```
-route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check
+route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft -> fact_check -> final_guard
 ```
+
+An input guard runs before `route` and an output guard (`final_guard`) after the fact checker; see [docs/safety.md](docs/safety.md).
 
 Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`). It computes its numbers in Python, records them in the SQLite `tool_log`, and returns the log row ids as evidence. Conflict rules, in order:
 
@@ -22,6 +24,7 @@ Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`
 | Lead analyst | `agents/lead-analyst/` | LangGraph supervisor graph. With an OpenAI key, an LLM picks the specialists and tickers and words the final answer; without one, or if a call fails, keyword routing and a plain joined draft run instead. |
 | Conflict rules | `agents/conflict-rules/` | Rules 1, 3 and 4, no LLM. |
 | Fact checker | `agents/fact-checker/` | Pure Python, run-scoped. See its README for the log contract and matching rules. |
+| Guardrails | `common/guards/`, `evaluation/red_team.py` | Input guard (injection, trade requests, personal data), output guard (advice, predictions, direction words and tickers checked against the tool log), rate limits, tool-call budget, audit trail, and a pass^k red-team set. See [docs/safety.md](docs/safety.md). |
 | Market briefer | `agents/market-briefer/` | Market, portfolio and per-ticker briefings through `brief()`. Runs on `data/mock/`. |
 | Technical analyst | `agents/technical/` | Trend, momentum and mean-reversion signals plus double top/bottom and support/resistance detection on live prices. Wired into the lead graph. |
 | Value analyst | `agents/value/` | P/E (on trailing-twelve-month EPS when the 10-Qs give it) against the company's own history and a peer median, plus margins, returns, leverage, growth and price multiples (EV/EBITDA, P/FCF, P/S) from Mosaic's valuation engine, on SEC financials and yfinance prices. Banks and other financials get price-to-book and return on equity instead of the cash-flow and EV items; foreign filers (20-F / 40-F) get no price-based multiples; funds get no valuation. Peers come from the hand-written `data/peer_groups.json`. Wired into the lead graph. |
