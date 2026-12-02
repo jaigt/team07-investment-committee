@@ -86,3 +86,101 @@ def test_missing_extract_logged_error(tmp_path):
         wx.get_wrds_returns("AAA", log=log, data_dir=str(tmp_path / "nope"))
     row = log.for_run(rid)[0]
     assert row["status"] == "error" and "fetch_wrds_extract" in row["error"]
+
+def add_volume_cap(d):
+    r = pd.read_csv(f"{d}/returns.csv")
+    r["volume"] = [1000, 2000, 3000, 4]
+    r["cap_usd"] = [1e9, None, 3e9, 5e6]
+    r.to_csv(f"{d}/returns.csv", index=False)
+
+
+def test_prices_frame_shape_and_anchor(tmp_path):
+    d = make_extract(tmp_path)
+    add_volume_cap(d)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    rid = new_run()
+    df = wx.get_wrds_prices("AAA", log=log, data_dir=d)
+    assert list(df.columns) == ["Close", "Price", "Volume", "Cap"]
+    assert df.index.is_monotonic_increasing and df.index.name == "Date"
+    assert df["Close"].iloc[-1] == pytest.approx(99.0)               # last actual price
+    assert df["Close"].pct_change().dropna().tolist() == pytest.approx([0.10, -0.10])
+    assert df["Volume"].tolist() == [1000, 2000, 3000]
+    assert pd.isna(df["Cap"].iloc[1]) and df["Cap"].iloc[2] == 3e9
+    # slicing must not change values
+    cut = wx.get_wrds_prices("AAA", start="2026-01-05", end="2026-01-06", log=log, data_dir=d)
+    assert cut["Close"].tolist() == pytest.approx(df["Close"].iloc[1:].tolist())
+    assert log.for_run(rid)[0]["source"] == "wrds_extract"
+
+
+def test_prices_without_volume_columns_gives_nan(tmp_path):
+    d = make_extract(tmp_path)
+    df = wx.get_wrds_prices("AAA", log=SqliteToolLog(str(tmp_path / "t.db")), data_dir=d)
+    assert df["Volume"].isna().all() and df["Cap"].isna().all()
+
+
+def test_prices_unavailable(tmp_path):
+    d = make_extract(tmp_path)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    with pytest.raises(wx.DataUnavailable):
+        wx.get_wrds_prices("ZZZZ", log=log, data_dir=d)
+    with pytest.raises(wx.DataUnavailable):
+        wx.get_wrds_prices("AAA", log=log, data_dir=str(tmp_path / "nope"))
+    with pytest.raises(wx.DataUnavailable):
+        wx.get_wrds_prices("AAA", start="2030-01-01", log=log, data_dir=d)
+
+
+def test_missing_return_day_is_reported_not_dropped(tmp_path):
+    d = make_extract(tmp_path)
+    r = pd.read_csv(f"{d}/returns.csv")
+    r.loc[1, "ret"] = None
+    r.to_csv(f"{d}/returns.csv", index=False)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    rid = new_run()
+    wx.get_wrds_returns("AAA", log=log, data_dir=d)
+    raw, derived = log.for_run(rid)
+    assert raw["output"]["missing_return_dates"] == ["2026-01-05"]
+    assert derived["output"]["cumulative_return"] is None and derived["output"]["complete"] is False
+
+
+def test_annual_as_of_uses_filing_lag(tmp_path):
+    d = make_extract(tmp_path)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    # FY2025 ends 2025-09-30; with the 90-day lag it is available on 2025-12-29
+    assert len(wx.get_wrds_fundamentals("AAA", log=log, data_dir=d, as_of="2025-12-28")) == 1
+    assert len(wx.get_wrds_fundamentals("AAA", log=log, data_dir=d, as_of="2025-12-29")) == 2
+    with pytest.raises(wx.DataUnavailable):
+        wx.get_wrds_fundamentals("AAA", log=log, data_dir=d, as_of="2024-01-01")
+
+
+def add_quarterly(d):
+    pd.DataFrame({
+        "gvkey": ["000001"] * 5,
+        "datadate": ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30", "2025-12-31"],
+        "fyearq": [2024, 2025, 2025, 2025, 2025], "fqtr": [4, 1, 2, 3, 4],
+        "datafqtr": ["2024Q4", "2025Q1", "2025Q2", "2025Q3", "2025Q4"],
+        "rdq": ["2025-02-10", "2025-05-05", None, "2025-11-04", None],
+        "available_date": ["2025-02-10", "2025-05-05", "2025-08-29", "2025-11-04", "2026-03-01"],
+        "available_basis": ["rdq", "rdq", "datadate+60d", "rdq", "datadate+60d"],
+        "saleq": [10e6, 11e6, 12e6, 13e6, 14e6], "niq": [1e6] * 5, "oiadpq": [2e6] * 5,
+        "oancfy": [40e6, 10e6, 25e6, 45e6, 70e6], "capxy": [8e6, 2e6, 4e6, 7e6, 9e6],
+        "atq": [100e6] * 5, "seqq": [50e6] * 5, "epsfxq": [0.1] * 5, "cheq": [5e6] * 5,
+        "dlcq": [1e6] * 5, "dlttq": [9e6] * 5, "cshoq": [100e6] * 5, "dvpsxq": [0.05] * 5,
+    }).to_csv(f"{d}/fundamentals_q.csv", index=False)
+
+
+def test_quarterly_as_of_hides_unreported_quarters(tmp_path):
+    d = make_extract(tmp_path)
+    add_quarterly(d)
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    # Q2 2025 ended 6/30 but reported 8/29; on 8/1 only Q4 2024 and Q1 2025 were known
+    df = wx.get_wrds_fundamentals_q("AAA", as_of="2025-08-01", log=log, data_dir=d)
+    assert [x.strftime("%Y-%m-%d") for x in df.index] == ["2024-12-31", "2025-03-31"]
+    full = wx.get_wrds_fundamentals_q("AAA", log=log, data_dir=d)
+    assert len(full) == 5 and full["available_basis"].iloc[-1] == "datadate+60d"
+    assert (pd.to_datetime(full["available_date"]) > full.index).all()
+    for c in ("cash", "short_term_debt", "long_term_debt", "shares_outstanding", "dividends_per_share"):
+        assert full[c].notna().all()
+    # year-to-date cash flow becomes single quarters; first quarter of a year is as stored
+    assert full["operating_cash_flow"].iloc[1:].tolist() == [10e6, 15e6, 20e6, 25e6]
+    assert full["capex"].iloc[1:].tolist() == [2e6, 2e6, 3e6, 2e6]
+    assert pd.isna(full["operating_cash_flow"].iloc[0])   # 2024 Q4 with no Q3 row cannot be undone
