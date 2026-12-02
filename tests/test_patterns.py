@@ -15,10 +15,12 @@ fc = importlib.util.module_from_spec(_spec); sys.modules["factcheck"] = fc; _spe
 
 
 def chart(waypoints, days=20, volume=None) -> pd.DataFrame:
-    """A price path that moves in straight lines between the waypoints, `days` trading days per leg."""
+    """A price path that moves in straight lines between the waypoints, `days` trading days per leg
+    (one number for every leg, or a list with one entry per leg)."""
+    legs = days if isinstance(days, list) else [days] * (len(waypoints) - 1)
     closes = [waypoints[0]]
-    for a, b in zip(waypoints, waypoints[1:]):
-        closes += list(np.linspace(a, b, days + 1)[1:])
+    for (a, b), d in zip(zip(waypoints, waypoints[1:]), legs):
+        closes += list(np.linspace(a, b, d + 1)[1:])
     df = pd.DataFrame({"Close": closes}, index=pd.bdate_range("2025-01-01", periods=len(closes)))
     if volume is not None:
         df["Volume"] = volume(len(closes))
@@ -151,3 +153,105 @@ def test_patterns_are_logged_with_their_levels(log):
     out = log.for_run("lg")[0]["output"]
     assert out["patterns"][0]["level"] == 108.0 and out["pattern_score"] < 0
     assert isinstance(out["levels"], list)
+
+
+# --- round two: head and shoulders, triangles --------------------------------
+
+HEAD_SHOULDERS = [100, 115, 105, 125, 106, 114, 103]        # shoulders 115 / 114, head 125, neckline ~105-106
+INVERSE_HS = [100, 85, 95, 75, 94, 86, 97]                   # shoulders 85 / 86, head 75, neckline ~94-95
+ASCENDING = [95, 110, 100, 110.5, 104, 115]                  # flat top ~110, rising lows 100 -> 104
+DESCENDING = [115, 100, 110, 99.5, 106, 95]                  # flat floor ~100, falling highs 110 -> 106
+SYMMETRICAL = ([100, 120, 103, 117, 106, 124], [20, 20, 20, 20, 8])   # highs 120 -> 117, lows 100 -> 103 -> 106
+
+
+def find(found, name):
+    return next(p for p in found["patterns"] if p["pattern"] == name)
+
+
+def test_head_and_shoulders_confirms_below_the_neckline():
+    found = pt.detect_patterns(chart(HEAD_SHOULDERS))
+    hs = find(found, "head_and_shoulders")
+    assert hs["status"] == "confirmed" and hs["direction"] == "bearish"
+    assert 105 < hs["level"] < 107.5                                   # the neckline slopes up slightly
+    assert hs["target"] == pytest.approx(hs["level"] - (125 - 105.5), abs=0.05)
+    assert pt.pattern_score(found["patterns"]) < 0
+
+
+def test_inverse_head_and_shoulders_confirms_above_the_neckline():
+    found = pt.detect_patterns(chart(INVERSE_HS))
+    ihs = find(found, "inverse_head_and_shoulders")
+    assert ihs["status"] == "confirmed" and ihs["direction"] == "bullish"
+    assert 92.5 < ihs["level"] < 95 and ihs["target"] > ihs["level"]   # neckline slopes down from 95 to 94
+    assert pt.pattern_score(found["patterns"]) > 0
+
+
+def test_head_and_shoulders_without_a_break_is_only_forming():
+    found = pt.detect_patterns(chart([100, 115, 105, 125, 106, 114, 108]))
+    assert "head_and_shoulders" in names(found, "forming") and "head_and_shoulders" not in names(found)
+
+
+def test_head_and_shoulders_is_dropped_once_price_clears_the_head():
+    found = pt.detect_patterns(chart([100, 115, 105, 125, 106, 114, 108, 130]))
+    assert "head_and_shoulders" not in names(found) | names(found, "forming")
+
+
+def test_lopsided_shoulders_are_not_a_head_and_shoulders():
+    found = pt.detect_patterns(chart([100, 108, 98, 125, 99, 118, 90]))    # shoulders 108 vs 118: 8% apart
+    assert "head_and_shoulders" not in names(found) | names(found, "forming")
+
+
+def test_ascending_triangle_breaks_out_upward():
+    found = pt.detect_patterns(chart(ASCENDING))
+    tri = find(found, "ascending_triangle")
+    assert tri["status"] == "confirmed" and tri["direction"] == "bullish"
+    assert tri["level"] == pytest.approx(110.25, abs=0.01)
+    assert tri["target"] > tri["level"]
+
+
+def test_ascending_triangle_that_breaks_down_has_failed():
+    found = pt.detect_patterns(chart([95, 110, 100, 110.5, 104, 90]))
+    assert "ascending_triangle" not in names(found)
+
+
+def test_descending_triangle_breaks_down():
+    found = pt.detect_patterns(chart(DESCENDING))
+    tri = find(found, "descending_triangle")
+    assert tri["status"] == "confirmed" and tri["direction"] == "bearish"
+    assert tri["level"] == pytest.approx(99.75, abs=0.01) and tri["target"] < tri["level"]
+
+
+def test_symmetrical_triangle_takes_the_direction_of_its_break():
+    found = pt.detect_patterns(chart(*SYMMETRICAL))
+    tri = find(found, "symmetrical_triangle")
+    assert tri["status"] == "confirmed" and tri["direction"] == "bullish"
+    down = pt.detect_patterns(chart([100, 120, 103, 117, 106, 96], [20, 20, 20, 20, 8]))
+    assert find(down, "symmetrical_triangle")["direction"] == "bearish"
+
+
+def test_a_forming_symmetrical_triangle_has_no_direction_and_scores_zero():
+    found = pt.detect_patterns(chart([100, 120, 103, 117, 106, 110], [20, 20, 20, 20, 8]))
+    tri = find(found, "symmetrical_triangle")
+    assert tri["status"] == "forming" and tri["direction"] == "neutral"
+    assert tri["level_low"] < tri["level"]
+    assert pt.pattern_score([tri]) == 0
+
+
+@pytest.mark.parametrize("path,phrase,stance", [
+    ((HEAD_SHOULDERS,), "head and shoulders is confirmed", "bearish"),
+    ((INVERSE_HS,), "inverse head and shoulders is confirmed", "bullish"),
+    ((ASCENDING,), "ascending triangle broke above its upper line", "bullish"),
+    ((DESCENDING,), "descending triangle broke below its lower line", "bearish"),
+    (SYMMETRICAL, "symmetrical triangle broke above", "bullish"),
+])
+def test_round_two_patterns_reach_the_finding_and_pass_the_fact_checker(log, path, phrase, stance):
+    rid = "r2-" + phrase.split()[0]
+    f = ask(log, chart(*path), run_id=rid)
+    assert phrase in f.summary and f.stance == stance
+    res = fc.check(f.summary, log.for_run(rid), run_id=rid)
+    assert res.dropped == [], res.report()
+
+
+def test_forming_symmetrical_triangle_sentence_passes_the_fact_checker(log):
+    f = ask(log, chart([100, 120, 103, 117, 106, 110], [20, 20, 20, 20, 8]), run_id="sym-forming")
+    assert "symmetrical triangle may be forming between" in f.summary
+    assert fc.check(f.summary, log.for_run("sym-forming"), run_id="sym-forming").dropped == []

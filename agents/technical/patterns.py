@@ -1,4 +1,4 @@
-"""Chart-pattern detection from daily closes (round one).
+"""Chart-pattern detection from daily closes.
 
 Does in code what an analyst does by eye:
   1. mark the swing highs and lows (zigzag, so small wiggles are ignored)
@@ -10,7 +10,8 @@ Does in code what an analyst does by eye:
 Every price level is rounded to cents so it can be logged and quoted exactly.
 Pure functions, no I/O. Pattern dicts are JSON-safe so they go straight in the tool log.
 
-Round two adds head and shoulders and triangles.
+Round two adds head and shoulders (and the inverse) and ascending, descending and
+symmetrical triangles, whose necklines and trend lines may slope.
 """
 from __future__ import annotations
 
@@ -27,6 +28,10 @@ MIN_TOUCHES = 2
 BASE_STRENGTH = 0.6
 VOLUME_BONUS = 0.2       # breakout volume at least 1.5x the 20-day average
 VOLUME_RATIO_MIN = 1.5
+HEAD_MIN = 0.03          # the head sticks out at least 3% past the higher (or lower) shoulder
+SHOULDER_TOL = 0.05      # the two shoulders agree within 5%
+FLAT_TOL = 0.015         # a triangle's flat side varies by at most 1.5%
+SLOPE_MIN = 0.02         # a triangle's sloping side moves at least 2% between its two swings
 
 
 def find_pivots(close: pd.Series, threshold: float = PIVOT_THRESHOLD) -> list[dict]:
@@ -158,6 +163,135 @@ def _doubles(prices, close, n, pivots) -> list[dict]:
     return out
 
 
+def _line(a: dict, b: dict):
+    """The straight line through two swing points, as a function of the day index."""
+    slope = (b["price"] - a["price"]) / (b["pos"] - a["pos"])
+    return lambda i: a["price"] + slope * (i - a["pos"])
+
+
+def _flat(price: float):
+    return lambda i: price
+
+
+def _cross_line(close, start: int, line, up: bool, stop: int | None = None) -> int | None:
+    """First close after `start` that clears a (possibly sloped) line by the break buffer."""
+    for i in range(start, len(close) if stop is None else min(stop, len(close))):
+        lv = line(i)
+        if (up and close[i] > lv * (1 + BREAK_BUFFER)) or (not up and close[i] < lv * (1 - BREAK_BUFFER)):
+            return i
+    return None
+
+
+def _latest_per_name(found: list[dict]) -> list[dict]:
+    """Overlapping windows can find the same pattern several times; keep the most recent of each kind."""
+    best: dict[str, dict] = {}
+    for p in found:
+        if p["pattern"] not in best or p["end"] >= best[p["pattern"]]["end"]:
+            best[p["pattern"]] = p
+    return list(best.values())
+
+
+def _head_shoulders(prices, close, n, pivots) -> list[dict]:
+    """Head and shoulders (H L H L H, middle high highest) and the inverse (L H L H L, middle low lowest).
+
+    The neckline joins the two swings between the shoulders and may slope. Confirmed on a close through it."""
+    out = []
+    recent = pivots[-10:]
+    for k in range(len(recent) - 4):
+        ls, n1, hd, n2, rs = recent[k:k + 5]
+        kinds = "".join(p["kind"] for p in (ls, n1, hd, n2, rs))
+        if kinds not in ("HLHLH", "LHLHL"):
+            continue
+        top = kinds == "HLHLH"
+        sign = 1 if top else -1
+        shoulders = (ls["price"], rs["price"])
+        # the head sticks out past both shoulders, and the shoulders are roughly level
+        if sign * (hd["price"] - max(shoulders, key=lambda s: sign * s)) <= HEAD_MIN * hd["price"]:
+            continue
+        if abs(ls["price"] - rs["price"]) / max(shoulders) > SHOULDER_TOL:
+            continue
+        if rs["pos"] - ls["pos"] < 2 * MIN_SPACING:
+            continue
+        neck = _line(n1, n2)
+        height = abs(hd["price"] - neck(hd["pos"]))
+        after = close[rs["pos"] + 1:]
+        failed = len(after) and (after.max() > hd["price"] if top else after.min() < hd["price"])
+        if failed:
+            continue
+        name = "head_and_shoulders" if top else "inverse_head_and_shoulders"
+        direction = "bearish" if top else "bullish"
+        i = _cross_line(close, rs["pos"] + 1, neck, up=not top)
+        if i is None:
+            if n - 1 - rs["pos"] <= FORMING_MAX_AGE:
+                lv = neck(n - 1)
+                out.append(_event(prices, name, direction, "forming", ls["pos"], rs["pos"], lv, lv - sign * height))
+            continue
+        lv = neck(i)
+        holding = close[-1] < lv if top else close[-1] > lv
+        if i >= n - RECENT_DAYS and holding:
+            out.append(_event(prices, name, direction, "confirmed", ls["pos"], rs["pos"], lv, lv - sign * height, None, i))
+    return _latest_per_name(out)
+
+
+def _triangles(prices, close, n, pivots) -> list[dict]:
+    """Ascending (flat top, rising lows), descending (flat floor, falling highs) and symmetrical
+    (falling highs, rising lows) triangles from four alternating swings.
+
+    Ascending and descending are confirmed only on a break the way they point; a break the other way is a
+    failed pattern. A symmetrical triangle has no direction until it breaks, and then takes the break's."""
+    out = []
+    recent = pivots[-8:]
+    for k in range(len(recent) - 3):
+        win = recent[k:k + 4]
+        highs = [p for p in win if p["kind"] == "H"]
+        lows = [p for p in win if p["kind"] == "L"]
+        if len(highs) != 2 or len(lows) != 2 or win[-1]["pos"] - win[0]["pos"] < 2 * MIN_SPACING:
+            continue
+        (h1, h2), (l1, l2) = highs, lows
+        top_flat = abs(h2["price"] - h1["price"]) / h1["price"] <= FLAT_TOL
+        bot_flat = abs(l2["price"] - l1["price"]) / l1["price"] <= FLAT_TOL
+        highs_fall = h2["price"] < h1["price"] * (1 - SLOPE_MIN)
+        lows_rise = l2["price"] > l1["price"] * (1 + SLOPE_MIN)
+        if top_flat and lows_rise:
+            name, direction = "ascending_triangle", "bullish"
+            top, bot = _flat((h1["price"] + h2["price"]) / 2), _line(l1, l2)
+        elif bot_flat and highs_fall:
+            name, direction = "descending_triangle", "bearish"
+            top, bot = _line(h1, h2), _flat((l1["price"] + l2["price"]) / 2)
+        elif highs_fall and lows_rise:
+            name, direction = "symmetrical_triangle", "neutral"
+            top, bot = _line(h1, h2), _line(l1, l2)
+        else:
+            continue
+        start, last = win[0]["pos"], win[-1]["pos"]
+        height = top(start) - bot(start)
+        if height <= 0:
+            continue
+        # the lines meet at the apex; a break has to come before that
+        apex = next((i for i in range(last, n + 250) if top(i) <= bot(i)), None)
+        up = _cross_line(close, last + 1, top, up=True, stop=apex)
+        down = _cross_line(close, last + 1, bot, up=False, stop=apex)
+        if up is None and down is None:
+            if n - 1 - last <= FORMING_MAX_AGE and (apex is None or apex > n - 1) and bot(n - 1) < close[-1] < top(n - 1):
+                lv = top(n - 1) if direction != "bearish" else bot(n - 1)
+                tgt = lv + height if direction == "bullish" else lv - height if direction == "bearish" else None
+                ev = _event(prices, name, direction, "forming", start, last, lv, tgt)
+                if direction == "neutral":
+                    ev["level_low"] = round(bot(n - 1), 2)
+                out.append(ev)
+            continue
+        broke_up = down is None or (up is not None and up < down)
+        i = up if broke_up else down
+        if (direction == "bullish" and not broke_up) or (direction == "bearish" and broke_up):
+            continue                        # broke the wrong way: the pattern failed
+        lv = top(i) if broke_up else bot(i)
+        holding = close[-1] > lv if broke_up else close[-1] < lv
+        if i >= n - RECENT_DAYS and holding:
+            out.append(_event(prices, name, "bullish" if broke_up else "bearish", "confirmed", start, last,
+                              lv, lv + height if broke_up else lv - height, None, i))
+    return _latest_per_name(out)
+
+
 def detect_patterns(prices: pd.DataFrame) -> dict:
     """{'levels': [...], 'patterns': [...]} for one ticker's OHLCV frame (only 'Close' is required)."""
     close_s = prices["Close"].dropna()
@@ -165,7 +299,8 @@ def detect_patterns(prices: pd.DataFrame) -> dict:
     close, n = close_s.to_numpy(dtype=float), len(close_s)
     pivots = find_pivots(close_s)
     levels = key_levels(pivots)
-    patterns = _level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots)
+    patterns = (_level_breaks(prices, close, n, levels) + _doubles(prices, close, n, pivots)
+                + _head_shoulders(prices, close, n, pivots) + _triangles(prices, close, n, pivots))
     patterns.sort(key=lambda p: p["end"])
     last = float(close[-1])
     shown = [{"kind": lv["kind"], "price": lv["price"], "touches": lv["touches"]} for lv in levels]
@@ -183,7 +318,7 @@ def pattern_score(patterns: list[dict]) -> float:
     trips several overlapping patterns (a resistance break and a double bottom), and that is one signal."""
     best = {"bullish": 0.0, "bearish": 0.0}
     for p in patterns:
-        if p["status"] != "confirmed":
+        if p["status"] != "confirmed" or p["direction"] not in best:
             continue
         strength = BASE_STRENGTH + (VOLUME_BONUS if (p["volume_ratio"] or 0) >= VOLUME_RATIO_MIN else 0.0)
         best[p["direction"]] = max(best[p["direction"]], strength)

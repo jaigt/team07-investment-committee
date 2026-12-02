@@ -128,22 +128,41 @@ def _pct(x: float | None) -> str:
 
 
 _NAMES = {"double_top": "double top", "double_bottom": "double bottom",
-          "resistance_breakout": "resistance breakout", "support_breakdown": "support breakdown"}
+          "resistance_breakout": "resistance breakout", "support_breakdown": "support breakdown",
+          "head_and_shoulders": "head and shoulders", "inverse_head_and_shoulders": "inverse head and shoulders",
+          "ascending_triangle": "ascending triangle", "descending_triangle": "descending triangle",
+          "symmetrical_triangle": "symmetrical triangle"}
+_TRIANGLES = {"ascending_triangle", "descending_triangle", "symmetrical_triangle"}
+
+
+def _article(name: str) -> str:
+    return "An" if name[0] in "aeiou" else "A"
 
 
 def _pattern_sentences(found: dict) -> list[str]:
     """One plain sentence per pattern; every dollar figure is a logged value."""
     out = []
     for p in found["patterns"]:
-        if p["status"] == "forming":
-            out.append(f"A {_NAMES[p['pattern']]} may be forming; the neckline to watch is ${p['level']:.2f}.")
+        name = _NAMES[p["pattern"]]
+        if p["status"] == "forming" and p["pattern"] == "symmetrical_triangle":
+            out.append(f"A symmetrical triangle may be forming between ${p['level_low']:.2f} and "
+                       f"${p['level']:.2f}; the break will set the direction.")
+        elif p["status"] == "forming" and p["pattern"] in _TRIANGLES:
+            edge = "upper" if p["direction"] == "bullish" else "lower"
+            out.append(f"{_article(name)} {name} may be forming; the {edge} line to watch is ${p['level']:.2f}.")
+        elif p["status"] == "forming":
+            out.append(f"{_article(name)} {name} may be forming; the neckline to watch is ${p['level']:.2f}.")
+        elif p["pattern"] in _TRIANGLES:
+            side, edge = ("above", "upper") if p["direction"] == "bullish" else ("below", "lower")
+            out.append(f"{_article(name)} {name} broke {side} its {edge} line at ${p['level']:.2f}, "
+                       f"with a measured target of ${p['target']:.2f}.")
         elif p["pattern"] == "resistance_breakout":
             out.append(f"Price broke above resistance at ${p['level']:.2f}, a level tested {p['touches']} times.")
         elif p["pattern"] == "support_breakdown":
             out.append(f"Price broke below support at ${p['level']:.2f}, a level tested {p['touches']} times.")
         else:
             side = "above" if p["direction"] == "bullish" else "below"
-            out.append(f"A {_NAMES[p['pattern']]} is confirmed by a close {side} the neckline of "
+            out.append(f"{_article(name)} {name} is confirmed by a close {side} the neckline of "
                        f"${p['level']:.2f}, with a measured target of ${p['target']:.2f}.")
     sup, res = found["nearest_support"], found["nearest_resistance"]
     if sup and res:
