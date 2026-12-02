@@ -99,7 +99,8 @@ def test_block_bootstrap_keeps_runs_of_consecutive_days():
 
 
 def test_drawdown_and_annual_return_by_hand():
-    assert stats.max_drawdown([0.1, -0.5, 0.2]) == pytest.approx(-0.5)
+    assert stats.max_drawdown([0.1, -0.5, 0.2]) == pytest.approx(0.5)
+    assert stats.max_drawdown([-0.2]) == pytest.approx(0.2)      # a fall on day one counts from the starting value
     assert stats.max_drawdown([0.01, 0.01]) == 0.0
     assert stats.annual_return([0.01] * 252) == pytest.approx(1.01 ** 252 - 1)
 

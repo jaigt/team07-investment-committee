@@ -120,7 +120,7 @@ def to_markdown(out: dict, meta: dict) -> str:
          f"for its liquidity tier that day ({tiers}; tier = 63-day average dollar volume percentile within the "
          "universe), times the cost multiplier. Sharpe ratios are annualised from daily returns with no risk-free "
          f"rate subtracted; intervals are 95% circular block bootstrap ({BLOCK}-day blocks, 2000 draws). Max drawdown "
-         "is on net returns. Turnover is the share of the portfolio replaced per year (one-way). Share of eligible "
+         "is on net returns, shown as the size of the fall from the running peak. Turnover is the share of the portfolio replaced per year (one-way). Share of eligible "
          "stock-days in each cost tier: " + ", ".join(f"{b:g} bps {v:.0%}" for b, v in out["tier_share"].items())
          + ".", "",
          f"Benchmark over the same days: SPY buy-and-hold Sharpe {_s(spy)}, annual return {spy['cagr']:+.1%}, max "
