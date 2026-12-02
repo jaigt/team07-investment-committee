@@ -6,11 +6,20 @@ fact checker removed, and the tool-log rows behind every number. Clicking an evi
 trace and highlights that row.
 
 There is no build step. `index.html` loads React and Babel from cdnjs (pinned versions), so the browser needs
-internet access. If Node is installed later, this can move to Vite without changing `app.jsx` much.
+internet access. If Node is installed later, this can move to Vite without changing the components much.
+
+| Path | What is in it |
+|---|---|
+| `js/` | Plain scripts: `theme.js` (light or dark), `config.js` (labels and example questions), `api.js` (the calls to `api.py`), `store.js` (saved conversations). |
+| `components/` | One JSX file per part of the page: `app.jsx` holds the state, `results.jsx` the answer cards, `plain.jsx` the plain-English summaries, `details.jsx` the valuation and holdings tables, `chart.jsx` the price chart, `portfolios.jsx` the portfolios dialog. |
+| `css/` | `tokens.css` holds every colour for both themes; `shell.css` is the page frame; `results.css` is the cards. |
+
+The component files are not modules. They share one global scope and run in the order `index.html` lists them, so
+a new file has to be added there, after the files it uses.
 
 ## Your portfolio
 
-The Portfolio menu has `+ Add my portfolio…`: upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
+The Portfolio menu under the question box has `+ Add my portfolio…` (the sidebar's Portfolios button opens the same dialog, with each portfolio's holdings and past briefings): upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
 
 ## Run it (two terminals, from the repo root)
 
@@ -22,9 +31,14 @@ COMMITTEE_MOCK=1 .venv/bin/uvicorn --factory api:create_app --reload
 python3 -m http.server 5173 --directory frontend
 ```
 
-Open http://localhost:5173. The pill at the top right shows whether the API is up and in which mode.
+Open http://localhost:5173. The pill at the top right shows whether the API is up and in which mode. The button next to it
+switches between light and dark; the first visit follows the computer's setting.
 To point at an API elsewhere: `http://localhost:5173/?api=http://host:8000` (the API must allow that origin
 through `CORS_ORIGINS`).
+
+Past conversations are kept in the browser's localStorage, so they are per browser and survive a reload but not
+a cleared cache. The valuation, holdings and pattern tables are drawn from the tool-trace rows of the answer, so
+on mock data they show only the few figures the stub specialists log.
 
 For a live demo, run the API without `COMMITTEE_MOCK` and with `OPENAI_API_KEY` and `FRED_API_KEY` in `.env`, and
 check that answers show "routed by llm". For the `demo` portfolio on a live server, import it first (see

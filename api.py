@@ -4,6 +4,8 @@
     COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists and mock market data, no network or keys
 
     POST /ask      {"question": "...", "portfolio": "demo", "horizon": "long", "use_llm": false}
+    POST /portfolio, POST /portfolio/sync, GET /portfolio/{name}, GET /portfolio/{name}/briefings
+    GET  /chart/{ticker}?frame=weekly
     GET  /health
     GET  /docs     Swagger UI; the schema itself is at /openapi.json
 
@@ -34,7 +36,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+import briefer
+import briefing_store
 import lead_graph
+import technical as technical_agent
 from common import llm
 from common.sqlite_log import SqliteToolLog
 from datalayer import broker, holdings, prices
@@ -205,15 +210,28 @@ class Error(BaseModel):
     detail: str
 
 
+class Briefing(BaseModel):
+    """One saved portfolio briefing. `text` is rendered from the saved snapshot, so it holds no new numbers."""
+    id: int
+    created_at: str = Field(description="When the briefing was made, UTC, ISO 8601.")
+    as_of: str = Field(description="The market date the briefing's numbers refer to.")
+    portfolio_value: float
+    text: str
+
+
 class ChartData(BaseModel):
     """About one year of daily closes with the 50- and 200-day averages, for drawing the price chart.
 
     Display only: these numbers are not evidence for any answer, so they are not written to the tool log."""
     ticker: str
-    dates: list[str] = Field(description="Trading days, oldest first, YYYY-MM-DD.")
+    frame: Literal["daily", "weekly"]
+    dates: list[str] = Field(description="Trading days (or week-ending Fridays), oldest first, YYYY-MM-DD.")
     close: list[float]
-    sma_50: list[float | None] = Field(description="`null` until 50 closes are available.")
-    sma_200: list[float | None] = Field(description="`null` until 200 closes are available.")
+    sma_50: list[float | None] = Field(description="The fast average: 50 days, or 10 weeks on the weekly frame. "
+                                                   "`null` until enough closes are available.")
+    sma_200: list[float | None] = Field(description="The slow average: 200 days, or 40 weeks on the weekly frame.")
+    fast_label: str = Field(description="What `sma_50` is on this frame, for example `50-day` or `10-week`.")
+    slow_label: str
     source: str
 
 
@@ -254,8 +272,13 @@ class _NoLog:
         return {"id": 0}
 
 
-_TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
+_TICKER = holdings.TICKER
 CHART_DAYS = 252
+# frame -> (history to pull, bars shown, fast average, slow average, unit). The weekly frame is the one the
+# technical analyst reads for a long horizon; 10 and 40 weeks are the weekly twins of 50 and 200 days.
+CHART_FRAMES = {"daily": ("2y", CHART_DAYS, 50, 200, "day"),
+                "weekly": (technical_agent.HISTORY_PERIOD, technical_agent.FRAMES["long"][0], 10, 40, "week")}
+MAX_BRIEFINGS = 20
 
 
 def _is_on(value: str | None) -> bool:
@@ -384,24 +407,37 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     @app.get("/chart/{ticker}", summary="Daily closes and moving averages for the price chart",
              responses={404: {"model": Error, "description": "No price data for this ticker."},
                         409: {"model": Error, "description": "The server runs on mock data, which has no price history."}})
-    def chart(ticker: str) -> ChartData:
+    def chart(ticker: str, frame: Literal["daily", "weekly"] = "daily") -> ChartData:
         if mock:
             raise HTTPException(409, "Price charts need live data; this server runs on mock data.")
         t = ticker.strip().upper()
         if not _TICKER.fullmatch(t):
             raise HTTPException(422, "That does not look like a ticker.")
+        period, bars, fast, slow, unit = CHART_FRAMES[frame]
         try:
-            df = prices.get_prices(t, "2y", log=_NoLog())   # two years, so the 200-day average covers the last one
+            df = prices.get_prices(t, period, log=_NoLog())   # longer than what is shown, so the slow average is filled in
         except prices.DataUnavailable:
             raise HTTPException(404, f"No price data for {t}.")
-        close = df["Close"].dropna()
-        keep = close.index[-CHART_DAYS:]
+        close = (technical_agent.weekly(df)["Close"] if frame == "weekly" else df["Close"]).dropna()
+        keep = close.index[-bars:]
 
         def cents(series) -> list[float | None]:
             return [None if v != v else round(float(v), 2) for v in series.loc[keep]]   # v != v is NaN
 
-        return ChartData(ticker=t, dates=[d.strftime("%Y-%m-%d") for d in keep], close=cents(close),
-                         sma_50=cents(close.rolling(50).mean()), sma_200=cents(close.rolling(200).mean()),
-                         source="yfinance")
+        return ChartData(ticker=t, frame=frame, dates=[d.strftime("%Y-%m-%d") for d in keep], close=cents(close),
+                         sma_50=cents(close.rolling(fast).mean()), sma_200=cents(close.rolling(slow).mean()),
+                         fast_label=f"{fast}-{unit}", slow_label=f"{slow}-{unit}", source="yfinance")
+
+    @app.get("/portfolio/{name}/briefings", summary="Past briefings for a portfolio, newest first")
+    def briefings(name: str) -> list[Briefing]:
+        out = []
+        for b in briefing_store.history((log or SqliteToolLog()).db_path, _name(name, allow_demo=True), limit=MAX_BRIEFINGS):
+            snap = b["snapshot"]
+            try:
+                out.append(Briefing(id=b["id"], created_at=b["created_at"], as_of=snap["as_of"],
+                                    portfolio_value=snap["portfolio_value"], text=briefer.render_portfolio(snap)))
+            except (KeyError, TypeError, ValueError):
+                continue   # a snapshot saved by an older version of the briefer
+        return out
 
     return app

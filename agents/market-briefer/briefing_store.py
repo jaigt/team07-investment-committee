@@ -21,17 +21,26 @@ def save_briefing(db_path: str, portfolio: str, snapshot: dict) -> int:
         return cur.lastrowid
 
 
-def last_briefing(db_path: str, portfolio: str) -> dict | None:
-    """The most recent saved snapshot for `portfolio`, or None if there is none.
-    Call this BEFORE saving the new briefing, or it will return the new one."""
+def history(db_path: str, portfolio: str, limit: int | None = None) -> list[dict]:
+    """Saved briefings for `portfolio`, newest first: [{"id", "created_at", "snapshot"}]."""
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT text FROM briefings WHERE portfolio = ? ORDER BY id DESC", (portfolio,)).fetchall()
-    for (text,) in rows:
+            "SELECT id, created_at, text FROM briefings WHERE portfolio = ? ORDER BY id DESC", (portfolio,)).fetchall()
+    out = []
+    for row_id, created, text in rows:
         try:
             snap = json.loads(text)
         except ValueError:
             continue
         if isinstance(snap, dict) and "as_of" in snap and "positions" in snap:
-            return snap
-    return None
+            out.append({"id": row_id, "created_at": created, "snapshot": snap})
+            if limit and len(out) >= limit:
+                break
+    return out
+
+
+def last_briefing(db_path: str, portfolio: str) -> dict | None:
+    """The most recent saved snapshot for `portfolio`, or None if there is none.
+    Call this BEFORE saving the new briefing, or it will return the new one."""
+    found = history(db_path, portfolio, limit=1)
+    return found[0]["snapshot"] if found else None

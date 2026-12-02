@@ -206,3 +206,29 @@ def test_clarify_asks_for_a_time_frame_only_on_a_buy_sell_hold_question_without_
     body = client.post("/clarify", json={"question": question}).json()
     assert body["needs_horizon"] is asks
     assert [o["value"] for o in body["options"]] == (["short", "medium", "long"] if asks else [])
+
+
+def test_weekly_chart_uses_week_ending_bars_and_week_averages(live_client, monkeypatch):
+    import pandas as pd
+    def fake_prices(ticker, period, log=None):
+        assert period == "5y"
+        idx = pd.bdate_range("2021-01-04", periods=1300)
+        return pd.DataFrame({"Close": [100.0 + i * 0.1 for i in range(1300)]}, index=idx)
+    monkeypatch.setattr(api.prices, "get_prices", fake_prices)
+    d = live_client.get("/chart/AAPL", params={"frame": "weekly"}).json()
+    assert (d["frame"], d["fast_label"], d["slow_label"]) == ("weekly", "10-week", "40-week")
+    assert len(d["dates"]) == len(d["close"]) == 260
+    assert all(pd.Timestamp(day).day_of_week == 4 for day in d["dates"])   # every bar is a week ending Friday
+    assert d["sma_200"][-1] == pytest.approx(sum(d["close"][-40:]) / 40, abs=0.02)
+    assert live_client.get("/chart/AAPL", params={"frame": "monthly"}).status_code == 422
+
+
+# --- briefing history ---------------------------------------------------------
+
+def test_briefings_are_listed_newest_first(client):
+    assert client.get("/portfolio/demo/briefings").json() == []
+    for _ in range(2):
+        client.post("/ask", json={"question": "What happened in my holdings this week?", "portfolio": "demo"})
+    found = client.get("/portfolio/demo/briefings").json()
+    assert len(found) == 2 and found[0]["id"] > found[1]["id"]
+    assert found[0]["text"].startswith(f"Your portfolio is worth ${found[0]['portfolio_value']:,.2f}.")

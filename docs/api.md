@@ -26,7 +26,7 @@ Mock or live is fixed when the server starts. A request cannot switch it, becaus
 | `POST /clarify` | `{"question": "..."}`. Says whether to ask the user for a time frame first: true only for a buy, sell or hold question about a named stock that gives none. Returns the prompt and the short, medium and long options to offer. Only the chat UI uses it; `/ask` is unchanged. |
 | `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, and the run's tool-log rows. |
 | `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
-| `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
+| `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. `?frame=weekly` returns five years of weekly closes with the 10- and 40-week averages, the chart the technical analyst reads for a long horizon. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
 | `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
 | `GET /openapi.json` | The same schema as JSON. |
 
@@ -119,12 +119,13 @@ A bad request (blank `question`, unknown `horizon`) returns 422. If the graph ra
 
 ## Portfolios
 
-A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 16 hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
+A portfolio is a name for a set of saved positions. The frontend makes up a private id (`p-` and 32 random hex digits) and keeps it in the browser. There are no accounts, so **anyone who knows an id can read or replace that portfolio**; `demo` and `default` are reserved and cannot be overwritten.
 
 | Call | What it does |
 |---|---|
-| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. 422 with the reason if the CSV is wrong. |
+| `POST /portfolio` `{"name", "csv"}` | Saves CSV text (`ticker`, `shares`, optional `cost_basis`), replacing what was saved under that name. Tickers must look like tickers and a portfolio holds at most 200 positions. 422 with the reason if the CSV is wrong. |
 | `GET /portfolio/{name}` | The saved positions, or 404. On a live server each position also has `last_price`, `market_value`, `weight` (share of the priced total) and `gain_pct` (against `cost_basis`); a ticker with no price comes back without them. |
+| `GET /portfolio/{name}/briefings` | The briefings saved for that portfolio, newest first, up to 20. One is saved each time the market briefer answers about it. `text` is rendered from the saved snapshot. |
 | `POST /portfolio/sync` `{"name", "provider": "alpaca", "key_id"?, "secret"?}` | Reads the long positions from an Alpaca account and saves them. With `key_id` and `secret` (the caller's own **paper** keys) it uses those; without them it uses the server's own account, if it has one. 502 if the broker is unreachable or refuses the keys. |
 
 `GET /health` lists `brokers`: the providers this server has keys for. Broker keys stay in the server's environment (`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, and `ALPACA_BASE_URL`, which defaults to Alpaca's paper-trading account). The caller's own keys are used for that one request only: never saved, never logged, never echoed back (validation errors leave the request body out), and only ever sent to Alpaca's paper-trading address. The code only reads positions; it has no order calls. A saved portfolio is then used by passing its name as `portfolio` to `/ask`.

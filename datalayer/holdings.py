@@ -5,10 +5,15 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 
 from common.sqlite_log import SqliteToolLog
 from datalayer.cache import as_of
+
+TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
+# Reading a portfolio looks up one price per position, so its size bounds the outbound requests of one call.
+MAX_POSITIONS = 200
 
 
 def import_holdings(csv_path: str, portfolio: str = "default",
@@ -39,6 +44,13 @@ def import_holdings_text(text: str, portfolio: str = "default", log: SqliteToolL
         if not ticker:
             problems.append(f"row {i}: missing ticker")
             continue
+        if not TICKER.fullmatch(ticker):
+            problems.append(f"row {i}: {ticker[:20]!r} does not look like a ticker")
+            continue
+        if len(positions) >= MAX_POSITIONS:
+            reject(f"A portfolio can hold at most {MAX_POSITIONS} positions")
+        if len(problems) >= 10:
+            break
         if ticker in positions:
             problems.append(f"row {i}: duplicate ticker {ticker}")
             continue
@@ -94,3 +106,4 @@ def get_holdings(portfolio: str = "default",
             "SELECT ticker, shares, cost_basis FROM holdings "
             "WHERE portfolio = ? ORDER BY ticker", (portfolio,)).fetchall()
     return [dict(r) for r in rows]
+

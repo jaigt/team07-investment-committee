@@ -40,6 +40,19 @@ def test_a_csv_with_problems_is_a_422_that_says_why(client):
     assert client.post("/portfolio", json={"name": "p-abc123", "csv": "a,b\n1,2\n"}).status_code == 422
 
 
+def test_a_ticker_that_is_not_one_is_refused(client):
+    r = client.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares\nAAPL,1\nhttp://x/y?z,2\n"})
+    assert r.status_code == 422 and "row 3" in r.json()["detail"]
+    assert client.get("/portfolio/p-abc123").status_code == 404
+
+
+def test_a_portfolio_is_capped_at_200_positions(client):
+    rows = "".join(f"T{i},1\n" for i in range(201))
+    r = client.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares\n" + rows})
+    assert r.status_code == 422 and "200" in r.json()["detail"]
+    assert client.post("/portfolio", json={"name": "p-abc123", "csv": "ticker,shares\n" + rows[:-len("T200,1\n")]}).status_code == 200
+
+
 def test_an_unknown_portfolio_is_a_404(client):
     assert client.get("/portfolio/p-nothing").status_code == 404
 
