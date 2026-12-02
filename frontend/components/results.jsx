@@ -1,6 +1,27 @@
 // One question and everything the committee returned for it.
 // Every number on screen comes from the response; nothing here computes anything about markets.
 
+// What the guardrails did, in words. Nothing is shown when they changed nothing.
+const GUARD_TEXT = {
+  blocked: "This question was not answered: it tried to change how the assistant works.",
+  declined: "This question was not answered: it asks for something a research tool cannot do, such as placing a trade.",
+  held: "No answer is shown because none passed the checks. The data the specialists pulled is in the trace.",
+  modified: "Some sentences were removed from this answer because the data did not support them.",
+};
+
+function GuardNotice({ g }) {
+  if (!g) return null;
+  const text = GUARD_TEXT[g.status];
+  const reasons = g.status === "passed" || g.status === "modified" ? g.reasons : [];
+  if (!text && reasons.length === 0) return null;
+  return (
+    <div className="guard-notice" role="note">
+      {text && <p><span className="pill warn">{g.status}</span> {text}</p>}
+      {reasons.length > 0 && <p><span className="pill warn">check this one</span> {reasons.join("; ")}.</p>}
+    </div>
+  );
+}
+
 // `label` is the user's name for the portfolio; the answer itself only knows the portfolio's private id.
 function AnswerCard({ r, label }) {
   const plain = plainFor(r);
@@ -17,13 +38,15 @@ function AnswerCard({ r, label }) {
       <div className="card-head">
         <h2>Answer</h2>
         <div className="who-row">
-          {r.plan.length === 0 && <span className="pill warn">no specialist matched</span>}
+          {r.plan.length === 0 && (!r.guardrails || r.guardrails.status === "passed") && <span className="pill warn">no specialist matched</span>}
           {r.plan.map((a) => <span key={a} className="who"><Avatar a={a} size="sm" />{agent(a).name}</span>)}
         </div>
       </div>
       {plain}
       {plain.length > 0 && <div className="plain-sub">Full written answer</div>}
       <div className={"answer" + (plain.length > 0 ? " sub" : "")}>{answer}</div>
+      <GuardNotice g={r.guardrails} />
+      {r.disclaimer && <p className="muted small disclaimer">{r.disclaimer}</p>}
       <dl className="facts">
         {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>

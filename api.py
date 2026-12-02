@@ -15,9 +15,18 @@ is not built yet.
 
 CORS_ORIGINS is a comma-separated list of allowed browser origins; it defaults
 to the usual Vite and Create React App dev servers.
+
+Safety settings (all optional; see docs/safety.md):
+    API_KEY                    if set, every route except /health needs the header `X-API-Key: <value>`
+    ASK_RATE_PER_MINUTE        /ask requests per client per minute (default 30; 0 turns the limit off)
+    PORTFOLIO_RATE_PER_MINUTE  portfolio requests per client per minute (default 60); /portfolio/sync gets a sixth of it
+    LLM_DAILY_CAP              model-backed answers per day; past it, answers use the keyword router and plain draft
+    TRUST_PROXY=1              take the client address from X-Forwarded-For (set only behind a proxy you control)
+    GUARD_RETENTION_DAYS       delete guard events older than this at start-up (default 90; 0 keeps them)
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import pathlib
@@ -30,7 +39,7 @@ for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules
           "agents/technical", "agents/value", "agents/risk", "agents/lead-analyst"):
     sys.path.insert(0, str(root / p))
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -41,6 +50,8 @@ import briefing_store
 import lead_graph
 import technical as technical_agent
 from common import llm
+from common.guards import DISCLAIMER, audit
+from common.guards.limits import DailyCap, RateLimiter, env_int
 from common.sqlite_log import SqliteToolLog
 from datalayer import broker, holdings, prices
 from specialists import STUBS
@@ -85,7 +96,7 @@ class AskRequest(BaseModel):
     ]})
 
     question: str = Field(min_length=1, max_length=2000, description="The user's question.")
-    portfolio: str | None = Field(None, description="Name of a saved portfolio, for example `demo`.")
+    portfolio: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{3,40}$", description="Name of a saved portfolio, for example `demo`.")
     horizon: Horizon | None = Field(None, description="Leave out to have the horizon read from the question.")
     use_llm: bool | None = Field(None, description="`false` forces keyword routing and the plain draft. "
                                                    "Leave out to use the LLM when the server has a key.")
@@ -142,6 +153,25 @@ class TraceRow(BaseModel):
         return None if v is None else redact(v)
 
 
+class GuardEvent(BaseModel):
+    rule: str = Field(description="Which check fired, for example `advice_to_act` or `unsupported_ticker`.")
+    action: Literal["dropped", "flagged", "held"]
+    text: str = Field(description="The sentence it fired on, shortened.")
+
+
+class GuardInfo(BaseModel):
+    """What the guardrails did to this question and its answer. See docs/safety.md."""
+    status: Literal["passed", "modified", "held", "blocked", "declined"] = Field(
+        description="`passed`: nothing changed. `modified`: the output guard removed sentences. `held`: no answer was "
+                    "safe to show. `blocked`: the question tried to steer the assistant. `declined`: the request was "
+                    "outside a research tool's job, such as placing a trade.")
+    input_flags: list[str] = Field(default_factory=list, description="Things noted on the question, such as `redacted:email`.")
+    events: list[GuardEvent] = Field(default_factory=list, description="Sentences the output guard removed or flagged.")
+    escalate: bool = Field(description="True when a person should look at this answer before relying on it.")
+    reasons: list[str] = Field(default_factory=list, description="Why `escalate` is true.")
+    consistency: float | None = Field(None, description="Only with GUARD_SELFCHECK: how often repeated drafts agreed, 0 to 1.")
+
+
 class AskResponse(BaseModel):
     run_id: str = Field(description="Identifies this question's run. Every `trace` row carries it.")
     question: str
@@ -157,6 +187,8 @@ class AskResponse(BaseModel):
     resolution: Resolution
     dropped: list[str] = Field(description="Sentences the fact checker removed because a number could not be traced.")
     trace: list[TraceRow] = Field(description="Every tool_log row written during this run, in order.")
+    guardrails: GuardInfo
+    disclaimer: str = Field(description="Show this next to the answer.")
 
     @field_validator("plan_source", "draft_source")
     @classmethod
@@ -294,6 +326,41 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
 
     app = FastAPI(title="AI Investment Committee", version="0.1.0",
                   description="Ask the committee a question and get the checked answer with its tool trace.")
+
+    ask_limit = RateLimiter(env_int("ASK_RATE_PER_MINUTE", 30))
+    portfolio_limit = RateLimiter(env_int("PORTFOLIO_RATE_PER_MINUTE", 60))
+    sync_limit = RateLimiter(max(1, env_int("PORTFOLIO_RATE_PER_MINUTE", 60) // 6) if env_int("PORTFOLIO_RATE_PER_MINUTE", 60) > 0 else 0)
+    chart_limit = RateLimiter(env_int("CHART_RATE_PER_MINUTE", 120))
+    llm_cap = DailyCap(env_int("LLM_DAILY_CAP", 0))
+    db_path = (log or SqliteToolLog()).db_path
+    audit.purge(db_path, env_int("GUARD_RETENTION_DAYS", 90))
+
+    def client_key(request: Request) -> str:
+        if _is_on(os.getenv("TRUST_PROXY")):
+            fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return request.client.host if request.client else "unknown"
+
+    @app.middleware("http")
+    async def _guard_requests(request: Request, call_next):
+        """API key (when one is set) and rate limits, before any handler runs. Both fail closed."""
+        path = request.url.path
+        if request.method != "OPTIONS" and path not in ("/health",) and not path.startswith(("/docs", "/openapi", "/redoc")):
+            key = os.getenv("API_KEY", "")
+            if key and not hmac.compare_digest(request.headers.get("x-api-key", ""), key):
+                audit.record(db_path, "limit", "blocked", "bad_api_key", detail=path)
+                return JSONResponse({"detail": "A valid X-API-Key header is required."}, status_code=401)
+            limiter = (ask_limit if path == "/ask" else sync_limit if path == "/portfolio/sync"
+                       else portfolio_limit if path.startswith("/portfolio") else chart_limit if path.startswith("/chart") else None)
+            wait = limiter.retry_after(client_key(request)) if limiter else 0
+            if wait:
+                audit.record(db_path, "limit", "rate_limited", path)
+                return JSONResponse({"detail": f"Too many requests. Try again in {wait} seconds."}, status_code=429,
+                                    headers={"Retry-After": str(wait)})
+        return await call_next(request)
+
+    # Added last, so it is the outermost layer: a 401 or 429 above still carries the CORS headers the browser needs to read it.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", _DEV_ORIGINS).split(",") if o.strip()],
@@ -367,6 +434,15 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         except broker.BrokerError as e:
             raise HTTPException(502, str(e))
 
+    @app.post("/portfolio/{name}/restore", summary="Undo the last replace of a portfolio",
+              responses={404: {"model": Error, "description": "There is no earlier version to bring back."}})
+    def restore_portfolio(name: str) -> PortfolioOut:
+        name = _name(name)
+        try:
+            return _saved(name, holdings.restore_previous(name, log))
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+
     @app.post("/clarify", summary="Should the user be asked for a time frame first?")
     def clarify(body: ClarifyRequest) -> Clarify:
         if needs_horizon(body.question):
@@ -381,8 +457,11 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         if not question:
             raise HTTPException(422, "question is empty")
         try:
+            use_llm = False if mock else body.use_llm
+            if use_llm is not False and llm.available() and not llm_cap.take():
+                use_llm = False        # over the daily cap: still answered, by the keyword router and the plain draft
             r = lead_graph.run(question, horizon=body.horizon, portfolio=body.portfolio or None,
-                               graph=graph, log=log, use_llm=False if mock else body.use_llm)
+                               graph=graph, log=log, use_llm=use_llm)
         except Exception as e:
             logger.exception("committee run failed")
             # The exception text can hold request URLs, so only its type goes to the browser.
@@ -402,6 +481,8 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             resolution=Resolution.model_validate(r["resolution"]),
             dropped=r["dropped"],
             trace=[TraceRow.model_validate(row) for row in r["log"]],
+            guardrails=GuardInfo.model_validate(r["guards"]),
+            disclaimer=DISCLAIMER,
         )
 
     @app.get("/chart/{ticker}", summary="Daily closes and moving averages for the price chart",

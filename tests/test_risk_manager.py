@@ -197,8 +197,10 @@ def test_rendered_percentages_always_match_the_logged_weights(log, tmp_path, fak
         tickers = [f"Z{k}{i}" for i in range(rng.randint(2, 8))]
         save(log, tmp_path, {t: rng.randint(1, 900) for t in tickers}, portfolio=f"p{k}")
         fake_prices({t: round(rng.uniform(1, 1500), 2) for t in tickers})
-        f = risk_manager(req(portfolio=f"p{k}"), log)
-        assert clean(f.summary, log) == [], f.summary
+        rid = f"k{k}"
+        use_run(rid)         # one run per portfolio: a run has a tool-call budget, and rows from another portfolio must not verify this one
+        f = risk_manager(Request(question="How risky is my portfolio?", run_id=rid, portfolio=f"p{k}"), log)
+        assert [c.text for c in factcheck.check(f.summary, log.for_run(rid), rid).dropped] == [], f.summary
 
 
 # ---- through the lead analyst graph ----
