@@ -255,6 +255,16 @@ def test_q42_uses_post_purchase_apple_weight_for_the_risk_override(log, tmp_path
     assert {h["ticker"]: h["shares"] for h in get_holdings("demo", log)}["AAPL"] == 10
 
 
+def test_apple_purchase_keeps_other_projected_breaches(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 1, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("Should I add 2 more shares of AAPL?"), log)
+    assert finding.risk_flags == ["single_stock_limit"]
+    assert finding.stance == "bearish"
+    assert "AAPL would be" in finding.summary and "at or below" in finding.summary
+    assert "Trimming VTI" in finding.would_change
+
+
 def test_mock_mode_still_uses_the_fixed_number_stub():
     from specialists import risk_stub
     assert STUBS["risk"] is risk_stub

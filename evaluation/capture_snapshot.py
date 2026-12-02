@@ -77,10 +77,7 @@ def main():
         forms = ("20-F", "6-K") if ticker == "TSM" else ("8-K",)
         collect(f"filings_{ticker}", edgar.get_filings, ticker, forms=forms, limit=100)
         if ticker in valuation_filers:
-            # The required annual export handles Exxon's predecessor CIK. The newer
-            # fundamentals reader can lack annual facts after the redomiciliation.
-            profile = collect(f"fundamentals_{ticker}", fundamentals.get_fundamentals,
-                              ticker, years=5, required=ticker != "XOM")
+            profile = collect(f"fundamentals_{ticker}", fundamentals.get_fundamentals, ticker, years=5)
             if profile is not None:
                 issue = None
                 if "foreign_filer" not in profile:
