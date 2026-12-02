@@ -24,9 +24,62 @@ const EXAMPLES = [
   { q: "What happened in my holdings this week?", portfolio: "demo", hint: "Market briefer, demo portfolio" },
 ];
 
+// Line icons for the four specialists (24x24, drawn with the avatar's colour).
+const ICONS = {
+  value: <><path d="M3 12V4h8l10 10-8 8L3 12z" /><circle cx="7.5" cy="8.5" r="1.3" /></>,
+  technical: <><path d="M3 17l6-6 4 4 8-9" /><path d="M15 6h6v6" /></>,
+  risk: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" />,
+  briefer: <><path d="M5 4h11v14a2 2 0 0 0 2 2H7a2 2 0 0 1-2-2V4z" /><path d="M16 9h3v9a2 2 0 0 1-2 2" /><path d="M8 8h5M8 12h5M8 16h3" /></>,
+};
+
 function Avatar({ a, large }) {
-  return <span className={"avatar" + (large ? " lg" : "")} style={{ "--c": `var(--c-${a})` }}>{agent(a).initial}</span>;
+  const icon = ICONS[a];
+  return (
+    <span className={"avatar" + (large ? " lg" : "")} style={{ "--c": `var(--c-${a})` }} title={agent(a).name}>
+      {icon ? (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+             aria-hidden="true">{icon}</svg>
+      ) : agent(a).initial}
+    </span>
+  );
 }
+
+// The app's mark: a rising line with three nodes, one for each voice that agrees.
+function BrandMark() {
+  return (
+    <svg className="logo" viewBox="0 0 40 40" role="img" aria-label="AI Investment Committee">
+      <defs>
+        <linearGradient id="logoFill" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#2bee7f" /><stop offset="1" stopColor="#b4f05a" />
+        </linearGradient>
+      </defs>
+      <rect width="40" height="40" rx="12" fill="url(#logoFill)" />
+      <path d="M9 27l7-7 5 5 10-11" fill="none" stroke="#021208" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="27" r="2.6" fill="#021208" /><circle cx="21" cy="25" r="2.6" fill="#021208" />
+      <circle cx="31" cy="14" r="2.6" fill="#021208" />
+    </svg>
+  );
+}
+
+// A company logo for a ticker, with a lettered badge when no logo exists (ETFs, indexes, new listings).
+// Logos load from financialmodelingprep.com, which is sent only the ticker symbol.
+function TickerLogo({ t }) {
+  const [failed, setFailed] = useState(false);
+  const sym = String(t).toUpperCase();
+  return failed ? (
+    <span className="tlogo fallback" aria-hidden="true">{sym[0]}</span>
+  ) : (
+    <img className="tlogo" alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)}
+         src={`https://financialmodelingprep.com/image-stock/${encodeURIComponent(sym)}.png`} />
+  );
+}
+
+function TickerChip({ t }) {
+  return <span className="tchip"><TickerLogo t={t} />{String(t).toUpperCase()}</span>;
+}
+
+// Words in a question that look like tickers (AAPL, NVDA), for the example buttons.
+const tickersIn = (q) => (q.match(/\b[A-Z]{2,5}\b/g) || []).filter((w) => !["AI", "ETF", "I"].includes(w));
 
 function StancePill({ stance, big }) {
   const cls = stance === "bullish" || stance === "bearish" ? stance : "";
@@ -39,7 +92,50 @@ function TrendPill({ stance }) {
   return <span className="pill"><span className="dot" />{TREND_WORDS[stance] || stance}</span>;
 }
 
-function FindingCard({ f, onEvidence }) {
+// The technical analyst's own numbers, read from its logged row, so the trend and risk are visible at a glance.
+const pctText = (v, signed) => `${signed && v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
+function techSnapshot(r) {
+  const row = r.trace.find((t) => t.tool === "technical_snapshot" && t.status === "ok" && t.output);
+  return row ? row.output : null;
+}
+
+function TechNumbers({ snap }) {
+  const has = (k) => typeof snap[k] === "number";
+  const tiles = [];
+  if (has("typical_month_move")) tiles.push({ k: "Typical month", v: `±${pctText(snap.typical_month_move)}`, note: "a normal swing, 2 in 3 months", id: "month" });
+  if (has("vol_1y")) tiles.push({ k: "Volatility", v: pctText(snap.vol_1y), note: "a year, annualised", tone: snap.vol_1y >= 0.45 ? "warn" : "" });
+  if (has("max_drawdown_1y")) tiles.push({ k: "Deepest fall", v: pctText(snap.max_drawdown_1y), note: "peak to trough, 1 year", tone: snap.max_drawdown_1y <= -0.3 ? "bear" : "" });
+  if (has("from_52w_high")) tiles.push({ k: "From 52-week high", v: pctText(snap.from_52w_high, true), note: "distance below the peak", tone: "" });
+  if (has("above_sma_200")) tiles.push({ k: "Vs 200-day", v: pctText(snap.above_sma_200, true), note: "price against its average", tone: snap.above_sma_200 >= 0 ? "bull" : "bear" });
+  if (has("ret_126d")) tiles.push({ k: "6-month return", v: pctText(snap.ret_126d, true), note: "", tone: snap.ret_126d >= 0 ? "bull" : "bear" });
+  if (tiles.length === 0) return null;
+  const rsi = has("rsi_14") ? snap.rsi_14 : null;
+  return (
+    <div className="tech-numbers">
+      <div className="tiles">
+        {tiles.map((t) => (
+          <div className={"tile " + (t.tone || "")} key={t.k}>
+            <span className="tk">{t.k}</span>
+            <b>{t.v}</b>
+            {t.note && <small>{t.note}</small>}
+          </div>
+        ))}
+      </div>
+      {rsi != null && (
+        <div className="rsi" title="RSI: below 30 is often called oversold, above 70 overbought.">
+          <span className="tk">RSI {rsi.toFixed(0)}</span>
+          <div className="rsi-track" role="img" aria-label={`RSI ${rsi.toFixed(0)} on a scale of 0 to 100`}>
+            <span className="zone lo" /><span className="zone hi" />
+            <i style={{ left: `${Math.max(0, Math.min(100, rsi))}%` }} />
+          </div>
+          <div className="rsi-scale"><span>oversold</span><span>overbought</span></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FindingCard({ f, onEvidence, snap }) {
   const pct = Math.round(f.confidence * 100);
   return (
     <div className="finding" style={{ "--c": `var(--c-${f.agent})` }}>
@@ -54,6 +150,7 @@ function FindingCard({ f, onEvidence }) {
         <div className="bar"><span style={{ width: `${pct}%` }} /></div>
         <small>signal strength</small>
       </div>
+      {f.agent === "technical" && snap && <TechNumbers snap={snap} />}
       <p>{f.summary}</p>
       {f.would_change && <div className="change"><b>Would change:</b> {f.would_change}</div>}
       {f.risk_flags.length > 0 && (
@@ -74,7 +171,7 @@ function Verdict({ r }) {
   const v = res.votes;
   const total = v ? v.bullish + v.bearish : 0;
   return (
-    <div className="card">
+    <div className={"card verdict-card " + (res.stance === "bullish" || res.stance === "bearish" ? res.stance : "")}>
       <h2>Committee verdict</h2>
       <div className="verdict">
         <div className="vrow">
@@ -236,7 +333,7 @@ function ChartCard({ ticker, levels }) {
       {state.status === "error" && <div className="chart-empty">No price chart for {ticker}: {state.error}</div>}
       {state.status === "done" && (
         <>
-          <PriceChart data={state.data} levels={levels} title={`${ticker} · last 12 months`} />
+          <PriceChart data={state.data} levels={levels} title={<><TickerLogo t={ticker} />{`${ticker} · last 12 months`}</>} />
           <div className="chart-note">
             Prices from {state.data.source}, shown for context. The numbers the committee relies on are the ones in the tool trace.
           </div>
@@ -321,6 +418,9 @@ function Turn({ turn, onPick }) {
           <div className="card answer-card">
             <h2>Answer</h2>
             <div className="answer">{r.answer}</div>
+            {r.tickers.length > 0 && (
+              <div className="tickers">{r.tickers.map((t) => <TickerChip key={t} t={t} />)}</div>
+            )}
             <div className="meta">
               {r.plan.length === 0 && <span className="pill warn">no specialist matched</span>}
               {r.plan.map((a) => (
@@ -335,7 +435,7 @@ function Turn({ turn, onPick }) {
           )}
           {r.findings.length > 0 && (
             <div className="findings">
-              {r.findings.map((f) => <FindingCard key={f.agent} f={f} onEvidence={showEvidence} />)}
+              {r.findings.map((f) => <FindingCard key={f.agent} f={f} onEvidence={showEvidence} snap={f.agent === "technical" ? techSnapshot(r) : null} />)}
             </div>
           )}
           {r.dropped.length > 0 && (
@@ -426,7 +526,7 @@ function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <div className="logo" aria-hidden="true">IC</div>
+          <BrandMark />
           <div>
             <h1>AI Investment Committee</h1>
             <p>Every number is traced to the tool log.</p>
@@ -447,6 +547,7 @@ function App() {
           <div className="examples">
             {EXAMPLES.map((e) => (
               <button type="button" key={e.q} className="example" onClick={() => send(e.q, e)}>
+                {tickersIn(e.q).length > 0 && <span className="tickers">{tickersIn(e.q).map((t) => <TickerChip key={t} t={t} />)}</span>}
                 {e.q}<small>{e.hint}</small>
               </button>
             ))}
