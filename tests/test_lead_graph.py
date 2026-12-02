@@ -490,3 +490,9 @@ def test_a_good_peer_file_adds_its_members(tmp_path):
 def test_abbreviated_metrics_route_to_one_specialist(question, plan):
     req = Request(question=question, run_id="r", tickers=lead_graph.extract_tickers(question))
     assert sorted(lead_graph.keyword_router(req)) == plan
+
+
+def test_efficient_frontier_and_optimise_questions_go_to_the_risk_specialist():
+    from common.contract import Request
+    for q in ("Where is my portfolio on the efficient frontier?", "Can you optimise my holdings for the best Sharpe?"):
+        assert "risk" in routing.keyword_router(Request(question=q, run_id="r"))

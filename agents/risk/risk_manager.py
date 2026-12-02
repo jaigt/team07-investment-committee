@@ -39,6 +39,8 @@ WEIGHT_LIMIT = 0.10          # rule 1: one stock over 10% of the portfolio break
 DEFAULT_PORTFOLIO = "demo"
 PERIOD = "1y"
 LIMIT_FLAG = "single_stock_limit"
+_FRONTIER = re.compile(r"efficient\s+frontier|optimal\s+(?:portfolio|weights?|allocation|mix)|\boptimi[sz]e\b|"
+                       r"\bmax(?:imum|imi[sz]e)?\s+sharpe|minimum[\s-]variance|\bmean[\s-]variance", re.IGNORECASE)
 _VERB = r"(?:add|buy|purchase|get|pick\s+up|put|invest|move|spend)"
 _SHARES = re.compile(rf"\b{_VERB}\s+(?:another\s+|an\s+additional\s+)?([1-9][0-9,]*)\s+(?:more\s+|additional\s+)?shares\b",
                      re.IGNORECASE)
@@ -181,6 +183,23 @@ def vs_spy(holdings: list[dict], histories: dict, log, period: str) -> dict:
         return {}
 
 
+def frontier_summary(f: dict) -> str:
+    """Plain sentences for the efficient frontier; every figure is in the logged `frontier` block."""
+    now, best, safe = f["current"], f["max_sharpe"], f["min_variance"]
+    mix = ", ".join(f"{t} {_pct(w)}%" for t, w in sorted(best["weights"].items(), key=lambda kv: -kv[1]) if w >= 0.005)
+    s = [f"Using only the stocks you hold, with no shorting, over {f['n_daily_returns']} daily returns: "
+         f"today's mix returned {_pct(now['return'])}% a year at {_pct(now['volatility'])}% volatility "
+         f"(return per unit of risk {_num(now['sharpe'], '0.01')}).",
+         f"The mix with the best return per unit of risk was {mix}, returning {_pct(best['return'])}% at "
+         f"{_pct(best['volatility'])}% volatility ({_num(best['sharpe'], '0.01')}).",
+         f"The lowest-risk mix had {_pct(safe['volatility'])}% volatility."]
+    if f.get("return_at_current_risk") is not None:
+        s.append(f"At today's level of risk the best return on the frontier was {_pct(f['return_at_current_risk'])}%, "
+                 f"against {_pct(now['return'])}% for your mix.")
+    s.append("This is what the past year rewarded, not a forecast, and it ignores trading costs and your 10% single-stock limit.")
+    return " ".join(s)
+
+
 def _no_numbers(text: str) -> Finding:
     return Finding(agent="risk", stance="neutral", confidence=0.1, summary=text)
 
@@ -299,6 +318,14 @@ def risk_manager(req: Request, log, period: str = PERIOD,
                 out["post_trade"]["reallocated_weight"] = reallocated
                 trade_summary += (f" If the money came from selling other holdings instead, {t} would be "
                                   f"{_pct(reallocated)}% of the portfolio.")
+    if _FRONTIER.search(req.question) and not missing and len(histories) > 1:
+        from frontier import efficient_frontier
+        prices_ = pd.concat(histories, axis=1, join="inner")
+        found = efficient_frontier(prices_.pct_change(fill_method=None).dropna(),
+                                   {p["ticker"]: p["weight"] for p in out["positions"]})
+        if found:
+            out["frontier"] = found
+            trade_summary += " " + frontier_summary(found)
     row = log.record("portfolio_weights", {"portfolio": portfolio, "period": period,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)
