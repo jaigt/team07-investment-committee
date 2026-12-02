@@ -91,6 +91,9 @@ def extract_tickers(question: str) -> list[str]:
     return seen
 
 
+_ABOUT_PORTFOLIO = r"portfolio|holdings?|\bmy (?:positions?|stocks?|shares)|trim|diversif|what if|how much (?:could|can|might) i lose"
+
+
 def keyword_router(req: Request) -> list[str]:
     q = req.question.lower()
     if re.search(_CHANGES, q):
@@ -100,6 +103,10 @@ def keyword_router(req: Request) -> list[str]:
     if req.tickers and not req.portfolio and is_timing_question(q):
         return ["technical"]               # "when should I sell AAPL?" is about the stock, not a portfolio's risk
     plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
+    if req.tickers and not req.portfolio and "risk" in plan and not re.search(_ABOUT_PORTFOLIO, q):
+        # The risk manager assesses a saved portfolio. "How volatile is TSLA?" or "Should I sell TSLA?" is about the
+        # stock, and the technical analyst has its volatility, drawdown and typical move.
+        plan = list(dict.fromkeys("technical" if name == "risk" else name for name in plan))
     if not plan and req.tickers:
         plan = ["value", "technical"]
     return plan

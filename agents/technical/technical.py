@@ -35,6 +35,7 @@ FRAMES = {"short": (130, False, 0.03, "daily chart for the past six months"),
 HISTORY_PERIOD = "5y"   # enough daily history to build every frame from one download
 STANCE_BAND = 0.15      # |score| below this is neutral
 PATTERN_WEIGHT = 0.15   # small share of the score for confirmed chart patterns: the numbers lead, patterns only nudge
+TREND_CLEAR = 0.3       # a momentum score this far from zero is a clear trend that a short-term bounce cannot overturn
 MIN_DAYS = 60           # fewer closes than this and we decline to give a view
 
 
@@ -172,6 +173,12 @@ def decide(snap: dict, horizon: str | None, pattern: float = 0.0) -> dict:
     w_mom, w_rev = HORIZON_WEIGHTS[h]
     mom, rev = signal_scores(snap)
     indicators = w_mom * mom + w_rev * rev
+    # A dip inside a clear uptrend is not a sell call, and a bounce inside a clear downtrend is not a buy call:
+    # the contrarian part may pull the stance toward neutral but not across it.
+    if mom <= -TREND_CLEAR:
+        indicators = min(indicators, 0.0)
+    elif mom >= TREND_CLEAR:
+        indicators = max(indicators, 0.0)
     score = round(indicators if pattern == 0 else (1 - PATTERN_WEIGHT) * indicators + PATTERN_WEIGHT * pattern, 4)
     stance = "bullish" if score > STANCE_BAND else "bearish" if score < -STANCE_BAND else "neutral"
     confidence = 0.35 + 0.6 * abs(score)
@@ -392,6 +399,9 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     parts.append(f"Chart patterns, a minor input here, were read on the {frame_label}.")
     parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
     stance, confidence = ("neutral", min(verdict["confidence"], 0.3)) if timing else (verdict["stance"], verdict["confidence"])
+    if len(req.tickers) > 1:
+        others = ", ".join(req.tickers[1:])
+        parts.append(f"You also named {others}; I read only {ticker} here, so ask about {others} separately.")
     parts.append(DESCRIBE_NOTE)
     return Finding(agent="technical", stance=stance, confidence=confidence,
                    summary=" ".join(parts), evidence=[row["id"]],

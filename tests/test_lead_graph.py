@@ -229,3 +229,15 @@ def test_when_to_sell_a_stock_goes_to_the_technical_analyst_not_the_risk_manager
     assert lead_graph.keyword_router(req) == ["technical"]
     held = Request(question="When should I sell AAPL?", run_id="r", tickers=["AAPL"], portfolio="demo")
     assert "risk" in lead_graph.keyword_router(held)       # with a portfolio named, selling is a risk question again
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("How volatile is TSLA?", ["technical"]),
+    ("Should I sell AAPL?", ["technical"]),
+    ("Is AAPL cheap, and how risky is it?", ["value", "technical"]),
+    ("Should I add AAPL to my portfolio?", ["risk"]),
+    ("How much could I lose if AAPL drops, with my holdings?", ["risk", "technical"]),
+])
+def test_a_risk_word_about_one_stock_goes_to_the_technical_analyst_not_the_portfolio_risk_manager(question, expected):
+    req = Request(question=question, run_id="r", tickers=["AAPL"])
+    assert sorted(lead_graph.keyword_router(req)) == sorted(expected)

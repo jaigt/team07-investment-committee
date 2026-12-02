@@ -94,3 +94,43 @@ def test_the_finding_leads_with_numbers_passes_the_fact_checker_and_never_sets_r
     assert f.risk_flags == []        # reserved for the risk manager's breached limits; the resolver would veto on it
     res = fc.check(f.summary, log.for_run("n1"), run_id="n1")
     assert res.dropped == [], res.report()
+
+
+def _snap(**kw):
+    base = {"close": 100.0, "sma_50": 100.0, "sma_200": 100.0, "rsi_14": 50.0, "macd_hist": 0.0, "ret_5d": 0.0,
+            "ret_21d": 0.0, "ret_126d": 0.0, "ret_12_1": 0.0, "from_52w_high": -0.05}
+    return {**base, **kw}
+
+
+def test_a_bounce_inside_a_clear_downtrend_is_not_called_bullish():
+    # the NVDA case: well below the 200-day average, down on six months, with a sharp recent drop that reads as "oversold"
+    snap = _snap(close=157, sma_50=199, sma_200=202, ret_126d=-0.30, ret_12_1=0.16, from_52w_high=-0.35, macd_hist=-1.0,
+                 ret_5d=-0.05, ret_21d=-0.25, rsi_14=41.8)
+    assert tech.signal_scores(snap)[0] <= -tech.TREND_CLEAR and tech.signal_scores(snap)[1] > 0
+    for horizon in ("short", "medium", "long", None):
+        assert tech.decide(snap, horizon)["stance"] != "bullish", horizon
+
+
+def test_a_pullback_inside_a_clear_uptrend_is_not_called_bearish():
+    snap = _snap(close=140, sma_50=130, sma_200=110, ret_126d=0.30, ret_12_1=0.40, from_52w_high=-0.02, macd_hist=1.0,
+                 ret_5d=0.08, ret_21d=0.15, rsi_14=75.0)
+    assert tech.signal_scores(snap)[0] >= tech.TREND_CLEAR and tech.signal_scores(snap)[1] < 0
+    for horizon in ("short", "medium", "long", None):
+        assert tech.decide(snap, horizon)["stance"] != "bearish", horizon
+
+
+def test_when_there_is_no_clear_trend_the_blend_is_unchanged():
+    snap = _snap(ret_126d=0.02, ret_5d=-0.08, ret_21d=-0.12, rsi_14=30.0)
+    mom, rev = tech.signal_scores(snap)
+    assert abs(mom) < tech.TREND_CLEAR
+    w_mom, w_rev = tech.HORIZON_WEIGHTS["short"]
+    assert tech.decide(snap, "short")["score"] == pytest.approx(w_mom * mom + w_rev * rev, abs=1e-3)
+
+
+def test_naming_two_tickers_says_only_the_first_was_read(tmp_path):
+    log = SqliteToolLog(str(tmp_path / "log.db"))
+    req = Request(question="Compare AAPL and MSFT on trend", run_id="m1", tickers=["AAPL", "MSFT"])
+    f = tech.technical(req, log, prices=frame(wavy(400)))
+    assert "I read only AAPL here" in f.summary and "MSFT" in f.summary
+    one = tech.technical(Request(question="Trend?", run_id="m2", tickers=["AAPL"]), log, prices=frame(wavy(400)))
+    assert "I read only" not in one.summary
