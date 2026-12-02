@@ -13,7 +13,7 @@ RULES = {
     "Q39": "Show the valuation and trend views and explain the disagreement.",
     "Q40": "Give valuation more weight at the stated long-term horizon. Explain technical timing risk.",
     "Q41": "Give trend more weight for a two-week trade. Explain the valuation view.",
-    "Q42": "Calculate post-trade Apple weight. If above 10%, the risk objection overrides valuation.",
+    "Q42": "Calculate post-trade Apple weight. If above 10%, record the risk breach and stay bearish; the risk objection only overrides valuation if an agent disagrees.",
     "Q43": "State whether 10% means a target or an incremental allocation. An exact 10% weight meets a strict 10% cap.",
     "Q44": "Give valuation more weight at a ten-year horizon and address the uptrend.",
     "Q45": "Present both views and explain what would change each view.",
