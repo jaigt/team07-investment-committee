@@ -226,6 +226,7 @@ _TIMING = re.compile(
     r"\bwhen\b.{0,25}\b(sell|buy|exit|enter|get out|take profit)\b|\btomorrow\b|\btonight\b"
     r"|\b(next|this) (day|week|month)\b.{0,40}\b(go up|go down|rise|fall|drop|up or down)\b"
     r"|\b(go up|go down|rise|fall|drop)\b.{0,25}\b(next|this) (day|week|month)\b", re.I)
+DESCRIBE_NOTE = "This describes the trend and levels; it is not a forecast."
 TIMING_NOTE = ("I cannot tell you when to buy or sell, or what the price will do in the next few days; nobody can time "
                "that reliably. What I can show is where the picture would change.")
 
@@ -299,6 +300,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
             parts.append(f"The near-term trend on the daily chart is {trend['daily']} but the big-picture trend on the weekly chart is "
                          f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
     stance, confidence = ("neutral", min(verdict["confidence"], 0.3)) if timing else (verdict["stance"], verdict["confidence"])
+    parts.append(DESCRIBE_NOTE)
     return Finding(agent="technical", stance=stance, confidence=confidence,
                    summary=" ".join(parts), evidence=[row["id"]],
                    would_change=_would_change(verdict["stance"], snap, found))

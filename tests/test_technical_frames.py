@@ -67,3 +67,9 @@ def test_a_timing_question_gets_an_honest_neutral_answer_not_a_call(tmp_path):
     f = tech.technical(req, log, prices=rising())
     assert f.summary.startswith(tech.TIMING_NOTE)
     assert f.stance == "neutral" and f.confidence <= 0.3 and f.would_change
+
+
+def test_every_technical_answer_says_it_describes_the_trend_and_is_not_a_forecast(tmp_path):
+    log = SqliteToolLog(str(tmp_path / "log.db"))
+    req = Request(question="Is AAPL overextended?", run_id="r2", tickers=["AAPL"])
+    assert tech.technical(req, log, prices=rising()).summary.endswith(tech.DESCRIBE_NOTE)

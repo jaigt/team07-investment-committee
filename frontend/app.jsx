@@ -33,6 +33,12 @@ function StancePill({ stance, big }) {
   return <span className={"pill " + cls + (big ? " big" : "")}><span className="dot" />{stance}</span>;
 }
 
+// The technical analyst describes a trend; its tests did not show it predicts returns, so it is not shown as a call.
+const TREND_WORDS = { bullish: "uptrend", bearish: "downtrend", neutral: "no clear trend" };
+function TrendPill({ stance }) {
+  return <span className="pill"><span className="dot" />{TREND_WORDS[stance] || stance}</span>;
+}
+
 function FindingCard({ f, onEvidence }) {
   const pct = Math.round(f.confidence * 100);
   return (
@@ -40,12 +46,13 @@ function FindingCard({ f, onEvidence }) {
       <div className="head">
         <Avatar a={f.agent} />
         <span className="name">{agent(f.agent).name}</span>
-        <StancePill stance={f.stance} />
+        {f.agent === "technical" ? <TrendPill stance={f.stance} /> : <StancePill stance={f.stance} />}
       </div>
-      <div className="conf" role="img" aria-label={`Confidence ${pct} percent`}>
+      <div className="conf" role="img" aria-label={`Signal strength ${pct} percent`}
+           title="How strongly the signals lean one way. It is not a probability that the call is right.">
         <span className="num">{pct}%</span>
         <div className="bar"><span style={{ width: `${pct}%` }} /></div>
-        <small>confidence</small>
+        <small>signal strength</small>
       </div>
       <p>{f.summary}</p>
       {f.would_change && <div className="change"><b>Would change:</b> {f.would_change}</div>}
