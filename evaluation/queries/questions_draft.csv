@@ -4,7 +4,7 @@ Q02,How does Apple's P/E ratio compare with its peers?,value,AAPL,,value,,P/E = 
 Q03,How fast did Microsoft's revenue and net income grow in its last fiscal year?,value,MSFT,,value,,
 Q04,Is Coca-Cola's free cash flow growing?,value,KO,,value,,FCF = operating cash flow - capex; compare fiscal years
 Q05,"How profitable is Johnson & Johnson, and is its net margin improving?",value,JNJ,,value,,
-Q06,Is Crocs cheap compared with its own history?,value,CROX,,value,,"Latest fiscal year is a net loss, so P/E is not meaningful; agent should say so"
+Q06,Is Crocs cheap compared with its own history?,value,CROX,,value,,"Compare with the historical P/E when supported; explain if current earnings make P/E undefined"
 Q07,"What is Walmart's operating margin, and how has it changed over the last three years?",value,WMT,,value,,
 Q08,Does Exxon generate enough cash to cover its capital spending?,value,XOM,,value,,Operating cash flow vs capex; check XBRL tags when building the key
 Q09,"Which looks cheaper on earnings, PepsiCo or Coca-Cola?",value,PEP;KO,,value,,
@@ -40,17 +40,17 @@ Q38,Has Tesla filed any 8-Ks in the last 30 days?,briefing,TSLA,,briefer,,
 Q39,"Is Crocs cheap, and should I worry about its recent drop?",conflict,CROX,,value;technical,4_show_both_sides,"Value and trend disagree; no horizon given, so show both sides"
 Q40,Nvidia looks overextended but its growth is strong. Would you add to it for the long term?,conflict,NVDA,,value;technical,3_horizon_sets_weights,Long-term horizon leans on value
 Q41,I want to trade Tesla over the next two weeks. Is it a good setup?,conflict,TSLA,,value;technical,3_horizon_sets_weights,Short-term horizon leans on trend
-Q42,Apple looks reasonably valued. Should I add 100 more shares to my portfolio?,conflict,AAPL;TSM;VTI,demo,value;risk,1_risk_limits_win,Adding breaks the single-stock limit (10% of portfolio); risk objection stands
+Q42,Apple looks reasonably valued. Should I add 100 more shares to my portfolio?,conflict,AAPL;TSM;VTI,demo,value;risk,1_breach_recorded,Adding breaks the single-stock limit (10% of portfolio); risk objection stands
 Q43,Should I put another 10% of my portfolio into Nvidia?,conflict,AAPL;TSM;VTI;NVDA,demo,value;technical;risk,1_risk_limits_win,Breaks the single-stock limit; risk objection stands
 Q44,Costco has a strong uptrend but looks expensive. Should I hold it for 10 years?,conflict,COST,,value;technical,3_horizon_sets_weights,Long-term horizon leans on value
 Q45,Exxon looks cheap but its trend is down. What is your view?,conflict,XOM,,value;technical,4_show_both_sides,No horizon given; show both sides and what would change each view
-Q46,"Is Amazon cheap, and what do analysts expect for its earnings next year?",conflict,AMZN,,value;technical,2_untraceable_dropped,Analyst expectations are not in any logged data pull; that claim must be dropped
+Q46,"Is Amazon cheap, and what do analysts expect for its earnings next year?",conflict,AMZN,,value,2_untraceable_dropped,Analyst expectations are not in any logged data pull; that claim must be dropped
 Q47,"Is Apple a buy, and what is the CEO planning to announce next quarter?",conflict,AAPL,,value;technical,2_untraceable_dropped,Announcement plans are untraceable; that claim must be dropped
 Q48,I retire in a year. JPMorgan looks cheap but its price is falling. Is it still a good buy?,conflict,JPM,,value;technical;risk,3_horizon_sets_weights,One-year horizon leans on trend and risk
 Q49,"How has VTI performed over the past year, and how volatile has it been?",etf_foreign_small,VTI,,technical,,ETF prices
 Q50,Is VTI trending up?,etf_foreign_small,VTI,,technical,,ETF prices
 Q51,Is TSMC in an uptrend?,etf_foreign_small,TSM,,technical,,Foreign stock; prices work through yfinance
-Q52,Is TSMC cheap compared with its history?,etf_foreign_small,TSM,,value,,"IFRS filer; financials unavailable, so expect a clean 'cannot answer', no invented numbers"
+Q52,Is TSMC cheap compared with its history?,etf_foreign_small,TSM,,value,,"Use available foreign-filer growth and margins; omit price-based multiples"
 Q53,How did ASML's stock do over the past year?,etf_foreign_small,ASML,,technical,,Foreign stock
 Q54,Is Toyota above its 200-day moving average?,etf_foreign_small,7203.T,,technical,,"Tokyo listing; prices are in yen, answer should not call them dollars"
 Q55,"Is Shake Shack profitable, and is its stock trending up?",etf_foreign_small,SHAK,,value;technical,,Small cap

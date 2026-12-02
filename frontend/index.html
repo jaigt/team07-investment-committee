@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Investment Committee</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23c8f51e'/%3E%3Cpath d='M9 27l7-7 5 5 10-11' fill='none' stroke='%23111111' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/shell.css">
+  <link rel="stylesheet" href="css/results.css">
+</head>
+<body>
+  <div id="root"></div>
+  <!-- React from a CDN and JSX compiled in the browser: no Node or build step needed. See README.md. -->
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/store.js"></script>
+  <!-- These share one global scope and run in this order: a file can only use what an earlier file defined. -->
+  <script type="text/babel" data-presets="react" src="components/primitives.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/chart.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/plain.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/details.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/results.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/portfolios.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/sidebar.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/composer.jsx"></script>
+  <script type="text/babel" data-presets="react" src="components/app.jsx"></script>
+</body>
+</html>

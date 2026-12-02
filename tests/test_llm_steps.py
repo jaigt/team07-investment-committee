@@ -54,7 +54,7 @@ def test_llm_plan_names_the_ticker_and_the_agents(ask):
     assert r["plan_source"] == "llm" and r["plan"] == ["value"]
     assert r["request"].tickers == ["COST"]
     assert "COST trades at 31.2x" in r["draft_plain"]
-    assert fake.calls[0][1] == "Is Costco cheap?" and fake.calls[0][2] is True
+    assert fake.calls[0][1] == "<question>\nIs Costco cheap?\n</question>" and fake.calls[0][2] is True   # sent as data
 
 
 def test_plan_drops_unknown_agents_and_bad_tickers(monkeypatch):
@@ -78,9 +78,23 @@ def test_llm_wording_is_used_and_sees_findings_and_conclusion(ask):
     assert r["draft_source"] == "llm" and r["dropped"] == []
     assert r["answer"] == "AAPL looks pricey at 31.2x earnings against 27.8x for peers. The trend is up."
     sent = fake.calls[1][1]
-    assert "Question: Is AAPL cheap, and how is the trend?" in sent
+    assert "<question>\nIs AAPL cheap, and how is the trend?\n</question>" in sent
     assert "value analyst (bearish): AAPL trades at 31.2x" in sent
     assert "Conclusion: The specialists disagree, so both views are shown." in sent
+
+
+@pytest.mark.parametrize("question, agents", [
+    ("Is AAPL cheap?", ["value"]),
+    ("Is AAPL cheap, and is it overbought?", ["value", "technical"]),   # the stubs disagree here, see the test above
+])
+def test_no_conclusion_line_when_there_is_nothing_to_conclude(ask, question, agents):
+    fake = FakeLLM(plan={"agents": agents, "tickers": ["AAPL"]}, answer="AAPL trades at 31.2x earnings.")
+    ask(question, fake)
+    sent = fake.calls[1][1]
+    if len(agents) == 1:
+        assert "Conclusion" not in sent and "do not disagree" not in sent
+    else:
+        assert "Conclusion: The specialists disagree" in sent
 
 
 def test_a_number_the_llm_invents_is_dropped(ask):
@@ -116,3 +130,26 @@ def test_without_a_key_nothing_calls_the_llm(tmp_path, monkeypatch):
     r = lead_graph.run("Is AAPL cheap?", log=SqliteToolLog(str(tmp_path / "t.db")),
                        graph=lead_graph.build_graph(STUBS))
     assert (r["plan_source"], r["draft_source"]) == ("keyword", "plain")
+
+
+def test_draft_prompt_tells_the_llm_not_to_repeat_a_premise_the_findings_contradict(ask):
+    """Live case: 'Exxon looks cheap' was echoed as the opening line while the figures said XOM trades
+    47% above its own median. The checker only traces numbers, so the prompt is where this is stopped."""
+    fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
+                   answer="Exxon is not cheap on these figures. The trend is up.")
+    ask("Exxon looks cheap but its trend is down. What is your view?", fake)
+    system, user, _ = fake.calls[1]
+    assert "Never repeat that view as your own" in system
+    assert "if a finding says otherwise, open by saying plainly" in system
+    assert "Exxon looks cheap but its trend is down." in user   # the premise reaches the model with the findings
+
+
+def test_draft_prompt_keeps_a_hedged_conclusion_hedged_and_limits_price_words(ask):
+    """Live Q45 rerun: 'leans bearish, not a verdict' came out as 'the view here is bearish', and 'cheap' was
+    attached to quality checks. Both are wording, so the prompt is where they are held."""
+    fake = FakeLLM(plan={"agents": ["value", "technical"], "tickers": ["XOM"]},
+                   answer="The weighted vote leans bearish, but that is not a verdict.")
+    ask("Exxon looks cheap but its trend is down. What is your view?", fake)
+    system = fake.calls[1][0]
+    assert "leans one way but is not a verdict" in system and "never state it as the view" in system
+    assert "Do not carry a price word from the question" in system

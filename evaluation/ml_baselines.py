@@ -103,6 +103,8 @@ class XGBoost(_Sklearn):
             from xgboost import XGBClassifier
         except ImportError as e:
             raise ModelUnavailable("xgboost is not installed (pip install xgboost)") from e
+        except Exception as e:      # on a Mac without OpenMP the import itself fails with an XGBoostError, not an ImportError
+            raise ModelUnavailable(f"xgboost could not load ({type(e).__name__}); on macOS run: brew install libomp") from e
         return XGBClassifier(n_estimators=100, max_depth=3, learning_rate=0.05, subsample=0.8,
                              random_state=0, n_jobs=1, verbosity=0)
 

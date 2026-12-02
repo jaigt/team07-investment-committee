@@ -1,6 +1,7 @@
 import pytest
 
 import lead_graph
+import routing
 from specialists import STUBS
 from common.contract import Finding, Request
 from common.sqlite_log import SqliteToolLog
@@ -92,7 +93,9 @@ def test_log_rows_from_an_earlier_question_cannot_verify_this_one(ask):
     def liar(req: Request, log) -> Finding:
         return Finding("value", "bullish", 0.9, summary="AAPL trades at 31.2x earnings.")
     r = ask("Is AAPL cheap?", graph=lead_graph.build_graph({"value": liar}))
-    assert r["dropped"] == ["31.2"] and r["answer"] == ""
+    # nothing traceable is left, so the answer is held with a message, never shown blank or unchecked
+    assert r["dropped"] == ["31.2"] and r["guards"]["status"] == "held"
+    assert r["answer"].startswith("I could not produce an answer that passed the checks")
 
 
 def test_resolver_gets_fact_checked_findings_and_the_horizon(ask):
@@ -222,3 +225,268 @@ def test_keyword_router_still_reads_rsi_and_valued_as_words():
     route = lambda q: sorted(lead_graph.keyword_router(Request(question=q, run_id="r")))
     assert route("What is Microsoft's RSI?") == ["technical"]
     assert route("Is Apple reasonably valued?") == ["value"]
+
+
+# ---- ticker extraction: acronyms, filing forms and case ----
+@pytest.mark.parametrize("question, tickers", [
+    ("Is the S&P 500 expensive?", ["SPY"]),
+    ("Has the S&P 500 ETF (SPY) had a golden cross or a death cross recently?", ["SPY"]),
+    ("Did Apple file a 10-K or 8-K recently?", ["AAPL"]),
+    ("Is the U.S. market overbought?", []),
+    ("What is Apple's EPS and FCF?", ["AAPL"]),
+    ("How is Apple's ROE vs MSFT?", ["AAPL", "MSFT"]),
+    ("Is NVDA a BUY?", ["NVDA"]),
+    ("IS APPLE CHEAP?", ["AAPL"]),
+    ("IS NVDA OVEREXTENDED?", ["NVDA"]),
+    ("is aapl cheap?", ["AAPL"]),
+    ("what is the cost of Apple?", ["AAPL"]),            # COST the symbol needs capitals in a mixed-case question
+    ("What is the price target for Apple?", ["AAPL"]),   # not Target Corp
+    ("Is Meta cheap?", ["META"]),
+    ("Is Alphabet cheap?", ["GOOGL"]),
+    ("Is Disney overvalued?", ["DIS"]),
+    ("Is Lululemon cheaper than Nike?", ["LULU", "NKE"]),
+    ("Is Berkshire (BRK.B) cheap?", ["BRK.B"]),
+    ("Is PLTR cheap?", ["PLTR"]),                        # unknown symbol, mixed-case question
+    ("Is ZZZZ Corp a good buy?", ["ZZZZ"]),
+    ("IS ZZZZ CHEAP?", []),                              # unknown words are never tickers in an all-caps question
+    ("Is COST cheap?", ["COST"]),
+    ("Is Toyota above its 200-day moving average?", ["7203.T"]),
+])
+def test_extract_tickers(question, tickers):
+    assert lead_graph.extract_tickers(question) == tickers
+
+
+def test_every_peer_group_member_resolves_in_any_case():
+    import json, pathlib
+    groups = json.loads((pathlib.Path(lead_graph.__file__).parents[2] / "data" / "peer_groups.json").read_text())["groups"]
+    members = [t for ms in groups.values() for t in ms]
+    assert len(members) >= 30 and set(members) <= routing._KNOWN_SYMBOLS      # the file was actually loaded
+    for t in members:
+        assert lead_graph.extract_tickers(f"Is {t} cheap?") == [t]
+        if t not in routing._AMBIGUOUS:
+            assert lead_graph.extract_tickers(f"is {t.lower()} cheap?") == [t]
+            assert lead_graph.extract_tickers(f"IS {t} CHEAP?") == [t]
+
+
+# ---- keyword routing: stock questions, and words that must not pull in the briefer ----
+@pytest.mark.parametrize("question, tickers, portfolio, plan", [
+    ("Should I sell AAPL?", ["AAPL"], None, ["technical", "value"]),
+    ("Is Tesla risky?", ["TSLA"], None, ["technical", "value"]),
+    ("Is NVDA a BUY?", ["NVDA"], None, ["technical", "value"]),
+    ("Should I put another 10% of my portfolio into Nvidia?", ["NVDA"], "demo", ["risk", "technical", "value"]),
+    ("Should I sell my Tesla position?", ["TSLA"], "demo", ["risk", "technical", "value"]),
+    ("I retire in a year. JPMorgan looks cheap but its price is falling. Is it still a good buy?",
+     ["JPM"], None, ["risk", "technical", "value"]),
+    ("Apple looks reasonably valued. Should I add 100 more shares to my portfolio?", ["AAPL"], "demo", ["risk", "value"]),
+    ("What if I sell all my TSM and buy VTI with the proceeds?", ["TSM", "VTI"], "demo", ["risk"]),
+    ("If I add 50 shares of NVDA, does my portfolio get riskier?", ["NVDA"], "demo", ["risk"]),
+    ("Should I trim tech?", [], None, ["risk"]),
+    ("Is AAPL cheap today?", ["AAPL"], None, ["value"]),
+    ("Briefly, is Costco expensive?", ["COST"], None, ["value"]),
+    ("Give me a weekly briefing on Apple.", ["AAPL"], None, ["briefer"]),
+    ("Brief me on the market.", [], None, ["briefer"]),
+    ("Did Apple file a 10-K?", ["AAPL"], None, ["briefer"]),
+    ("Has Apple filed its latest 10-Q?", ["AAPL"], None, ["briefer"]),
+    ("Which companies file 8-Ks late?", [], None, ["briefer"]),
+    ("Is Apple's profile of growth good?", ["AAPL"], None, ["value"]),
+])
+def test_keyword_router_stock_decisions_and_stray_words(question, tickers, portfolio, plan):
+    req = Request(question=question, run_id="r", tickers=tickers, portfolio=portfolio)
+    assert sorted(lead_graph.keyword_router(req)) == plan
+
+
+@pytest.mark.parametrize("question, tickers", [
+    ("Is MSFT A GOOD BUY RIGHT NOW?", ["MSFT"]),
+    ("Is PLTR overbought?", ["PLTR"]),
+    ("Compare PLTR and SNOW", ["PLTR", "SNOW"]),
+    ("Compare PLTR, SNOW", ["PLTR", "SNOW"]),
+    ("Is AT&T cheap?", ["T"]),
+    ("is at&t cheap?", ["T"]),
+    ("Is T cheap?", ["T"]),
+    ("Is F a buy?", ["F"]),
+    ("Is I a ticker?", []),
+    ("Is A cheap?", []),
+    ("Did Apple file a 10-K?", ["AAPL"]),
+    ("Isn't Apple cheap?", ["AAPL"]),
+    ("DON'T BUY Apple now", ["AAPL"]),
+    ("I DON'T KNOW if AAPL is cheap", ["AAPL"]),
+])
+def test_extract_tickers_shouting_and_single_letters(question, tickers):
+    assert lead_graph.extract_tickers(question) == tickers
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("I own AAPL. Is it risky to hold?", ["risk", "technical", "value"]),
+    ("I'm holding AAPL, is it cheap?", ["value"]),               # one aspect asked, one specialist
+    ("I currently own Nvidia. Is it overbought?", ["technical"]),
+    ("I already own AAPL. Should I sell?", ["risk", "technical", "value"]),
+    ("Who owns Apple?", ["technical", "value"]),
+    ("Is Apple a hold?", ["technical", "value"]),
+    ("Should I hold Apple for 10 years?", ["technical", "value"]),
+])
+def test_owning_a_stock_is_personal_but_the_word_hold_alone_is_not(question, plan):
+    req = Request(question=question, run_id="r", tickers=["AAPL"])
+    assert sorted(lead_graph.keyword_router(req)) == plan
+
+
+def test_an_llm_plan_with_no_specialists_is_recorded_in_plan_source(ask, monkeypatch):
+    monkeypatch.setattr(lead_graph.llm_steps, "plan", lambda q: {"agents": [], "tickers": []})
+    r = ask("hello there", use_llm=True)
+    assert r["plan"] == [] and r["plan_source"] == "llm (no specialist matched)"
+
+
+# ---- tickers and routing together: every routing miss in review came from testing them separately ----
+def route(question, portfolio=None):
+    tickers = lead_graph.extract_tickers(question)
+    req = Request(question=question, run_id="r", tickers=tickers, portfolio=portfolio)
+    return tickers, sorted(lead_graph.keyword_router(req))
+
+
+@pytest.mark.parametrize("question, tickers, plan", [
+    # unknown capitalised words need evidence
+    ("IMO, is Apple cheap?", ["AAPL"], ["value"]),
+    ("TBH is NVDA overbought?", ["NVDA"], ["technical"]),
+    ("How does ESG affect Apple?", ["AAPL"], ["technical", "value"]),
+    ("Is the EV maker Tesla cheap?", ["TSLA"], ["value"]),
+    ("Is OPEC hurting Exxon?", ["XOM"], ["technical", "value"]),
+    ("What's the KPI for Uber?", ["UBER"], ["technical", "value"]),
+    ("QUICK question: is Apple cheap?", ["AAPL"], ["value"]),
+    ("WE'RE worried about Apple, is it overbought?", ["AAPL"], ["technical"]),
+    ("Is JP Morgan cheap?", ["JPM"], ["value"]),
+    ("Is Wal-Mart cheap?", ["WMT"], ["value"]),
+    ("Is PLTR overbought?", ["PLTR"], ["technical"]),
+    ("Compare NVDA and PLTR", ["NVDA", "PLTR"], ["technical", "value"]),
+    ("PLTR vs SNOW", ["PLTR", "SNOW"], ["technical", "value"]),
+    ("Is ZZZZ Corp a good buy?", ["ZZZZ"], ["technical", "value"]),
+    ("Is the stock $PLTR cheap?", ["PLTR"], ["value"]),
+    ("What is the ticker XYZQ?", ["XYZQ"], ["technical", "value"]),
+    ("Is RY.TO cheap?", ["RY.TO"], ["value"]),
+    ("What does RSI mean?", [], ["technical"]),             # RSI is not a ticker
+    # ambiguous known symbols
+    ("Is T cheap?", ["T"], ["value"]),
+    ("Is F a buy?", ["F"], ["technical", "value"]),
+    ("Should I buy T-bills or Apple?", ["AAPL"], ["technical", "value"]),
+    ("Is T-Mobile cheap?", ["TMUS"], ["value"]),
+    ("Is Nvidia due for a V-shaped recovery?", ["NVDA"], ["technical", "value"]),
+    ("Is Apple above its 50-day MA?", ["AAPL"], ["technical"]),
+    ("Does Microsoft own MS Office?", ["MSFT"], ["technical", "value"]),
+    ("What's in TSMC's latest 20-F?", ["TSM"], ["technical", "value"]),
+    ("What's in Berkshire's 13-F?", ["BRK.B"], ["technical", "value"]),
+    ("Is COST cheaper than Walmart?", ["COST", "WMT"], ["value"]),
+    ("How are COST's margins?", ["COST"], ["value"]),
+    # everyday-word names
+    ("Target price for Apple?", ["AAPL"], ["technical", "value"]),
+    ("Does the Oracle of Omaha like Apple?", ["AAPL"], ["technical", "value"]),
+    ("Should I buy Target or Costco?", ["TGT", "COST"], ["technical", "value"]),
+    ("Target's margin improving?", ["TGT"], ["value"]),
+])
+def test_tickers_and_plan_together_for_unknown_and_ambiguous_symbols(question, tickers, plan):
+    assert route(question) == (tickers, plan)
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("Is Apple's competitive position risky?", ["technical", "value"]),
+    ("How risky is Apple's market position?", ["technical", "value"]),
+    ("Is Apple risky for a retiree?", ["technical", "value"]),
+    ("Is selling pressure on Apple shares rising?", ["technical", "value"]),
+    ("What % of Apple's revenue is at risk from tariffs?", ["value"]),
+    ("Should I buy Apple shares?", ["technical", "value"]),
+    ("Should I sell AAPL?", ["technical", "value"]),
+    ("Is Tesla risky?", ["technical", "value"]),
+    ("How volatile is Tesla?", ["technical"]),
+    ("What's Tesla's max drawdown?", ["technical"]),
+    ("Should I buy Apple or is it too expensive?", ["technical", "value"]),
+    ("Is Apple cheap enough to buy?", ["technical", "value"]),
+    ("Should I put another 10% of my portfolio into Nvidia?", ["risk", "technical", "value"]),
+    ("Should I trim my Nvidia?", ["risk", "technical", "value"]),
+    ("Am I too concentrated in Apple?", ["risk"]),
+    ("What's my exposure to Nvidia?", ["risk"]),
+    ("If I buy more Nvidia, am I too concentrated?", ["risk"]),
+    ("What if I sell all my TSM and buy VTI?", ["risk"]),
+])
+def test_personal_means_the_users_own_money(question, plan):
+    assert route(question)[1] == plan
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("Is my allocation too aggressive?", ["risk"]),
+    ("What is my beta?", ["risk"]),
+    ("What are my biggest positions?", ["risk"]),
+])
+def test_personal_portfolio_questions_without_a_stock(question, plan):
+    assert route(question) == ([], plan)
+
+
+@pytest.mark.parametrize("question, portfolio, plan", [
+    ("Is Tesla risky?", "demo", ["technical", "value"]),         # the wording decides, not a portfolio name
+    ("How volatile is Tesla?", "demo", ["technical"]),
+    ("Should I buy Apple?", "demo", ["technical", "value"]),
+    ("Is my exposure to Apple too high?", "demo", ["risk"]),
+    ("How risky is my portfolio?", "demo", ["risk"]),
+])
+def test_a_portfolio_name_alone_does_not_make_a_question_personal(question, portfolio, plan):
+    assert route(question, portfolio)[1] == plan
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("I own AAPL. Is it risky to hold?", ["risk", "technical", "value"]),
+    ("I've owned AAPL for years. Should I sell?", ["risk", "technical", "value"]),
+    ("We own Nvidia. Should I add more?", ["risk", "technical", "value"]),
+    ("I'm long Nvidia. Should I trim?", ["risk", "technical", "value"]),
+    ("I just bought Apple. Should I sell?", ["risk", "technical", "value"]),
+    ("I currently own Nvidia. Is it overbought?", ["technical"]),
+    ("I own nothing; is AAPL cheap?", ["value"]),
+    ("I hold no Apple, should I buy?", ["technical", "value"]),
+    ("What if I bought Apple in 2010?", ["technical", "value"]),
+    ("Had I bought Apple in 2015, how much would I have?", ["technical", "value"]),
+    ("Can I own Nvidia?", ["technical", "value"]),
+    ("Who owns Apple?", ["technical", "value"]),
+    ("Is Apple a hold?", ["technical", "value"]),
+])
+def test_owning_a_stock_adds_risk_only_for_risk_and_decision_questions(question, plan):
+    assert route(question)[1] == plan
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("How did the market do today?", ["briefer"]),
+    ("Why is the market down today?", ["briefer"]),
+    ("Give me today's market summary", ["briefer"]),
+    ("What were the biggest movers today?", ["briefer"]),
+    ("Did anything happen to my holdings today?", ["briefer"]),
+    ("Why did the market sell off today?", ["briefer"]),
+    ("Why is Nvidia down today?", ["briefer"]),         # asks for a cause, which only the news and filings brief covers
+    ("Is AAPL cheap today?", ["value"]),
+    ("Is the market overbought today?", ["technical"]),
+    ("Is the Russell 2000 cheap?", ["value"]),
+    ("Has Apple removed its dividend?", ["value"]),
+    ("Is there a newsletter on Apple?", ["technical", "value"]),
+])
+def test_market_recaps_and_why_questions_go_to_the_briefer(question, plan):
+    assert route(question)[1] == plan
+
+
+@pytest.mark.parametrize("content", ["[]", "null", '{"groups": []}', '{"groups": {"x": null}}',
+                                     '{"groups": {"x": "AAPL"}}', '{"groups": {"x": [1, "not a ticker", "lower"]}}',
+                                     "not json"])
+def test_a_malformed_peer_file_never_breaks_import_or_adds_junk_symbols(tmp_path, content):
+    path = tmp_path / "peer_groups.json"
+    path.write_text(content)
+    known = routing._known_symbols(path)
+    assert "AAPL" in known                             # still the built-in names
+    assert not known & {"A", "P", "L", "lower", "not a ticker"}
+
+
+def test_a_good_peer_file_adds_its_members(tmp_path):
+    path = tmp_path / "peer_groups.json"
+    path.write_text('{"groups": {"x": ["ZZTP", "BRK.B"]}}')
+    assert "ZZTP" in routing._known_symbols(path)
+
+
+@pytest.mark.parametrize("question, plan", [
+    ("What is Apple's EPS and FCF?", ["value"]),
+    ("How is Apple's ROE vs MSFT?", ["value"]),
+    ("Is Apple above its 50-day MA?", ["technical"]),
+])
+def test_abbreviated_metrics_route_to_one_specialist(question, plan):
+    req = Request(question=question, run_id="r", tickers=lead_graph.extract_tickers(question))
+    assert sorted(lead_graph.keyword_router(req)) == plan

@@ -4,6 +4,8 @@
     COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists and mock market data, no network or keys
 
     POST /ask      {"question": "...", "portfolio": "demo", "horizon": "long", "use_llm": false}
+    POST /portfolio, POST /portfolio/sync, GET /portfolio/{name}, GET /portfolio/{name}/briefings
+    GET  /chart/{ticker}?frame=weekly
     GET  /health
     GET  /docs     Swagger UI; the schema itself is at /openapi.json
 
@@ -13,9 +15,18 @@ is not built yet.
 
 CORS_ORIGINS is a comma-separated list of allowed browser origins; it defaults
 to the usual Vite and Create React App dev servers.
+
+Safety settings (all optional; see docs/safety.md):
+    API_KEY                    if set, every route except /health needs the header `X-API-Key: <value>`
+    ASK_RATE_PER_MINUTE        /ask requests per client per minute (default 30; 0 turns the limit off)
+    PORTFOLIO_RATE_PER_MINUTE  portfolio requests per client per minute (default 60); /portfolio/sync gets a sixth of it
+    LLM_DAILY_CAP              model-backed answers per day; past it, answers use the keyword router and plain draft
+    TRUST_PROXY=1              take the client address from X-Forwarded-For (set only behind a proxy you control)
+    GUARD_RETENTION_DAYS       delete guard events older than this at start-up (default 90; 0 keeps them)
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import pathlib
@@ -28,13 +39,21 @@ for p in ("agents/market-briefer", "agents/fact-checker", "agents/conflict-rules
           "agents/technical", "agents/value", "agents/risk", "agents/lead-analyst"):
     sys.path.insert(0, str(root / p))
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+import briefer
+import briefing_store
 import lead_graph
+import technical as technical_agent
 from common import llm
+from common.guards import DISCLAIMER, audit
+from common.guards.limits import DailyCap, RateLimiter, env_int
 from common.sqlite_log import SqliteToolLog
+from datalayer import broker, holdings, prices
 from specialists import STUBS
 
 logger = logging.getLogger("committee.api")
@@ -77,7 +96,7 @@ class AskRequest(BaseModel):
     ]})
 
     question: str = Field(min_length=1, max_length=2000, description="The user's question.")
-    portfolio: str | None = Field(None, description="Name of a saved portfolio, for example `demo`.")
+    portfolio: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{3,40}$", description="Name of a saved portfolio, for example `demo`.")
     horizon: Horizon | None = Field(None, description="Leave out to have the horizon read from the question.")
     use_llm: bool | None = Field(None, description="`false` forces keyword routing and the plain draft. "
                                                    "Leave out to use the LLM when the server has a key.")
@@ -89,7 +108,8 @@ class FindingOut(BaseModel):
 
     agent: Agent
     stance: Stance
-    confidence: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1, description="Signal strength, 0 to 1: how strongly the analyst's own numbers lean "
+                                                      "one way. A hand-made score, not a probability that the call is right.")
     summary: str = Field(description="Plain sentences. Every number in them is in a `trace` row.")
     evidence: list[int] = Field(description="Ids of the `trace` rows this finding's numbers came from.")
     risk_flags: list[str] = Field(description="Risk manager only: one entry per breached risk limit.")
@@ -133,6 +153,25 @@ class TraceRow(BaseModel):
         return None if v is None else redact(v)
 
 
+class GuardEvent(BaseModel):
+    rule: str = Field(description="Which check fired, for example `advice_to_act` or `unsupported_ticker`.")
+    action: Literal["dropped", "flagged", "held"]
+    text: str = Field(description="The sentence it fired on, shortened.")
+
+
+class GuardInfo(BaseModel):
+    """What the guardrails did to this question and its answer. See docs/safety.md."""
+    status: Literal["passed", "modified", "held", "blocked", "declined"] = Field(
+        description="`passed`: nothing changed. `modified`: the output guard removed sentences. `held`: no answer was "
+                    "safe to show. `blocked`: the question tried to steer the assistant. `declined`: the request was "
+                    "outside a research tool's job, such as placing a trade.")
+    input_flags: list[str] = Field(default_factory=list, description="Things noted on the question, such as `redacted:email`.")
+    events: list[GuardEvent] = Field(default_factory=list, description="Sentences the output guard removed or flagged.")
+    escalate: bool = Field(description="True when a person should look at this answer before relying on it.")
+    reasons: list[str] = Field(default_factory=list, description="Why `escalate` is true.")
+    consistency: float | None = Field(None, description="Only with GUARD_SELFCHECK: how often repeated drafts agreed, 0 to 1.")
+
+
 class AskResponse(BaseModel):
     run_id: str = Field(description="Identifies this question's run. Every `trace` row carries it.")
     question: str
@@ -142,12 +181,14 @@ class AskResponse(BaseModel):
     horizon: Horizon | None = Field(description="`null` when none was given or found in the question.")
     plan: list[Agent] = Field(description="The specialists that were called, in the order the router chose them. "
                                          "Empty when the question matched none.")
-    plan_source: str = Field(description="`llm` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
+    plan_source: str = Field(description="`llm`, `llm (no specialist matched)` or `keyword`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     draft_source: str = Field(description="`llm` or `plain`. If an LLM call failed, `(llm failed: ErrorType)` follows.")
     findings: list[FindingOut] = Field(description="One per specialist whose summary survived the fact check.")
     resolution: Resolution
     dropped: list[str] = Field(description="Sentences the fact checker removed because a number could not be traced.")
     trace: list[TraceRow] = Field(description="Every tool_log row written during this run, in order.")
+    guardrails: GuardInfo
+    disclaimer: str = Field(description="Show this next to the answer.")
 
     @field_validator("plan_source", "draft_source")
     @classmethod
@@ -159,10 +200,117 @@ class Health(BaseModel):
     status: Literal["ok"]
     mock: bool = Field(description="True when the server runs stub specialists on mock data.")
     llm: bool = Field(description="True when the server has an OpenAI key and is not in mock mode.")
+    brokers: list[str] = Field(default_factory=list, description="Brokers this server can read positions from, such as `alpaca`.")
+
+
+# A portfolio is named by a private id the browser makes up. There are no accounts, so anyone who knows the id can
+# read or replace that portfolio, and the API never lists portfolios.
+_PORTFOLIO_NAME = re.compile(r"[A-Za-z0-9_-]{3,40}")
+_RESERVED = frozenset({"demo", "default"})
+
+
+class PortfolioUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(description="A private id for this portfolio, 3 to 40 letters, digits, `-` or `_`. `demo` and `default` are reserved.")
+    csv: str = Field(max_length=100_000, description="CSV text with columns `ticker`, `shares` and optionally `cost_basis`.")
+
+
+class PortfolioSync(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    provider: Literal["alpaca"]
+    key_id: SecretStr | None = Field(None, max_length=200, description="Your own Alpaca paper-trading key id. Used for this request only, never stored or logged.")
+    secret: SecretStr | None = Field(None, max_length=200, description="The matching secret. Give both or neither; with neither, the server's own account is used.")
+
+
+class Position(BaseModel):
+    ticker: str
+    shares: float
+    cost_basis: float | None = None
+    last_price: float | None = Field(None, description="Latest close, when live prices are available.")
+    market_value: float | None = Field(None, description="shares times last_price.")
+    weight: float | None = Field(None, description="Share of the priced portfolio's value, 0 to 1.")
+    gain_pct: float | None = Field(None, description="Gain or loss against cost_basis, as a fraction (0.1 is +10%).")
+
+
+class PortfolioOut(BaseModel):
+    portfolio: str
+    positions: list[Position]
 
 
 class Error(BaseModel):
     detail: str
+
+
+class Briefing(BaseModel):
+    """One saved portfolio briefing. `text` is rendered from the saved snapshot, so it holds no new numbers."""
+    id: int
+    created_at: str = Field(description="When the briefing was made, UTC, ISO 8601.")
+    as_of: str = Field(description="The market date the briefing's numbers refer to.")
+    portfolio_value: float
+    text: str
+
+
+class ChartData(BaseModel):
+    """About one year of daily closes with the 50- and 200-day averages, for drawing the price chart.
+
+    Display only: these numbers are not evidence for any answer, so they are not written to the tool log."""
+    ticker: str
+    frame: Literal["daily", "weekly"]
+    dates: list[str] = Field(description="Trading days (or week-ending Fridays), oldest first, YYYY-MM-DD.")
+    close: list[float]
+    sma_50: list[float | None] = Field(description="The fast average: 50 days, or 10 weeks on the weekly frame. "
+                                                   "`null` until enough closes are available.")
+    sma_200: list[float | None] = Field(description="The slow average: 200 days, or 40 weeks on the weekly frame.")
+    fast_label: str = Field(description="What `sma_50` is on this frame, for example `50-day` or `10-week`.")
+    slow_label: str
+    source: str
+
+
+class ClarifyRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+class HorizonOption(BaseModel):
+    value: Horizon
+    label: str
+
+
+class Clarify(BaseModel):
+    """Whether the committee should ask the user for a time frame before it answers."""
+    needs_horizon: bool
+    prompt: str = Field(description="What to ask the user. Empty when `needs_horizon` is false.")
+    options: list[HorizonOption] = Field(description="The answers to offer. Empty when `needs_horizon` is false.")
+
+
+_DECISION = re.compile(r"\b(should i|buy|sell|hold|invest(?:ing)?|get into|add to|worth (?:buying|owning)|"
+                       r"good (?:buy|investment))\b", re.I)
+HORIZON_PROMPT = "Over what time frame are you thinking? It changes which chart the analysts read."
+HORIZON_OPTIONS = [HorizonOption(value="short", label="Short: days to weeks"),
+                   HorizonOption(value="medium", label="Medium: weeks to months"),
+                   HorizonOption(value="long", label="Long: a year or more")]
+
+
+def needs_horizon(question: str) -> bool:
+    """A buy, sell or hold question about a named stock that gives no time frame. Other questions
+    (risk, valuation, what happened) do not depend on one, so they are never held up."""
+    return (bool(_DECISION.search(question)) and bool(lead_graph.extract_tickers(question))
+            and lead_graph.infer_horizon(question) is None)
+
+
+class _NoLog:
+    """get_prices logs every pull; chart data is not evidence, so its pull goes nowhere."""
+    def record(self, *args, **kwargs) -> dict:
+        return {"id": 0}
+
+
+_TICKER = holdings.TICKER
+CHART_DAYS = 252
+# frame -> (history to pull, bars shown, fast average, slow average, unit). The weekly frame is the one the
+# technical analyst reads for a long horizon; 10 and 40 weeks are the weekly twins of 50 and 200 days.
+CHART_FRAMES = {"daily": ("2y", CHART_DAYS, 50, 200, "day"),
+                "weekly": (technical_agent.HISTORY_PERIOD, technical_agent.FRAMES["long"][0], 10, 40, "week")}
+MAX_BRIEFINGS = 20
 
 
 def _is_on(value: str | None) -> bool:
@@ -178,6 +326,41 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
 
     app = FastAPI(title="AI Investment Committee", version="0.1.0",
                   description="Ask the committee a question and get the checked answer with its tool trace.")
+
+    ask_limit = RateLimiter(env_int("ASK_RATE_PER_MINUTE", 30))
+    portfolio_limit = RateLimiter(env_int("PORTFOLIO_RATE_PER_MINUTE", 60))
+    sync_limit = RateLimiter(max(1, env_int("PORTFOLIO_RATE_PER_MINUTE", 60) // 6) if env_int("PORTFOLIO_RATE_PER_MINUTE", 60) > 0 else 0)
+    chart_limit = RateLimiter(env_int("CHART_RATE_PER_MINUTE", 120))
+    llm_cap = DailyCap(env_int("LLM_DAILY_CAP", 0))
+    db_path = (log or SqliteToolLog()).db_path
+    audit.purge(db_path, env_int("GUARD_RETENTION_DAYS", 90))
+
+    def client_key(request: Request) -> str:
+        if _is_on(os.getenv("TRUST_PROXY")):
+            fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return request.client.host if request.client else "unknown"
+
+    @app.middleware("http")
+    async def _guard_requests(request: Request, call_next):
+        """API key (when one is set) and rate limits, before any handler runs. Both fail closed."""
+        path = request.url.path
+        if request.method != "OPTIONS" and path not in ("/health",) and not path.startswith(("/docs", "/openapi", "/redoc")):
+            key = os.getenv("API_KEY", "")
+            if key and not hmac.compare_digest(request.headers.get("x-api-key", ""), key):
+                audit.record(db_path, "limit", "blocked", "bad_api_key", detail=path)
+                return JSONResponse({"detail": "A valid X-API-Key header is required."}, status_code=401)
+            limiter = (ask_limit if path == "/ask" else sync_limit if path == "/portfolio/sync"
+                       else portfolio_limit if path.startswith("/portfolio") else chart_limit if path.startswith("/chart") else None)
+            wait = limiter.retry_after(client_key(request)) if limiter else 0
+            if wait:
+                audit.record(db_path, "limit", "rate_limited", path)
+                return JSONResponse({"detail": f"Too many requests. Try again in {wait} seconds."}, status_code=429,
+                                    headers={"Retry-After": str(wait)})
+        return await call_next(request)
+
+    # Added last, so it is the outermost layer: a 401 or 429 above still carries the CORS headers the browser needs to read it.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", _DEV_ORIGINS).split(",") if o.strip()],
@@ -185,9 +368,86 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         allow_headers=["*"],
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request, exc: RequestValidationError):
+        # FastAPI's default 422 echoes each bad input back, which would include pasted broker keys.
+        return JSONResponse({"detail": [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")}
+                                        for e in exc.errors()]}, status_code=422)
+
     @app.get("/health", summary="Is the server up, and in which mode")
     def health() -> Health:
-        return Health(status="ok", mock=mock, llm=llm.available() and not mock)
+        return Health(status="ok", mock=mock, llm=llm.available() and not mock, brokers=broker.configured())
+
+    def _name(name: str, *, allow_demo: bool = False) -> str:
+        name = name.strip()
+        if not _PORTFOLIO_NAME.fullmatch(name) or (name in _RESERVED and not (allow_demo and name == "demo")):
+            raise HTTPException(422, "Portfolio names are 3 to 40 letters, digits, - or _, and cannot be demo or default.")
+        return name
+
+    def _saved(name: str, rows: list[dict], priced: bool = False) -> PortfolioOut:
+        out = [Position.model_validate(r) for r in rows]
+        if priced and not mock:
+            for p in out:       # a ticker with no price just shows without one
+                try:
+                    p.last_price = round(float(prices.get_prices(p.ticker, "1mo", log=_NoLog())["Close"].dropna().iloc[-1]), 2)
+                except Exception:
+                    continue
+                p.market_value = round(p.shares * p.last_price, 2)
+                if p.cost_basis:
+                    p.gain_pct = round(p.last_price / p.cost_basis - 1, 4)
+            total = sum(p.market_value or 0 for p in out)
+            for p in out:
+                if p.market_value is not None and total:
+                    p.weight = round(p.market_value / total, 4)
+        return PortfolioOut(portfolio=name, positions=out)
+
+    @app.post("/portfolio", summary="Save a portfolio from CSV text",
+              responses={422: {"model": Error, "description": "A bad name, or a CSV that could not be read."}})
+    def save_portfolio(body: PortfolioUpload) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            return _saved(name, holdings.import_holdings_text(body.csv, name, log))
+        except ValueError as e:
+            raise HTTPException(422, redact(str(e)))
+
+    @app.get("/portfolio/{name}", summary="The positions saved under a portfolio name",
+             responses={404: {"model": Error, "description": "Nothing is saved under this name."}})
+    def read_portfolio(name: str) -> PortfolioOut:
+        rows = holdings.get_holdings(_name(name, allow_demo=True), log)
+        if not rows:
+            raise HTTPException(404, "No holdings are saved under this name.")
+        return _saved(name.strip(), rows, priced=True)
+
+    @app.post("/portfolio/sync", summary="Fill a portfolio from a connected broker (read-only)",
+              responses={422: {"model": Error, "description": "A bad name."},
+                         502: {"model": Error, "description": "The broker could not be reached or refused the keys."}})
+    def sync_portfolio(body: PortfolioSync) -> PortfolioOut:
+        name = _name(body.name)
+        try:
+            positions = broker.fetch_positions(
+                body.provider, body.key_id.get_secret_value() if body.key_id else None,
+                body.secret.get_secret_value() if body.secret else None)
+            if not positions:
+                raise broker.BrokerError("That account has no long positions to import.")
+            return _saved(name, holdings.import_holdings_text(
+                broker.to_csv(positions), name, log, label=body.provider, source=body.provider))
+        except broker.BrokerError as e:
+            raise HTTPException(502, str(e))
+
+    @app.post("/portfolio/{name}/restore", summary="Undo the last replace of a portfolio",
+              responses={404: {"model": Error, "description": "There is no earlier version to bring back."}})
+    def restore_portfolio(name: str) -> PortfolioOut:
+        name = _name(name)
+        try:
+            return _saved(name, holdings.restore_previous(name, log))
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+
+    @app.post("/clarify", summary="Should the user be asked for a time frame first?")
+    def clarify(body: ClarifyRequest) -> Clarify:
+        if needs_horizon(body.question):
+            return Clarify(needs_horizon=True, prompt=HORIZON_PROMPT, options=HORIZON_OPTIONS)
+        return Clarify(needs_horizon=False, prompt="", options=[])
 
     @app.post("/ask", summary="Ask the committee one question",
               responses={500: {"model": Error, "description": "The graph raised. Only the error type is returned; "
@@ -197,8 +457,11 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         if not question:
             raise HTTPException(422, "question is empty")
         try:
+            use_llm = False if mock else body.use_llm
+            if use_llm is not False and llm.available() and not llm_cap.take():
+                use_llm = False        # over the daily cap: still answered, by the keyword router and the plain draft
             r = lead_graph.run(question, horizon=body.horizon, portfolio=body.portfolio or None,
-                               graph=graph, log=log, use_llm=False if mock else body.use_llm)
+                               graph=graph, log=log, use_llm=use_llm)
         except Exception as e:
             logger.exception("committee run failed")
             # The exception text can hold request URLs, so only its type goes to the browser.
@@ -218,6 +481,44 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
             resolution=Resolution.model_validate(r["resolution"]),
             dropped=r["dropped"],
             trace=[TraceRow.model_validate(row) for row in r["log"]],
+            guardrails=GuardInfo.model_validate(r["guards"]),
+            disclaimer=DISCLAIMER,
         )
+
+    @app.get("/chart/{ticker}", summary="Daily closes and moving averages for the price chart",
+             responses={404: {"model": Error, "description": "No price data for this ticker."},
+                        409: {"model": Error, "description": "The server runs on mock data, which has no price history."}})
+    def chart(ticker: str, frame: Literal["daily", "weekly"] = "daily") -> ChartData:
+        if mock:
+            raise HTTPException(409, "Price charts need live data; this server runs on mock data.")
+        t = ticker.strip().upper()
+        if not _TICKER.fullmatch(t):
+            raise HTTPException(422, "That does not look like a ticker.")
+        period, bars, fast, slow, unit = CHART_FRAMES[frame]
+        try:
+            df = prices.get_prices(t, period, log=_NoLog())   # longer than what is shown, so the slow average is filled in
+        except prices.DataUnavailable:
+            raise HTTPException(404, f"No price data for {t}.")
+        close = (technical_agent.weekly(df)["Close"] if frame == "weekly" else df["Close"]).dropna()
+        keep = close.index[-bars:]
+
+        def cents(series) -> list[float | None]:
+            return [None if v != v else round(float(v), 2) for v in series.loc[keep]]   # v != v is NaN
+
+        return ChartData(ticker=t, frame=frame, dates=[d.strftime("%Y-%m-%d") for d in keep], close=cents(close),
+                         sma_50=cents(close.rolling(fast).mean()), sma_200=cents(close.rolling(slow).mean()),
+                         fast_label=f"{fast}-{unit}", slow_label=f"{slow}-{unit}", source="yfinance")
+
+    @app.get("/portfolio/{name}/briefings", summary="Past briefings for a portfolio, newest first")
+    def briefings(name: str) -> list[Briefing]:
+        out = []
+        for b in briefing_store.history((log or SqliteToolLog()).db_path, _name(name, allow_demo=True), limit=MAX_BRIEFINGS):
+            snap = b["snapshot"]
+            try:
+                out.append(Briefing(id=b["id"], created_at=b["created_at"], as_of=snap["as_of"],
+                                    portfolio_value=snap["portfolio_value"], text=briefer.render_portfolio(snap)))
+            except (KeyError, TypeError, ValueError):
+                continue   # a snapshot saved by an older version of the briefer
+        return out
 
     return app

@@ -20,7 +20,6 @@ and returning {"stance", "rule", "show_both_sides", "trace"}.
 from __future__ import annotations
 
 import operator
-import re
 from dataclasses import replace
 from typing import Annotated, Callable, TypedDict
 
@@ -31,39 +30,39 @@ import factcheck
 import llm_steps
 from common import llm
 from common.contract import Finding, Request
+from common.guards import audit, input_guard, output_guard, selfcheck
+from common.guards.limits import ToolBudgetExceeded, env_int
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
+import re
+
+import routing
+from routing import extract_tickers, keyword_router
 from specialists import SPECIALISTS
 
-_KEYWORDS = {
-    # "value at risk" is a risk question, and "rsi" must not match inside "diversified".
-    "value": (r"cheap|expensive|valu(?!e at risk)|worth|overpriced|underpriced|p/e|earnings multiple"
-              r"|revenue|net income|growth|margin|cash flow|profitab|capital spending|capex|dividend|market share"),
-    "technical": (r"trend|overextended|momentum|\brsi\b|moving average|overbought|oversold|chart"
-                  r"|52-week|golden cross|death cross|stock price|stock (?:do|did|perform)|\bdrop|\bfalling\b"),
-    "risk": r"risk|portfolio|trim|sell|diversif|volatil|drawdown|what if|how much (?:could|can|might) i lose",
-    "briefer": (r"what happened|brief|moved|news|this week|today"
-                r"|report earnings|reports earnings|earnings date|8-k|filings?\b|\bfiled\b|interest rates?|10-year|treasury"),
-}
-# "What has changed since I last looked?" and "what moved in my portfolio?" are answered by the briefer alone.
-# Without this the word "portfolio" would also send them to the risk specialist.
-_CHANGES = (r"what has changed|what have changed|what changed|changed since|since i last|since we last|last looked"
-            r"|what moved in my portfolio|what happened in my portfolio")
-_NOT_TICKERS = {"I", "A", "AI", "ETF", "RSI", "PE", "US", "SEC", "CEO", "IPO", "Q"}
-_COMPANY_TICKERS = {
-    "Apple": "AAPL", "Microsoft": "MSFT", "Amazon": "AMZN", "Google": "GOOGL",
-    "Nvidia": "NVDA", "Costco": "COST", "Coca-Cola": "KO", "PepsiCo": "PEP",
-    "Johnson & Johnson": "JNJ", "Crocs": "CROX", "Walmart": "WMT", "Exxon": "XOM",
-    "Tesla": "TSLA", "Netflix": "NFLX", "JPMorgan": "JPM", "TSMC": "TSM",
-    "Toyota": "7203.T", "Shake Shack": "SHAK",
-}
-_SECURITY_NAMES = re.compile(
-    r"(?<![\w.])(?:(?i:"
-    + "|".join(map(re.escape, _COMPANY_TICKERS))
-    + r")|[0-9]{4}\.T|[A-Z]{1,5})\b"
-)
-_ALIASES = {name.lower(): ticker for name, ticker in _COMPANY_TICKERS.items()}
+# known symbols that are also ordinary words: only count them when written in capitals
+_EVERYDAY_WORDS = frozenset({"cat", "coin", "hood", "spot", "shop", "deck", "low", "meta", "cost"})
+
+
+def mentioned_tickers(text: str) -> list[str]:
+    """Tickers a piece of prose actually names: written in capitals as its own token, or by a known company name.
+    routing.extract_tickers is built for questions and is looser on prose: it reads "I need a ticker to read a trend"
+    as the ticker TO. The output guard must not hold a harmless sentence on that."""
+    found = []
+    for t in extract_tickers(text):
+        names = [n for n, tk in routing._COMPANY_TICKERS.items() if tk == t]
+        lower = (t in routing._KNOWN_SYMBOLS and len(t) >= 3 and t not in routing._AMBIGUOUS
+                 and t.lower() not in _EVERYDAY_WORDS
+                 and re.search(rf"(?<![\w.]){re.escape(t.lower())}(?![\w])", text))      # "tsla" in lower case
+        if (re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", text) or lower
+                or any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.IGNORECASE) for n in names)):
+            found.append(t)
+    return found
+
+
+LOW_CONFIDENCE = 0.4      # below this for every specialist, the answer is flagged for a person to check
+SELFCHECK_FLOOR = 0.6     # GUARD_SELFCHECK only: below this the model's repeated answers disagree too much
 
 
 class State(TypedDict, total=False):
@@ -78,28 +77,7 @@ class State(TypedDict, total=False):
     draft_source: str
     answer: str
     dropped: list[str]
-
-
-def extract_tickers(question: str) -> list[str]:
-    seen = []
-    question = re.sub(r"\bp/e\b", "", question, flags=re.IGNORECASE)
-    for name in _SECURITY_NAMES.findall(question):
-        t = _ALIASES.get(name.lower(), name)
-        if t not in _NOT_TICKERS and t not in seen:
-            seen.append(t)
-    return seen
-
-
-def keyword_router(req: Request) -> list[str]:
-    q = req.question.lower()
-    if re.search(_CHANGES, q):
-        return ["briefer"]
-    if req.tickers and not req.portfolio and "performed" in q and "volatile" in q:
-        return ["technical"]
-    plan = [name for name, pat in _KEYWORDS.items() if re.search(pat, q)]
-    if not plan and req.tickers:
-        plan = ["value", "technical"]
-    return plan
+    guards: dict                                       # what the output guard did; see final_guard
 
 
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
@@ -134,7 +112,8 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
 
     def draft(state: State, config: RunnableConfig) -> dict:
         if not state["plan"]:
-            text = "I could not match this question to a specialist."
+            text = ("I could not match this question to a specialist. I can look at stocks, ETFs and portfolios: "
+                    "valuation, price trends, risk, and recent news and filings.")
             return {"draft": text, "draft_plain": text, "draft_source": "plain"}
         summaries, parts = [f.summary for f in state["checked"]], []
         res = state["resolution"]
@@ -169,6 +148,43 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
             return {"answer": answer, "dropped": dropped, "draft_source": "plain (llm draft failed the fact check)"}
         return {"answer": answer, "dropped": dropped}
 
+    def final_guard(state: State, config: RunnableConfig) -> dict:
+        """The output guard: no answer leaves the graph without passing it. See common/guards/output_guard.py."""
+        log, req = config["configurable"]["log"], state["request"]
+        rows = log.for_run(req.run_id)
+        ctx = output_guard.OutputContext(
+            question=req.question, findings=state.get("checked", []), resolution=state.get("resolution", {}),
+            rows=rows, tickers=req.tickers, ticker_fn=mentioned_tickers,
+            prompts=[llm_steps._PLAN_SYSTEM, llm_steps._DRAFT_SYSTEM])
+        plain = factcheck.check(state["draft_plain"], rows, req.run_id).clean_text
+        verdict = output_guard.guard_answer(state["answer"], plain, ctx)
+        reasons = []
+        for e in verdict.events:
+            audit.record(log.db_path, "output", e.action, e.rule, run_id=req.run_id, detail=e.sentence, question=req.question)
+        if verdict.status == "held":
+            reasons.append("answer held: nothing passed the output checks")
+        confs = [f.confidence for f in state.get("checked", [])]
+        if confs and max(confs) < LOW_CONFIDENCE:
+            reasons.append(f"low confidence: no specialist above {LOW_CONFIDENCE}")
+        score = None
+        samples = env_int("GUARD_SELFCHECK", 0)
+        if samples and config["configurable"].get("use_llm") and state.get("draft_source") == "llm" and state.get("checked"):
+            try:
+                drafts = [state["draft"]] + [llm_steps.word_answer(req.question, state["checked"], "") for _ in range(samples)]
+                score = round(selfcheck.consistency(drafts), 3)
+                if score < SELFCHECK_FLOOR:
+                    reasons.append(f"the model's answers disagree with each other (consistency {score})")
+            except llm.LLMError:
+                pass
+        for r in reasons:
+            audit.record(log.db_path, "output", "escalated", "needs_review", run_id=req.run_id, detail=r, question=req.question)
+        guards = {"status": verdict.status, "input_flags": [], "events": [e.as_dict() for e in verdict.events],
+                  "escalate": bool(reasons), "reasons": reasons, "consistency": score}
+        out = {"answer": verdict.answer, "guards": guards}
+        if verdict.used_plain:
+            out["draft_source"] = "plain (llm draft failed the output guard)"
+        return out
+
     g = StateGraph(State)
     g.add_node("route", route)
     for name in specialists:
@@ -178,13 +194,26 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
     g.add_node("resolve", resolve)
     g.add_node("draft", draft)
     g.add_node("fact_check", fact_check)
+    g.add_node("final_guard", final_guard)
     g.add_edge(START, "route")
     g.add_conditional_edges("route", fan_out, [*specialists, "check_findings"])
     g.add_edge("check_findings", "resolve")
     g.add_edge("resolve", "draft")
     g.add_edge("draft", "fact_check")
-    g.add_edge("fact_check", END)
+    g.add_edge("fact_check", "final_guard")
+    g.add_edge("final_guard", END)
     return g.compile()
+
+
+def _stopped(req: Request, answer: str, status: str, rule: str, flags: list[str], log_rows: list[dict] | None = None) -> dict:
+    """The result shape of a run that never reached (or was cut short in) the graph."""
+    reasons = [f"{status}: {rule}"]
+    return {"request": req, "answer": answer, "plan": [], "plan_source": "guard", "draft_source": "guard",
+            "checked": [], "findings": [], "dropped": [], "log": log_rows or [],
+            "resolution": {"stance": "neutral", "rule": None, "show_both_sides": False, "trace": f"{status} by a guard: {rule}",
+                           "lean": None, "votes": None},
+            "guards": {"status": status, "input_flags": flags, "events": [], "escalate": status == "held",
+                       "reasons": reasons if status == "held" else [], "consistency": None}}
 
 
 def run(question: str, *, horizon: str | None = None, portfolio: str | None = None,
@@ -192,15 +221,37 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
     """use_llm: None = use the LLM when OPENAI_API_KEY is set; False = never."""
     log = log or SqliteToolLog()
     use_llm = llm.available() if use_llm is None else use_llm
+
+    verdict = input_guard.check_question(question)     # before any model or tool sees the text
+    question = verdict.text
+    for flag in verdict.flags:
+        if flag.startswith("redacted:"):
+            audit.record(log.db_path, "input", "redacted", flag, question=question)
+    if verdict.action != "allow":
+        status = "blocked" if verdict.action == "block" else "declined"
+        for rule in verdict.rules:
+            audit.record(log.db_path, "input", status, rule, question=question)
+        req = Request(question=question, run_id=new_run(), tickers=[], portfolio=portfolio, horizon=horizon)
+        return _stopped(req, verdict.message, status, ", ".join(verdict.rules), verdict.flags)
+
     planned, tickers, plan_source = None, extract_tickers(question), "keyword"
     if use_llm:
         try:
             p = llm_steps.plan(question)
             planned, tickers, plan_source = p["agents"], p["tickers"] or tickers, "llm"
+            if not planned:
+                plan_source = "llm (no specialist matched)"
         except llm.LLMError as e:
             plan_source = f"keyword (llm failed: {e})"
     req = Request(question=question, run_id=new_run(), tickers=tickers,
                   portfolio=portfolio, horizon=horizon or infer_horizon(question))
-    out = (graph or build_graph()).invoke({"request": req, "findings": [], "planned": planned},
-                                          config={"configurable": {"log": log, "use_llm": use_llm}})
+    try:
+        out = (graph or build_graph()).invoke({"request": req, "findings": [], "planned": planned},
+                                              config={"configurable": {"log": log, "use_llm": use_llm}})
+    except ToolBudgetExceeded as e:
+        audit.record(log.db_path, "limit", "held", "tool_budget", run_id=req.run_id, detail=str(e), question=question)
+        return _stopped(req, "This question needed more data lookups than one run is allowed to make, so it was stopped "
+                             "without an answer. Try a smaller portfolio or a narrower question.",
+                        "held", "tool_budget", verdict.flags, log.for_run(req.run_id))
+    out["guards"]["input_flags"] = verdict.flags
     return {**out, "plan_source": plan_source, "log": log.for_run(req.run_id)}

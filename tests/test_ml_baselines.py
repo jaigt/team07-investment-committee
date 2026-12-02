@@ -90,7 +90,19 @@ def test_bootstrap_interval_is_reproducible():
 
 # --- models -----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["linear", "ridge", "lasso", "xgboost"])
+def _xgboost_usable() -> bool:
+    try:
+        mb.XGBoost().make()
+        return True
+    except mb.ModelUnavailable:
+        return False
+
+
+needs_xgboost = pytest.mark.skipif(not _xgboost_usable(), reason="xgboost cannot load here (macOS: brew install libomp)")
+
+
+@pytest.mark.parametrize("name", ["linear", "ridge", "lasso",
+                                  pytest.param("xgboost", marks=needs_xgboost)])
 def test_each_model_runs_and_predicts_zero_or_one(name):
     table = mb.build_table(prices(), horizon=5)
     train, test = table.iloc[:500], table.iloc[560:620]
@@ -98,6 +110,7 @@ def test_each_model_runs_and_predicts_zero_or_one(name):
     assert len(pred) == len(test) and set(np.unique(pred)) <= {0, 1}
 
 
+@needs_xgboost
 def test_a_model_beats_chance_when_the_data_has_momentum():
     close = prices(n=1800, seed=3, momentum=0.35, drift=0.0)
     rows = mb.walk_forward(close, horizon=1, buffer=21, models=["ridge", "xgboost"],
@@ -188,3 +201,17 @@ def test_walk_forward_scores_the_same_samples_the_seam_check_keeps(monkeypatch):
     table = mb.build_table(close, 5)
     expected = sum(int((te % 5 == 0).sum()) for _, te in mb.walk_forward_splits(len(table), 300, 63, 63))
     assert rows[0]["n"] == expected
+
+
+def test_an_xgboost_that_cannot_load_is_reported_as_skipped_not_a_crash(monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def broken(name, *a, **k):
+        if name == "xgboost":
+            raise OSError("Library not loaded: libomp.dylib")      # what a Mac without OpenMP raises
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", broken)
+    rows = mb.walk_forward(prices(), horizon=5, buffer=63, models=["linear", "xgboost"], train_min=300, test_len=60)
+    assert rows[0]["model"] == "linear" and "accuracy" in rows[0]
+    assert "skipped" in rows[1] and "libomp" in rows[1]["skipped"]

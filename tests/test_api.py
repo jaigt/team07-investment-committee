@@ -14,7 +14,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False}
+    assert client.get("/health").json() == {"status": "ok", "mock": True, "llm": False, "brokers": []}
 
 
 def test_ask_returns_the_answer_with_its_trace(client):
@@ -143,3 +143,92 @@ def test_a_failed_tool_call_and_llm_call_reach_the_browser_redacted(tmp_path, mo
     body = r.json()
     assert body["plan_source"] == "keyword (llm failed: APIConnectionError)"
     assert [row["error"] for row in body["trace"] if row["status"] == "error"] == ["HTTPError: 500 Server Error for url: [url]"]
+
+
+# --- price chart ------------------------------------------------------------
+
+def _closes(n=300):
+    import numpy as np
+    import pandas as pd
+    idx = pd.bdate_range("2024-01-01", periods=n)
+    return pd.DataFrame({"Close": np.linspace(100, 160, n)}, index=idx)
+
+
+@pytest.fixture
+def live_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRIEFER_DATA", "mock")
+    return TestClient(api.create_app(mock=False, log=SqliteToolLog(str(tmp_path / "t.db"))))
+
+
+def test_chart_is_refused_on_mock_data(client):
+    r = client.get("/chart/AAPL")
+    assert r.status_code == 409 and "mock" in r.json()["detail"]
+
+
+def test_chart_returns_a_year_of_closes_with_averages(live_client, monkeypatch):
+    calls = []
+
+    def fake(ticker, period, log):
+        calls.append((ticker, period, log.record("get_prices", {}, {})))
+        return _closes()
+    monkeypatch.setattr(api.prices, "get_prices", fake)
+    d = live_client.get("/chart/aapl").json()
+    assert d["ticker"] == "AAPL" and d["source"] == "yfinance"
+    assert len(d["dates"]) == len(d["close"]) == len(d["sma_50"]) == len(d["sma_200"]) == api.CHART_DAYS
+    assert calls == [("AAPL", "2y", {"id": 0})]          # the pull is not written to the tool log
+    assert d["close"][-1] == 160.0
+    assert d["sma_50"][-1] == pytest.approx(sum(_closes()["Close"].iloc[-50:]) / 50, abs=0.01)
+    assert d["sma_200"][0] is None and d["sma_200"][-1] is not None
+
+
+def test_chart_for_an_unknown_ticker_is_a_404(live_client, monkeypatch):
+    def none(*a, **k):
+        raise api.prices.DataUnavailable("no data")
+    monkeypatch.setattr(api.prices, "get_prices", none)
+    assert live_client.get("/chart/ZZZZ").status_code == 404
+
+
+def test_chart_rejects_text_that_is_not_a_ticker(live_client):
+    assert live_client.get("/chart/not a ticker!").status_code == 422
+
+
+@pytest.mark.parametrize("question,asks", [
+    ("Should I buy Apple?", True),                       # company names count too
+    ("Should I buy a house?", False),                    # no stock named
+    ("Should I buy AAPL?", True),
+    ("Is NVDA worth buying right now?", True),
+    ("Should I hold AAPL for 10 years?", False),         # already says how long
+    ("Should I buy AAPL as a long-term investment?", False),
+    ("Is AAPL cheap, and how is the trend?", False),     # not a buy or sell decision
+    ("How risky is my portfolio?", False),
+])
+def test_clarify_asks_for_a_time_frame_only_on_a_buy_sell_hold_question_without_one(client, question, asks):
+    body = client.post("/clarify", json={"question": question}).json()
+    assert body["needs_horizon"] is asks
+    assert [o["value"] for o in body["options"]] == (["short", "medium", "long"] if asks else [])
+
+
+def test_weekly_chart_uses_week_ending_bars_and_week_averages(live_client, monkeypatch):
+    import pandas as pd
+    def fake_prices(ticker, period, log=None):
+        assert period == "5y"
+        idx = pd.bdate_range("2021-01-04", periods=1300)
+        return pd.DataFrame({"Close": [100.0 + i * 0.1 for i in range(1300)]}, index=idx)
+    monkeypatch.setattr(api.prices, "get_prices", fake_prices)
+    d = live_client.get("/chart/AAPL", params={"frame": "weekly"}).json()
+    assert (d["frame"], d["fast_label"], d["slow_label"]) == ("weekly", "10-week", "40-week")
+    assert len(d["dates"]) == len(d["close"]) == 260
+    assert all(pd.Timestamp(day).day_of_week == 4 for day in d["dates"])   # every bar is a week ending Friday
+    assert d["sma_200"][-1] == pytest.approx(sum(d["close"][-40:]) / 40, abs=0.02)
+    assert live_client.get("/chart/AAPL", params={"frame": "monthly"}).status_code == 422
+
+
+# --- briefing history ---------------------------------------------------------
+
+def test_briefings_are_listed_newest_first(client):
+    assert client.get("/portfolio/demo/briefings").json() == []
+    for _ in range(2):
+        client.post("/ask", json={"question": "What happened in my holdings this week?", "portfolio": "demo"})
+    found = client.get("/portfolio/demo/briefings").json()
+    assert len(found) == 2 and found[0]["id"] > found[1]["id"]
+    assert found[0]["text"].startswith(f"Your portfolio is worth ${found[0]['portfolio_value']:,.2f}.")
