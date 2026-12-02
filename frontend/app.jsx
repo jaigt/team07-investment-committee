@@ -4,53 +4,57 @@ const { useState, useEffect, useRef } = React;
 
 const API = (new URLSearchParams(location.search).get("api") || "http://localhost:8000").replace(/\/$/, "");
 
-const AGENT_NAMES = {
-  value: "Value analyst", technical: "Technical analyst", risk: "Risk manager", briefer: "Market briefer",
+const AGENTS = {
+  value: { name: "Value analyst", initial: "V", role: "Is it cheap?" },
+  technical: { name: "Technical analyst", initial: "T", role: "Which way is the trend?" },
+  risk: { name: "Risk manager", initial: "R", role: "How risky is it?" },
+  briefer: { name: "Market briefer", initial: "B", role: "What happened?" },
 };
+const agent = (a) => AGENTS[a] || { name: a, initial: (a || "?")[0].toUpperCase(), role: "" };
+
 const RULES = {
   1: "Rule 1: a risk limit was breached, so risk wins.",
   3: "Rule 3: the horizon sets the weights.",
   4: "Rule 4: the views are still split, so both sides are shown.",
 };
 const EXAMPLES = [
-  { q: "Is AAPL cheap, and how is the trend?", horizon: "long" },
-  { q: "Is NVDA overextended?" },
-  { q: "How risky is my portfolio, and what if I trim tech?", portfolio: "demo" },
-  { q: "What happened in my holdings this week?", portfolio: "demo" },
+  { q: "Is AAPL cheap, and how is the trend?", horizon: "long", hint: "Value and technical, long horizon" },
+  { q: "Is NVDA overextended?", hint: "Technical analyst" },
+  { q: "How risky is my portfolio, and what if I trim tech?", portfolio: "demo", hint: "Risk manager, demo portfolio" },
+  { q: "What happened in my holdings this week?", portfolio: "demo", hint: "Market briefer, demo portfolio" },
 ];
 
-function StancePill({ stance }) {
-  const cls = stance === "bullish" || stance === "bearish" ? stance : "";
-  return <span className={"pill " + cls}><span className="dot" />{stance}</span>;
+function Avatar({ a, large }) {
+  return <span className={"avatar" + (large ? " lg" : "")} style={{ "--c": `var(--c-${a})` }}>{agent(a).initial}</span>;
 }
 
-function Confidence({ value }) {
-  return (
-    <div>
-      <div className="bar" role="img" aria-label={`Confidence ${Math.round(value * 100)} percent`}>
-        <span style={{ width: `${Math.round(value * 100)}%` }} />
-      </div>
-      <div className="conf">Confidence {Math.round(value * 100)}%</div>
-    </div>
-  );
+function StancePill({ stance, big }) {
+  const cls = stance === "bullish" || stance === "bearish" ? stance : "";
+  return <span className={"pill " + cls + (big ? " big" : "")}><span className="dot" />{stance}</span>;
 }
 
 function FindingCard({ f, onEvidence }) {
+  const pct = Math.round(f.confidence * 100);
   return (
-    <div className="finding">
+    <div className="finding" style={{ "--c": `var(--c-${f.agent})` }}>
       <div className="head">
-        <span className="name">{AGENT_NAMES[f.agent] || f.agent}</span>
+        <Avatar a={f.agent} />
+        <span className="name">{agent(f.agent).name}</span>
         <StancePill stance={f.stance} />
       </div>
-      <Confidence value={f.confidence} />
+      <div className="conf" role="img" aria-label={`Confidence ${pct} percent`}>
+        <span className="num">{pct}%</span>
+        <div className="bar"><span style={{ width: `${pct}%` }} /></div>
+        <small>confidence</small>
+      </div>
       <p>{f.summary}</p>
-      {f.would_change && <p className="change"><b>Would change:</b> {f.would_change}</p>}
+      {f.would_change && <div className="change"><b>Would change:</b> {f.would_change}</div>}
       {f.risk_flags.length > 0 && (
         <div className="flags">{f.risk_flags.map((r) => <span key={r} className="pill bearish">{r}</span>)}</div>
       )}
       {f.evidence.length > 0 && (
         <div className="ev">
-          Evidence:
+          Evidence
           {f.evidence.map((id) => <button type="button" key={id} onClick={() => onEvidence(id)}>#{id}</button>)}
         </div>
       )}
@@ -60,20 +64,29 @@ function FindingCard({ f, onEvidence }) {
 
 function Verdict({ r }) {
   const res = r.resolution;
+  const v = res.votes;
+  const total = v ? v.bullish + v.bearish : 0;
   return (
     <div className="card">
-      <h2>Committee view</h2>
+      <h2>Committee verdict</h2>
       <div className="verdict">
-        <StancePill stance={res.stance} />
-        <p>
-          {res.trace}
-          <br />
-          <span className="rule">
-            {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
-            {res.show_both_sides && res.lean && res.votes &&
-              ` Weighted vote leans ${res.lean} (bullish ${res.votes.bullish}, bearish ${res.votes.bearish}).`}
-          </span>
-        </p>
+        <div className="vrow">
+          <StancePill stance={res.stance} big />
+          <p className="vtrace">{res.trace}</p>
+        </div>
+        <div className="rule">
+          {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
+          {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
+        </div>
+        {v && total > 0 && (
+          <div className="votes">
+            <div className="votebar" role="img" aria-label={`Weighted vote: bullish ${v.bullish}, bearish ${v.bearish}`}>
+              <div className="b" style={{ width: `${(v.bullish / total) * 100}%` }} />
+              <div className="r" style={{ width: `${(v.bearish / total) * 100}%` }} />
+            </div>
+            <div className="votelabels"><span>Bullish {v.bullish}</span><span>Bearish {v.bearish}</span></div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -87,7 +100,7 @@ function TraceTable({ rows, highlight, open, setOpen }) {
   }, [highlight, open]);
   return (
     <details className="trace" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Tool trace ({rows.length} rows)</summary>
+      <summary>Tool trace <span className="count">{rows.length} {rows.length === 1 ? "row" : "rows"}: every number comes from here</span></summary>
       <div className="table-wrap">
         <table>
           <thead>
@@ -134,19 +147,21 @@ function Turn({ turn }) {
   return (
     <div className="turn">
       <div className="q">{turn.question}{asked && <small>{asked}</small>}</div>
-      {turn.status === "loading" && <div className="card loading">The committee is working on it…</div>}
+      {turn.status === "loading" && (
+        <div className="card loading"><span className="spinner" />The committee is working on it…</div>
+      )}
       {turn.status === "error" && <div className="card error" role="alert">{turn.error}</div>}
       {turn.status === "done" && (
         <>
-          <div className="card">
+          <div className="card answer-card">
             <h2>Answer</h2>
             <div className="answer">{r.answer}</div>
             <div className="meta">
-              Asked:
               {r.plan.length === 0 && <span className="pill warn">no specialist matched</span>}
-              {r.plan.map((a) => <span key={a} className="pill">{AGENT_NAMES[a] || a}</span>)}
-              <span>· routed by {r.plan_source}, written by {r.draft_source}</span>
-              {r.horizon && <span>· horizon {r.horizon}</span>}
+              {r.plan.map((a) => (
+                <span key={a} className="who"><Avatar a={a} />{agent(a).name}</span>
+              ))}
+              <span>routed by {r.plan_source} · written by {r.draft_source}{r.horizon && ` · ${r.horizon} horizon`}</span>
             </div>
           </div>
           {r.findings.length > 0 && <Verdict r={r} />}
@@ -224,19 +239,30 @@ function App() {
   return (
     <div className="app">
       <header className="top">
-        <div>
-          <h1>AI Investment Committee</h1>
-          <p>Ask about any stock, ETF or portfolio. Every number is traced to the tool log.</p>
+        <div className="brand">
+          <div className="logo" aria-hidden="true">IC</div>
+          <div>
+            <h1>AI Investment Committee</h1>
+            <p>Every number is traced to the tool log.</p>
+          </div>
         </div>
         <span className={"pill " + mode[1]} title={API}><span className="dot" />{mode[0]}</span>
       </header>
 
       {turns.length === 0 && (
-        <div className="empty">
-          <div>Try a question:</div>
-          <div className="chips">
+        <div className="hero">
+          <div className="team">
+            {Object.keys(AGENTS).map((a) => (
+              <div className="member" key={a}><Avatar a={a} large />{AGENTS[a].name}</div>
+            ))}
+          </div>
+          <h2>Ask the committee</h2>
+          <p>Four specialists look at any stock, ETF or portfolio. When they disagree, a fixed set of rules decides what you hear.</p>
+          <div className="examples">
             {EXAMPLES.map((e) => (
-              <button type="button" key={e.q} className="chip" onClick={() => send(e.q, e)}>{e.q}</button>
+              <button type="button" key={e.q} className="example" onClick={() => send(e.q, e)}>
+                {e.q}<small>{e.hint}</small>
+              </button>
             ))}
           </div>
         </div>
@@ -247,13 +273,13 @@ function App() {
 
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <div className="composer-inner">
-          <div className="row">
+          <div className="inputbar">
             <textarea
               value={text} rows={1} placeholder="Ask the committee…" aria-label="Question"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             />
-            <button className="send" type="submit" disabled={busy || !text.trim()}>{busy ? "Asking…" : "Ask"}</button>
+            <button className="send" type="submit" disabled={busy || !text.trim()} aria-label="Ask">↑</button>
           </div>
           <div className="opts">
             <label>Horizon
