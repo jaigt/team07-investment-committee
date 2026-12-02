@@ -7,12 +7,13 @@ logged as fractions (0.052 = 5.2%), following the log's units rule.
     technical(Request, log) -> Finding          # the specialist the lead analyst calls
     technical_snapshot(prices, ticker) -> dict  # pure computation, no I/O
 
-Signals (numbers first; chart patterns are a small extra)
+Signals (numbers first; chart patterns are described but do not move the stance)
   momentum   : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
-  reversion  : contrarian read of the 5-day and 1-month returns and RSI-14
+  reversion  : contrarian read of the 5-day and 1-month returns and RSI-14 (computed and logged, weight 0)
   risk       : realised volatility, deepest drop from a peak in the past year, volume against its norm
-The user's horizon sets the blend: short leans on reversion, long on momentum.
-HORIZON_WEIGHTS is a plain table so a fitted regression can replace it later.
+The stance comes from momentum alone. The contrarian read is still computed and logged but has weight 0, because it
+showed no relation to later returns in testing. HORIZON_WEIGHTS is a plain table, so a fitted weighting can replace it
+later; the horizon currently sets only the chart frame that patterns are read on.
 """
 from __future__ import annotations
 
@@ -24,8 +25,10 @@ import pandas as pd
 from common.contract import Finding, Request
 from patterns import detect_patterns, pattern_score
 
-# (momentum weight, reversion weight)
-HORIZON_WEIGHTS = {"short": (0.3, 0.7), "medium": (0.5, 0.5), "long": (0.9, 0.1)}
+# (momentum weight, reversion weight). The contrarian read is switched off: in testing (evaluation/signal_components.py)
+# the 1-month return and RSI showed no relation to what a stock did next, so they are reported as numbers but do not
+# drive the stance. The horizon still sets the chart frame the patterns are read on.
+HORIZON_WEIGHTS = {"short": (1.0, 0.0), "medium": (1.0, 0.0), "long": (1.0, 0.0)}
 DEFAULT_HORIZON = "medium"
 # Which chart each horizon reads: (bars, weekly?, swing size, plain description). Short and medium use daily bars,
 # long uses weekly bars, so a long-term holder sees the big swings and not the noise.
@@ -34,7 +37,7 @@ FRAMES = {"short": (130, False, 0.03, "daily chart for the past six months"),
           "long": (260, True, 0.10, "weekly chart for the past five years")}
 HISTORY_PERIOD = "5y"   # enough daily history to build every frame from one download
 STANCE_BAND = 0.15      # |score| below this is neutral
-PATTERN_WEIGHT = 0.15   # small share of the score for confirmed chart patterns: the numbers lead, patterns only nudge
+PATTERN_WEIGHT = 0.0    # patterns are described (levels, breakouts) but do not move the stance: only breakouts showed any edge
 TREND_CLEAR = 0.3       # a momentum score this far from zero is a clear trend that a short-term bounce cannot overturn
 MIN_DAYS = 60           # fewer closes than this and we decline to give a view
 
@@ -182,7 +185,7 @@ def decide(snap: dict, horizon: str | None, pattern: float = 0.0) -> dict:
     score = round(indicators if pattern == 0 else (1 - PATTERN_WEIGHT) * indicators + PATTERN_WEIGHT * pattern, 4)
     stance = "bullish" if score > STANCE_BAND else "bearish" if score < -STANCE_BAND else "neutral"
     confidence = 0.35 + 0.6 * abs(score)
-    if pattern and abs(indicators) > STANCE_BAND:      # pattern and indicators either agree or clash
+    if PATTERN_WEIGHT and pattern and abs(indicators) > STANCE_BAND:      # pattern and indicators either agree or clash
         confidence += 0.1 if _sign(pattern) == _sign(indicators) else -0.1
     return {"horizon": h, "momentum_score": mom, "reversion_score": rev, "pattern_score": pattern,
             "score": score, "stance": stance, "confidence": round(max(0.1, min(0.95, confidence)), 2)}
