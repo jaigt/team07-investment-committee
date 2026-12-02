@@ -503,7 +503,8 @@ function PortfolioPanel({ brokers, onSaved, onClose }) {
     setBusy(true); setError("");
     try {
       const out = await postJson(path, body);
-      onSaved({ id: out.portfolio, label: label.trim() || name, n: out.positions.length });
+      onSaved({ id: out.portfolio, label: label.trim() || name, n: out.positions.length },
+              body.key_id ? { key_id: body.key_id, secret: body.secret } : null);
     } catch (e) { setError(e.message); } finally { setBusy(false); setKeyId(""); setSecret(""); }   // pasted keys never linger
   }
   const readFile = (f) => { if (f) f.text().then((t) => { setText(t); if (!label) setLabel(f.name.replace(/\.csv$/i, "")); }); };
@@ -572,6 +573,8 @@ function App() {
   const [health, setHealth] = useState(null);
   const [mine, setMine] = useState(loadMine);
   const [adding, setAdding] = useState(false);
+  const keys = useRef({});                 // portfolio id -> the user's paper keys. In memory only: gone on reload, never saved
+  const [sync, setSync] = useState(null);  // { id, at, ok, text } for the selected portfolio
   const bottom = useRef(null);
   const busy = turns.some((t) => t.status === "loading");
 
@@ -580,10 +583,30 @@ function App() {
   }, []);
   useEffect(() => { bottom.current && bottom.current.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
-  function saved(p) {
+  function saved(p, k) {
+    if (k) keys.current[p.id] = k;
     const list = [...mine.filter((m) => m.id !== p.id), p];
     setMine(list); rememberMine(list); setPortfolio(p.id); setAdding(false);
+    if (k) setSync({ id: p.id, at: new Date(), ok: true, text: `${p.n} positions` });
   }
+
+  // Re-read the positions from Alpaca with the keys held in memory. Returns when the saved portfolio is up to date.
+  async function refresh(id) {
+    const k = keys.current[id];
+    if (!k) return;
+    try {
+      const out = await postJson("/portfolio/sync", { name: id, provider: "alpaca", ...k });
+      setMine((list) => { const next = list.map((m) => (m.id === id ? { ...m, n: out.positions.length } : m)); rememberMine(next); return next; });
+      setSync({ id, at: new Date(), ok: true, text: `${out.positions.length} positions` });
+    } catch (e) {
+      setSync({ id, at: new Date(), ok: false, text: e.message });
+    }
+  }
+  useEffect(() => {
+    if (!portfolio || !keys.current[portfolio]) return undefined;
+    const t = setInterval(() => refresh(portfolio), 60000);
+    return () => clearInterval(t);
+  }, [portfolio]);
 
   async function run(id, question, h, p) {
     setTurns((t) => t.map((x) => (x.id === id ? { ...x, horizon: h, status: "loading", options: undefined } : x)));
@@ -605,6 +628,7 @@ function App() {
     const id = Date.now();
     setTurns((t) => [...t, { id, question, horizon: h, portfolio: p, status: "loading" }]);
     setText("");
+    if (p && keys.current[p]) await refresh(p);    // answer from the account as it is now
     if (!h) {
       try {
         const res = await fetch(`${API}/clarify`, {
@@ -688,6 +712,14 @@ function App() {
                 <option value="__add">+ Add my portfolio…</option>
               </select>
             </label>
+            {portfolio && keys.current[portfolio] && (
+              <span className={"syncnote" + (sync && sync.id === portfolio && !sync.ok ? " bad" : "")} role="status">
+                {sync && sync.id === portfolio
+                  ? (sync.ok ? `Alpaca synced ${sync.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${sync.text}` : `Sync failed: ${sync.text}`)
+                  : "Alpaca connected"}
+                {" "}<button type="button" className="link" onClick={() => refresh(portfolio)}>Refresh now</button>
+              </span>
+            )}
           </div>
         </div>
       </form>

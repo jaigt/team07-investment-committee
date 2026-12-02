@@ -10,7 +10,7 @@ internet access. If Node is installed later, this can move to Vite without chang
 
 ## Your portfolio
 
-The Portfolio menu has `+ Add my portfolio…`: upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). See the Portfolios section of `docs/api.md` for what is stored and who can read it.
+The Portfolio menu has `+ Add my portfolio…`: upload or paste a CSV, or paste your own Alpaca paper-trading keys to read positions from your account (the server uses them once and does not store them). While the page stays open it re-reads your positions every minute and just before each question; the keys are held in browser memory only and are gone when you reload, so you paste them again after a reload. See the Portfolios section of `docs/api.md` for what is stored and who can read it.
 
 ## Run it (two terminals, from the repo root)
 

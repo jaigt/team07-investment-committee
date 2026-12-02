@@ -304,3 +304,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .modal .primary { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 10px 18px; font: inherit; font-weight: 700; cursor: pointer; }
 .modal .primary:disabled, .modal .choice:disabled { opacity: .4; cursor: default; }
+
+.syncnote { color: var(--muted); }
+.syncnote.bad { color: var(--bear); }
+.syncnote .link { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
