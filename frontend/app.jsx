@@ -92,6 +92,147 @@ function Verdict({ r }) {
   );
 }
 
+const LEVEL_NAMES = {
+  double_top: "Double-top neckline", double_bottom: "Double-bottom neckline",
+  resistance_breakout: "Broken resistance", support_breakdown: "Broken support",
+};
+
+// Support, resistance and confirmed-pattern levels, read from the technical analyst's logged row.
+function chartLevels(r) {
+  const row = r.trace.find((t) => t.tool === "technical_snapshot" && t.status === "ok" && t.output);
+  if (!row) return [];
+  const o = row.output;
+  const out = [];
+  if (o.nearest_support) out.push({ price: o.nearest_support.price, label: "Support", kind: "sup" });
+  if (o.nearest_resistance) out.push({ price: o.nearest_resistance.price, label: "Resistance", kind: "res" });
+  (o.patterns || []).filter((p) => p.status === "confirmed").forEach((p) => out.push({
+    price: p.level, label: LEVEL_NAMES[p.pattern] || p.pattern, kind: p.direction === "bullish" ? "sup" : "res",
+  }));
+  return out.filter((l, i) => out.findIndex((m) => m.price === l.price) === i);
+}
+
+const money = (v) => (v == null ? "–" : `$${v.toFixed(2)}`);
+
+function PriceChart({ data, levels, title }) {
+  const [hover, setHover] = useState(null);
+  const W = 800, H = 300, L = 6, R = 62, T = 14, B = 26;
+  const n = data.close.length;
+  const all = [...data.close, ...data.sma_50, ...data.sma_200].filter((v) => v != null);
+  let lo = Math.min(...all), hi = Math.max(...all);
+  const shown = levels.filter((l) => l.price >= lo * 0.85 && l.price <= hi * 1.15);
+  shown.forEach((l) => { lo = Math.min(lo, l.price); hi = Math.max(hi, l.price); });
+  const pad = (hi - lo) * 0.07 || 1;
+  lo -= pad; hi += pad;
+  const x = (i) => L + (i / Math.max(1, n - 1)) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const path = (s) => {
+    let d = "", pen = false;
+    s.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)} `;
+      pen = true;
+    });
+    return d;
+  };
+  const closePath = path(data.close);
+  const area = `${closePath}L${x(n - 1).toFixed(1)},${H - B} L${x(0).toFixed(1)},${H - B} Z`;
+  const ticks = [0, 1, 2, 3, 4].map((k) => lo + ((hi - lo) * k) / 4);
+  const months = [];
+  let lastX = -1e9;
+  data.dates.forEach((d, i) => {
+    if (i > 0 && d.slice(0, 7) === data.dates[i - 1].slice(0, 7)) return;
+    if (x(i) - lastX < 70) return;
+    months.push([i, new Date(`${d}T00:00:00`).toLocaleString("en", { month: "short" })]);
+    lastX = x(i);
+  });
+  const i = hover ?? n - 1;
+  const move = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const fx = ((e.clientX - rect.left) / rect.width) * W;
+    setHover(Math.max(0, Math.min(n - 1, Math.round(((fx - L) / (W - L - R)) * (n - 1)))));
+  };
+  const color = (k) => (k === "sup" ? "var(--bull)" : "var(--bear)");
+  return (
+    <>
+      <div className="chart-head">
+        <h2>{title}</h2>
+        <div className="readout">
+          {data.dates[i]} · Close <b>{money(data.close[i])}</b> · 50-day {money(data.sma_50[i])} · 200-day {money(data.sma_200[i])}
+        </div>
+      </div>
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} onMouseMove={move} onMouseLeave={() => setHover(null)}
+           role="img" aria-label={`${data.ticker} daily closes for the last year with 50- and 200-day averages`}>
+        <defs>
+          <linearGradient id="closeFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--line-close)" stopOpacity=".22" />
+            <stop offset="100%" stopColor="var(--line-close)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {ticks.map((t, k) => (
+          <g key={k}>
+            <line className="grid" x1={L} x2={W - R} y1={y(t)} y2={y(t)} />
+            <text className="axis" x={W - R + 8} y={y(t) + 4}>{t.toFixed(0)}</text>
+          </g>
+        ))}
+        {months.map(([mi, label]) => <text key={mi} className="axis" x={x(mi)} y={H - 6}>{label}</text>)}
+        <path className="area" d={area} />
+        <path className="ln s200" d={path(data.sma_200)} />
+        <path className="ln s50" d={path(data.sma_50)} />
+        <path className="ln close" d={closePath} />
+        {shown.map((l) => (
+          <g key={l.label + l.price}>
+            <line className="lvl" x1={L} x2={W - R} y1={y(l.price)} y2={y(l.price)} stroke={color(l.kind)} />
+            <text className="lvl-label" x={L + 4} y={y(l.price) - 5} fill={color(l.kind)}>{l.label} {money(l.price)}</text>
+          </g>
+        ))}
+        {data.close[i] != null && (
+          <g>
+            <line className="cursor" x1={x(i)} x2={x(i)} y1={T} y2={H - B} />
+            <circle className="dotc" cx={x(i)} cy={y(data.close[i])} r="4.5" />
+          </g>
+        )}
+      </svg>
+      <div className="legend">
+        <span><i style={{ background: "var(--line-close)" }} />Close</span>
+        <span><i style={{ background: "var(--line-50)" }} />50-day average</span>
+        <span><i style={{ background: "var(--line-200)" }} />200-day average</span>
+        {shown.some((l) => l.kind === "sup") && <span><i className="dash" style={{ color: "var(--bull)" }} />Support</span>}
+        {shown.some((l) => l.kind === "res") && <span><i className="dash" style={{ color: "var(--bear)" }} />Resistance</span>}
+      </div>
+    </>
+  );
+}
+
+function ChartCard({ ticker, levels }) {
+  const [state, setState] = useState({ status: "loading" });
+  useEffect(() => {
+    let live = true;
+    fetch(`${API}/chart/${encodeURIComponent(ticker)}`)
+      .then(async (res) => {
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof j.detail === "string" ? j.detail : `status ${res.status}`);
+        return j;
+      })
+      .then((data) => live && setState({ status: "done", data }))
+      .catch((e) => live && setState({ status: "error", error: e.message || "could not load prices" }));
+    return () => { live = false; };
+  }, [ticker]);
+  return (
+    <div className="card">
+      {state.status === "loading" && <div className="chart-empty"><span className="spinner" /> Loading {ticker} prices…</div>}
+      {state.status === "error" && <div className="chart-empty">No price chart for {ticker}: {state.error}</div>}
+      {state.status === "done" && (
+        <>
+          <PriceChart data={state.data} levels={levels} title={`${ticker} · last 12 months`} />
+          <div className="chart-note">
+            Prices from {state.data.source}, shown for context. The numbers the committee relies on are the ones in the tool trace.
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function TraceTable({ rows, highlight, open, setOpen }) {
   const [expanded, setExpanded] = useState(null);
   const hlRef = useRef(null);
@@ -165,6 +306,9 @@ function Turn({ turn }) {
             </div>
           </div>
           {r.findings.length > 0 && <Verdict r={r} />}
+          {r.plan.includes("technical") && r.tickers.length > 0 && (
+            <ChartCard ticker={r.tickers[0]} levels={chartLevels(r)} />
+          )}
           {r.findings.length > 0 && (
             <div className="findings">
               {r.findings.map((f) => <FindingCard key={f.agent} f={f} onEvidence={showEvidence} />)}

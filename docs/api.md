@@ -25,6 +25,7 @@ Mock or live is fixed when the server starts. A request cannot switch it, becaus
 |---|---|
 | `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, and the run's tool-log rows. |
 | `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
+| `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
 | `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
 | `GET /openapi.json` | The same schema as JSON. |
 
