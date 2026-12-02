@@ -1,18 +1,18 @@
 # Chart-pattern hit rates (20-day horizon)
 
-Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, CROX, AMD, NFLX, DIS, BA, CAT, SPY. Prices: Yahoo Finance via datalayer.get_prices, 2016-12-02 to 2026-12-01, fetched 2026-12-02. Test day every 5 trading days; detector sees two years up to that day only. Base rate: share of all 20-day windows on the same test days that went up (58.7%) or down (41.3%).
+Tickers: AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM, XOM, JNJ, PG, KO, WMT, CROX, AMD, NFLX, DIS, BA, CAT, SPY. Prices: Yahoo Finance via datalayer.get_prices, 2016-12-02 to 2026-12-01, fetched 2026-12-02. Test day every 5 day(s); detector sees two years up to that point only. Base rate: share of all 20-day windows on the same test points that went up (58.7%) or down (41.3%).
 
-| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean 20d return | Beats base? |
+| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean fwd return | Beats base? |
 |---|---|---:|---:|---|---:|---:|---:|---|
-| ascending_triangle | bullish | 29 | 62.1% | 44.0% to 77.3% | 58.7% | +3.4% | +3.36% | no |
-| descending_triangle | bearish | 16 | 56.2% | 33.2% to 76.9% | 41.3% | +14.9% | +0.72% | no |
-| double_bottom | bullish | 167 | 54.5% | 46.9% to 61.9% | 58.7% | -4.2% | +1.44% | no |
-| double_top | bearish | 162 | 38.9% | 31.7% to 46.6% | 41.3% | -2.4% | +3.14% | no |
-| head_and_shoulders | bearish | 48 | 56.2% | 42.3% to 69.3% | 41.3% | +14.9% | -1.08% | yes |
-| inverse_head_and_shoulders | bullish | 46 | 60.9% | 46.5% to 73.6% | 58.7% | +2.2% | +2.08% | no |
+| ascending_triangle | bullish | 15 | 60.0% | 35.7% to 80.2% | 58.7% | +1.3% | +0.70% | no |
+| descending_triangle | bearish | 12 | 66.7% | 39.1% to 86.2% | 41.3% | +25.3% | -0.34% | no |
+| double_bottom | bullish | 89 | 51.7% | 41.5% to 61.8% | 58.7% | -7.0% | +0.34% | no |
+| double_top | bearish | 62 | 38.7% | 27.6% to 51.2% | 41.3% | -2.6% | +3.21% | no |
+| head_and_shoulders | bearish | 38 | 57.9% | 42.2% to 72.1% | 41.3% | +16.6% | -2.31% | yes |
+| inverse_head_and_shoulders | bullish | 38 | 63.2% | 47.3% to 76.6% | 58.7% | +4.5% | +2.53% | no |
 | resistance_breakout | bullish | 478 | 64.0% | 59.6% to 68.2% | 58.7% | +5.4% | +3.39% | yes |
 | support_breakdown | bearish | 346 | 43.1% | 38.0% to 48.3% | 41.3% | +1.7% | +3.03% | no |
-| symmetrical_triangle | bullish | 57 | 52.6% | 39.9% to 65.0% | 58.7% | -6.0% | +1.84% | no |
-| symmetrical_triangle | bearish | 67 | 55.2% | 43.4% to 66.5% | 41.3% | +13.9% | -1.44% | yes |
+| symmetrical_triangle | bullish | 45 | 48.9% | 35.0% to 63.0% | 58.7% | -9.8% | +1.24% | no |
+| symmetrical_triangle | bearish | 49 | 59.2% | 45.2% to 71.8% | 41.3% | +17.9% | -1.99% | yes |
 
 "Beats base" means the whole 95% interval sits above the base rate. Events overlap in time, so the intervals are optimistic; treat a "no" as no reliable edge, not as proof of none.

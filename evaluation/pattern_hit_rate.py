@@ -14,6 +14,7 @@ Caveats for the report: events on the same ticker and dates overlap, so they are
 intervals are optimistic; the default universe is today's large caps, which carries survivorship bias.
 
     python -m evaluation.pattern_hit_rate                          # default universe, 10 years of Yahoo prices
+    python -m evaluation.pattern_hit_rate --weekly                 # the weekly chart the analyst reads for a long horizon
     python -m evaluation.pattern_hit_rate --tickers AAPL MSFT      # a smaller universe
     python -m evaluation.pattern_hit_rate --csv frozen/AAPL.csv    # saved closes (Date,Close[,Volume]) instead
 """
@@ -32,6 +33,7 @@ sys.path.insert(0, str(ROOT / "agents" / "technical"))
 sys.path.insert(0, str(ROOT))
 
 import patterns as pt  # noqa: E402
+import technical as tech  # noqa: E402
 
 UNIVERSE = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "XOM", "JNJ",
             "PG", "KO", "WMT", "CROX", "AMD", "NFLX", "DIS", "BA", "CAT", "SPY"]
@@ -39,18 +41,26 @@ WINDOW = 504      # about two years of trading days, as in the live analyst
 WARMUP = 260      # a year of history before the first test day
 HORIZON = 20
 STEP = 5
+# The weekly chart, as the analyst reads it for a long horizon: bars, warm-up bars, swing size, horizon, step.
+WEEKLY = {"window": 260, "warmup": 52, "threshold": 0.10, "horizon": 13, "step": 1}
 
 
-def scan(prices: pd.DataFrame, ticker: str, horizon: int = HORIZON, step: int = STEP) -> tuple[list[dict], list[int]]:
-    """(pattern events, base-rate outcomes) for one ticker. Base outcomes: +1 up, -1 down, 0 flat, per test day."""
+def scan(prices: pd.DataFrame, ticker: str, horizon: int = HORIZON, step: int = STEP,
+         weekly: bool = False) -> tuple[list[dict], list[int]]:
+    """(pattern events, base-rate outcomes) for one ticker. Base outcomes: +1 up, -1 down, 0 flat, per test day.
+    With `weekly`, bars are weeks and `horizon` and `step` count weeks."""
     prices = prices.dropna(subset=["Close"])
+    window, warmup, threshold = (WEEKLY["window"], WEEKLY["warmup"], WEEKLY["threshold"]) if weekly \
+        else (WINDOW, WARMUP, pt.PIVOT_THRESHOLD)
+    if weekly:
+        prices = tech.weekly(prices)
     close = prices["Close"].to_numpy(dtype=float)
     seen: set[tuple[str, str]] = set()
     events, base = [], []
-    for t in range(WARMUP, len(prices) - horizon, step):
+    for t in range(warmup, len(prices) - horizon, step):
         fwd = float(close[t + horizon] / close[t] - 1)
         base.append(int(fwd > 0) - int(fwd < 0))
-        found = pt.detect_patterns(prices.iloc[max(0, t + 1 - WINDOW): t + 1])
+        found = pt.detect_patterns(prices.iloc[max(0, t + 1 - window): t + 1], threshold)
         for p in found["patterns"]:
             if p["status"] != "confirmed" or p["direction"] not in ("bullish", "bearish"):
                 continue
@@ -101,12 +111,13 @@ def summarize(events: list[dict], base: list[int]) -> pd.DataFrame:
 
 
 def to_markdown(table: pd.DataFrame, meta: dict) -> str:
-    lines = [f"# Chart-pattern hit rates ({meta['horizon']}-day horizon)", "",
+    unit = meta.get("unit", "day")
+    lines = [f"# Chart-pattern hit rates ({meta['horizon']}-{unit} horizon{', weekly chart' if unit == 'week' else ''})", "",
              f"Tickers: {', '.join(meta['tickers'])}. Prices: {meta['source']}, {meta['start']} to {meta['end']}, "
-             f"fetched {meta['fetched']}. Test day every {meta['step']} trading days; detector sees two years up to "
-             f"that day only. Base rate: share of all {meta['horizon']}-day windows on the same test days that went "
+             f"fetched {meta['fetched']}. Test {unit} every {meta['step']} {unit}(s); detector sees {meta.get('seen', 'two years')} up to "
+             f"that point only. Base rate: share of all {meta['horizon']}-{unit} windows on the same test points that went "
              f"up ({meta['base_up']:.1%}) or down ({meta['base_down']:.1%}).", "",
-             "| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean 20d return | Beats base? |",
+             "| Pattern | Direction | Events | Hit rate | 95% interval | Base rate | Edge | Mean fwd return | Beats base? |",
              "|---|---|---:|---:|---|---:|---:|---:|---|"]
     for r in table.itertuples():
         lines.append(f"| {r.pattern} | {r.direction} | {r.events} | {r.hit_rate:.1%} | {r.ci_low:.1%} to {r.ci_high:.1%} "
@@ -139,30 +150,36 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
     ap.add_argument("--tickers", nargs="+", default=UNIVERSE)
     ap.add_argument("--period", default="10y")
     ap.add_argument("--csv", nargs="*", default=[], help="saved closes, one file per ticker, named TICKER.csv")
-    ap.add_argument("--horizon", type=int, default=HORIZON)
-    ap.add_argument("--step", type=int, default=STEP)
+    ap.add_argument("--weekly", action="store_true", help="read weekly bars with a 10% swing, 13-week horizon")
+    ap.add_argument("--horizon", type=int, default=None)
+    ap.add_argument("--step", type=int, default=None)
     ap.add_argument("--out", default=str(ROOT / "evaluation" / "results"))
     args = ap.parse_args(argv)
 
+    base_cfg = {"horizon": WEEKLY["horizon"], "step": WEEKLY["step"]} if args.weekly else {"horizon": HORIZON, "step": STEP}
+    horizon = args.horizon or base_cfg["horizon"]
+    step = args.step or base_cfg["step"]
     data = load(args.tickers, args.period, args.csv)
     events, base = [], []
     for t, df in data.items():
-        ev, b = scan(df, t, args.horizon, args.step)
+        ev, b = scan(df, t, horizon, step, args.weekly)
         events += ev
         base += b
         print(f"{t}: {len(ev)} pattern events, {len(b)} test days", file=sys.stderr)
     table = summarize(events, base)
     starts = [df.index[0] for df in data.values()]
     ends = [df.index[-1] for df in data.values()]
-    meta = {"horizon": args.horizon, "step": args.step, "tickers": list(data),
+    meta = {"horizon": horizon, "step": step, "unit": "week" if args.weekly else "day",
+            "seen": "five years of weekly bars" if args.weekly else "two years", "tickers": list(data),
             "source": "saved CSV" if args.csv else "Yahoo Finance via datalayer.get_prices",
             "start": min(starts).strftime("%Y-%m-%d"), "end": max(ends).strftime("%Y-%m-%d"),
             "fetched": date.today().isoformat(),
             "base_up": sum(b > 0 for b in base) / len(base), "base_down": sum(b < 0 for b in base) / len(base)}
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "pattern_hit_rate.md").write_text(to_markdown(table, meta))
-    pd.DataFrame(events).to_csv(out / "pattern_events.csv", index=False)
+    suffix = "_weekly" if args.weekly else ""
+    (out / f"pattern_hit_rate{suffix}.md").write_text(to_markdown(table, meta))
+    pd.DataFrame(events).to_csv(out / f"pattern_events{suffix}.csv", index=False)
     print(to_markdown(table, meta))
     return table
 

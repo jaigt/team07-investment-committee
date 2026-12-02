@@ -224,3 +224,10 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   .hero h2 { font-size: 24px; }
   header.top p { display: none; }
 }
+
+.card.ask p { margin: 0 0 12px; font-weight: 600; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 12px;
+          padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+.choice:hover { border-color: var(--accent); }
+.choice.plain { color: var(--muted); font-weight: 400; }

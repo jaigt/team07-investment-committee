@@ -25,6 +25,12 @@ from patterns import detect_patterns, pattern_score
 # (momentum weight, reversion weight)
 HORIZON_WEIGHTS = {"short": (0.3, 0.7), "medium": (0.5, 0.5), "long": (0.9, 0.1)}
 DEFAULT_HORIZON = "medium"
+# Which chart each horizon reads: (bars, weekly?, swing size, plain description). Short and medium use daily bars,
+# long uses weekly bars, so a long-term holder sees the big swings and not the noise.
+FRAMES = {"short": (130, False, 0.03, "daily chart for the past six months"),
+          "medium": (504, False, 0.05, "daily chart for the past two years"),
+          "long": (260, True, 0.10, "weekly chart for the past five years")}
+HISTORY_PERIOD = "5y"   # enough daily history to build every frame from one download
 STANCE_BAND = 0.15      # |score| below this is neutral
 PATTERN_WEIGHT = 0.5    # share of the score taken by confirmed chart patterns, when there are any
 MIN_DAYS = 60           # fewer closes than this and we decline to give a view
@@ -187,7 +193,35 @@ def _would_change(stance: str, snap: dict, found: dict | None = None) -> str:
     return "A decisive move in the 50-day average relative to the 200-day average."
 
 
-def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = "2y") -> Finding:
+def weekly(prices: pd.DataFrame) -> pd.DataFrame:
+    """Weekly bars (week ending Friday) from daily ones: last close, summed volume."""
+    agg = {"Close": "last"}
+    if "Volume" in prices:
+        agg["Volume"] = "sum"
+    return prices.dropna(subset=["Close"]).resample("W-FRI").agg(agg).dropna(subset=["Close"])
+
+
+def pattern_frame(prices: pd.DataFrame, horizon: str) -> tuple[pd.DataFrame, float, str]:
+    """(bars to read patterns on, swing threshold, description) for the user's horizon."""
+    bars, use_weekly, threshold, label = FRAMES[horizon]
+    frame = weekly(prices) if use_weekly else prices.dropna(subset=["Close"])
+    return frame.tail(bars), threshold, label
+
+
+def trend_agreement(prices: pd.DataFrame, horizon: str) -> dict | None:
+    """Near-term trend on the daily chart (20 vs 50 days) against the big-picture trend on the weekly chart
+    (10 vs 40 weeks). A pullback inside an uptrend shows up as a disagreement, and the signal is less clean."""
+    close = prices["Close"].dropna()
+    wk = weekly(prices)["Close"]
+    if len(close) < 50 or len(wk) < 40:
+        return None
+    daily_up = close.tail(20).mean() > close.tail(50).mean()
+    weekly_up = wk.tail(10).mean() > wk.tail(40).mean()
+    return {"daily": "up" if daily_up else "down", "weekly": "up" if weekly_up else "down",
+            "agree": bool(daily_up == weekly_up)}
+
+
+def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD) -> Finding:
     """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pull (tests)."""
     question = req.question.lower()
     if "stock price" in question and ("what will" in question or "forecast" in question):
@@ -208,9 +242,13 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
                        summary=f"There is too little price history for {ticker} to read a trend.")
 
     snap = technical_snapshot(prices, ticker)
-    found = detect_patterns(prices)
+    horizon = req.horizon if req.horizon in FRAMES else DEFAULT_HORIZON
+    frame, threshold, frame_label = pattern_frame(prices, horizon)
+    found = detect_patterns(frame, threshold)
     verdict = decide(snap, req.horizon, pattern_score(found["patterns"]))
-    out = {**snap, **verdict, **found}
+    trend = trend_agreement(prices, horizon)
+    out = {**snap, **verdict, **found, "pattern_frame": frame_label, "swing_threshold": threshold,
+           "trend_check": trend}
     if "past year" in question:
         close = prices["Close"].dropna()
         window = close.loc[close.index[-1] - pd.DateOffset(years=1):]
@@ -236,7 +274,14 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     if "year_return" in out:
         parts.append(f"Over the past year it returned {_pct(out['year_return'])}, "
                      f"with annualized volatility of {_pct(out['year_volatility'])}.")
+    parts.append(f"Chart patterns were read on the {frame_label}.")
     parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
+    if trend:
+        if trend["agree"]:
+            parts.append(f"The near-term trend on the daily chart and the big-picture trend on the weekly chart are both {trend['weekly']}, so the time frames agree.")
+        else:
+            parts.append(f"The near-term trend on the daily chart is {trend['daily']} but the big-picture trend on the weekly chart is "
+                         f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
     return Finding(agent="technical", stance=verdict["stance"], confidence=verdict["confidence"],
                    summary=" ".join(parts), evidence=[row["id"]],
                    would_change=_would_change(verdict["stance"], snap, found))
