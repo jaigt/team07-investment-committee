@@ -388,12 +388,56 @@ function TraceTable({ rows, highlight, open, setOpen }) {
   );
 }
 
-function Turn({ turn, onPick }) {
+// The risk manager's logged numbers, read back as a short plain-English summary. Same figures as the written answer,
+// laid out so a first-time user can tell what matters. Nothing here is computed beyond formatting.
+function riskSnapshot(r) {
+  const row = r.trace.find((t) => t.tool === "portfolio_weights" && t.status === "ok" && t.output && t.output.positions);
+  return row ? row.output : null;
+}
+
+function RiskPlain({ o }) {
+  const pct = (v) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+  const limit = pct(o.weight_limit);
+  const n = o.positions.length;
+  const over = o.breaches.length;
+  const lead = n === 1
+    ? `All of your money is in one holding, ${o.positions[0].ticker}.`
+    : over === 0
+      ? `No single holding is more than ${limit} of your portfolio, which is the guideline we check.`
+      : `Your money is concentrated: ${o.max_ticker} is ${pct(o.max_weight)} of the portfolio, and ${over === n ? "every holding is" : `${over} of ${n} holdings are`} above the ${limit} guideline for one stock.`;
+  const tiles = [
+    { k: "Portfolio value", v: usd(o.portfolio_value), note: `${n} ${n === 1 ? "holding" : "holdings"}` },
+    { k: "Biggest holding", v: `${o.max_ticker} ${pct(o.max_weight)}`, note: `guideline: ${limit} each`, tone: over ? "warn" : "" },
+  ];
+  if (typeof o.volatility === "number") {
+    tiles.push({ k: "Yearly swing", v: pct(o.volatility), note: "how much it moves up and down", tip: "Annualized volatility: the typical size of the portfolio's ups and downs over a year." });
+    tiles.push({ k: "Worst fall", v: pct(o.max_drawdown), note: "peak to low, past year", tone: o.max_drawdown >= 0.3 ? "bear" : "", tip: "Maximum drawdown: the biggest drop from a high point to a low point." });
+    tiles.push({ k: "A bad day", v: usd(o.var_95_usd), note: `about ${pct(o.var_95)} of the value, 1 day in 20`, tip: "Value at Risk (95%, one day): on about 1 day in 20 the portfolio lost at least this much in the past. Real losses can be bigger." });
+  }
+  return (
+    <div className="plain">
+      <div className="plain-head">In plain English</div>
+      <p className="plain-lead">{lead}</p>
+      <div className="tiles">
+        {tiles.map((t) => (
+          <div className={"tile " + (t.tone || "")} key={t.k} title={t.tip || ""}>
+            <span className="tk">{t.k}</span><b>{t.v}</b><small>{t.note}</small>
+          </div>
+        ))}
+      </div>
+      {typeof o.volatility === "number" && (
+        <p className="plain-note">"A bad day" is what the portfolio lost on its worst 1 day in 20 over the past year. Losses can be larger, so treat it as a guide, not a limit.</p>
+      )}
+    </div>
+  );
+}
+
+function Turn({ turn, onPick, label }) {
   const [highlight, setHighlight] = useState(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const r = turn.data;
   const showEvidence = (id) => { setHighlight(id); setTraceOpen(true); };
-  const asked = [turn.horizon && `horizon: ${turn.horizon}`, turn.portfolio && `portfolio: ${turn.portfolio}`]
+  const asked = [turn.horizon && `horizon: ${turn.horizon}`, turn.portfolio && `portfolio: ${label || turn.portfolio}`]
     .filter(Boolean).join(" · ");
   return (
     <div className="turn">
@@ -417,7 +461,9 @@ function Turn({ turn, onPick }) {
         <>
           <div className="card answer-card">
             <h2>Answer</h2>
-            <div className="answer">{r.answer}</div>
+            {r.plan.includes("risk") && riskSnapshot(r) && <RiskPlain o={riskSnapshot(r)} />}
+            {r.plan.includes("risk") && riskSnapshot(r) && <div className="plain-sub">Full written answer</div>}
+            <div className="answer">{label && r.portfolio ? r.answer.split(r.portfolio).join(label) : r.answer}</div>
             {r.tickers.length > 0 && (
               <div className="tickers">{r.tickers.map((t) => <TickerChip key={t} t={t} />)}</div>
             )}
@@ -633,6 +679,8 @@ function App() {
   }, [portfolio, sync && sync.at]);
   useEffect(() => { bottom.current && bottom.current.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
+  const labelOf = (id) => (id === "demo" ? "demo" : (mine.find((m) => m.id === id) || {}).label || "");
+
   function saved(p, k) {
     if (k) keys.current[p.id] = k;
     const list = [...mine.filter((m) => m.id !== p.id), p];
@@ -733,7 +781,7 @@ function App() {
         </div>
       )}
 
-      {turns.map((t) => <Turn key={t.id} turn={t} onPick={(turn, h) => run(turn.id, turn.question, h, turn.portfolio)} />)}
+      {turns.map((t) => <Turn key={t.id} turn={t} label={labelOf(t.portfolio)} onPick={(turn, h) => run(turn.id, turn.question, h, turn.portfolio)} />)}
       <div ref={bottom} />
 
       {adding && <PortfolioPanel brokers={(health && health.brokers) || []} onSaved={saved} onClose={() => setAdding(false)} />}
