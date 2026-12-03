@@ -56,3 +56,9 @@ def test_numbers_given_by_a_judgement_still_win():
             return type("R", (), {"dropped": [], "verified": []})()
     row = sc.review(run, label, {"numbers": {"pe": 52.55}}, NoChecker)
     assert row["numbers"] == {"pe": True} and row["numbers_source"] == "given"
+
+
+def test_basis_points_are_read_as_a_fraction_and_an_index_as_a_bare_number():
+    assert sc.number_stated("The yield is 14 basis points higher.", F(0.0014, 0.001, "fraction")) == "strict"
+    assert sc.number_stated("The yield is 14 basis points higher.", F(14.0, 0.5, "score")) is None
+    assert sc.number_stated("The concentration index (HHI) is 0.4035.", F(0.40346, 0.001, "index")) == "strict"

@@ -7,7 +7,7 @@ number can match by coincidence in a long answer; it is not a reviewer's transcr
 
     python -m evaluation.compare <key.json> [runs directory]
 
-Expects committee, committee_nollm, fixed and chatbot .jsonl files with their _scores.json.
+Reads every <system>.jsonl in the directory that has a <system>_scores.json beside it.
 """
 import json
 import re
@@ -16,7 +16,7 @@ from pathlib import Path
 
 E = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("data/cache/evaluation")
 KEY = json.loads(Path(sys.argv[1]).read_text())["labels"]
-SYSTEMS = ["committee", "committee_nollm", "fixed", "chatbot"]
+SYSTEMS = sorted(p.name[:-len("_scores.json")] for p in E.glob("*_scores.json"))
 SCALE = {"trillion": 1e12, "billion": 1e9, "bn": 1e9, "million": 1e6, "mn": 1e6, "thousand": 1e3,
          "k": 1e3, "m": 1e6, "b": 1e9, "t": 1e12}
 NUM = re.compile(r"(?<![\w.])[-+−]?\$?(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|thousand|bn|mn|[kmbt]\b)?", re.I)
@@ -66,7 +66,7 @@ def main():
     for name, t in table.items():
         s = t["summary"]
         print(f"{name:16} errors={s['errors']} routing={s['routing_exact']}/60 "
-              f"numbers={t['numbers_found']}/{t['numbers_total']} q_all={t['all_found']}/{t['with_numbers']} "
+              f"numbers={t['numbers_found']}/{t['numbers_total']} scorer={s['numbers_matched']} q_all={t['all_found']}/{t['with_numbers']} "
               f"untraceable={s['untraceable_claims']}/{s['checkable_claims']} "
               f"conflicts={s['conflicts_passed']}/{s['conflicts_scored']} words={t['words']:.0f} empty={t['empty']} model={t['model']}")
 

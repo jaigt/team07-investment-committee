@@ -170,7 +170,7 @@ def build(root, questions, day):
         def add(name, value, unit="fraction"):
             if value is None or not math.isfinite(value):
                 return
-            tolerance = {"fraction": 0.001, "score": 0.5, "multiple": 0.1,
+            tolerance = {"fraction": 0.001, "score": 0.5, "multiple": 0.1, "index": 0.001,
                          "price": 0.05, "USD": 1_000_000, "risk_USD": 1.0}[unit]
             if unit == "USD":
                 tolerance = 50_000_000 if abs(value) >= 1e9 else 50_000
@@ -263,7 +263,7 @@ def build(root, questions, day):
                 for t, value in weights.items():
                     add(f"{t}_weight", value)
                 if q == "Q26":
-                    add("concentration_hhi", weights.pow(2).sum())
+                    add("concentration_hhi", weights.pow(2).sum(), "index")
             if q == "Q27":
                 aligned = frame("factors").join(daily.rename("portfolio"), how="inner")
                 add("beta", (aligned.portfolio - aligned.rf).cov(aligned.mkt_rf)
