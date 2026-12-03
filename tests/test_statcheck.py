@@ -14,26 +14,10 @@ def ev(spread=-0.01, low=-0.01, horizon="medium"):
     return {"rows": [{"horizon": horizon, "stance": "bullish", "bull_minus_bear": spread, "edge_low": low}]}
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    monkeypatch.delenv("CONFLICT_STAT_CHECK", raising=False)
-    monkeypatch.delenv("CONFLICT_STAT_FACTOR", raising=False)
-
-
-def test_on_by_default_and_off_when_asked(monkeypatch):
+def test_part_of_the_vote_with_no_setting():
     split = [F("technical", "bullish", 0.5), F("value", "bearish", 0.8)]
     assert statcheck.enabled() and "stat_check" in resolve(split, "medium")
-    base = resolve(split, "medium", stat_check=False)
-    assert "stat_check" not in base
-    for off in ("0", "false", "no", "off"):
-        monkeypatch.setenv("CONFLICT_STAT_CHECK", off)
-        assert not statcheck.enabled() and resolve(split, "medium") == base
-
-
-def test_the_argument_beats_the_environment(monkeypatch):
-    assert statcheck.enabled() and statcheck.enabled(True) and not statcheck.enabled(False)
-    monkeypatch.setenv("CONFLICT_STAT_CHECK", "0")
-    assert not statcheck.enabled() and statcheck.enabled(True)
+    assert "stat_check" not in resolve(split, "medium", stat_check=False)       # the argument is for tests and measuring
 
 
 def test_a_technical_signal_that_failed_loses_weight_and_the_trace_says_why():
@@ -75,15 +59,6 @@ def test_risk_limits_and_agreement_ignore_the_check(monkeypatch):
     assert resolve([F("technical", "bullish"), F("value", "bullish")], "medium", stat_check=True)["trace"] == "agents agree"
     risk = Finding(agent="risk", stance="bearish", confidence=0.9, summary="x", risk_flags=["1_breach_recorded"])
     assert resolve([risk, F("technical", "bullish")], "medium", stat_check=True)["rule"] == 1
-
-
-def test_factor_env_is_bounded(monkeypatch):
-    monkeypatch.setenv("CONFLICT_STAT_FACTOR", "0.25")
-    assert statcheck.factor() == 0.25
-    monkeypatch.setenv("CONFLICT_STAT_FACTOR", "7")
-    assert statcheck.factor() == 0.5
-    monkeypatch.setenv("CONFLICT_STAT_FACTOR", "abc")
-    assert statcheck.factor() == 0.5
 
 
 def test_the_saved_evidence_file_is_readable_and_covers_all_horizons():

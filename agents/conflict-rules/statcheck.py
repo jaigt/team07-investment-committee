@@ -1,6 +1,6 @@
-"""Statistical check on the conflict vote (on by default).
+"""The statistical check inside the conflict vote. It is part of the resolver and always runs: there is no setting for it.
 
-    CONFLICT_STAT_CHECK=0 python ask.py "..."      # off, to see the vote without it; or resolve(..., stat_check=False)
+    resolve(findings, horizon, stat_check=False)   # only for tests and for measuring the vote without it
 
 Rishit's suggestion: before voting, test whether each agent's signal has beaten chance, and give less weight to one
 that has not. Only the technical analyst has such a test (evaluation/signal_check.py: what the stock did after its
@@ -10,32 +10,21 @@ they are, and the trace says so.
 A horizon's technical call passes when it points the right way twice over:
   - its bullish calls were followed by a better return than its bearish calls (bullish minus bearish above zero), and
   - its bullish calls beat the average day with a 95% interval entirely above zero.
-Otherwise the technical weight at that horizon is multiplied by CONFLICT_STAT_FACTOR (default 0.5). Without a
+Otherwise the technical weight at that horizon is multiplied by FACTOR (0.5). Without a
 horizon there is no evidence to pick, so nothing is changed. Pure: reads one JSON file, no data pull, no LLM.
 """
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 
 EVIDENCE = pathlib.Path(__file__).resolve().parents[2] / "evaluation" / "results" / "signal_check.json"
-DEFAULT_FACTOR = 0.5
+FACTOR = 0.5
 
 
 def enabled(flag: bool | None = None) -> bool:
-    """The explicit argument wins; otherwise CONFLICT_STAT_CHECK (0, false, no or off turns it off). On by default."""
-    if flag is not None:
-        return bool(flag)
-    return os.environ.get("CONFLICT_STAT_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
-
-
-def factor() -> float:
-    try:
-        x = float(os.environ.get("CONFLICT_STAT_FACTOR", DEFAULT_FACTOR))
-    except ValueError:
-        return DEFAULT_FACTOR
-    return x if 0.0 <= x <= 1.0 else DEFAULT_FACTOR
+    """Always on. The argument exists so the rule tests and the before-and-after measurement can leave it out."""
+    return True if flag is None else bool(flag)
 
 
 def load(path: pathlib.Path | str = EVIDENCE) -> dict:
@@ -72,6 +61,6 @@ def adjust(weights: dict, horizon: str, flag: bool | None = None, evidence: dict
     if ok is None or ok:
         return weights, {"agent": "technical", "factor": 1.0, "why": why + (" (passes)" if ok else ""),
                          "unchecked": unchecked}
-    f = factor()
+    f = FACTOR
     return {**weights, "technical": weights["technical"] * f}, {"agent": "technical", "factor": f, "why": why,
                                                               "unchecked": unchecked}
