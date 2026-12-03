@@ -26,7 +26,7 @@ def test_the_band_and_peer_limit_match_the_live_analyst():
 
 def quarters(dates, ni, lag=45):
     d = pd.to_datetime(dates)
-    return pd.DataFrame({"datadate": d, "niq": ni, "available_date": d + pd.Timedelta(days=lag)})
+    return pd.DataFrame({"datadate": d, "niq": ni, "available_date": d + pd.to_timedelta(lag, unit="D")})
 
 
 def test_a_quarter_not_yet_reported_is_not_used():
@@ -82,10 +82,33 @@ def test_a_date_with_too_few_bullish_or_bearish_stocks_is_left_out():
     assert len(vc.per_date(rows([0.1, 0.1, 0.1], [0.0, 0.0, 0.0], dates=3))) == 3
 
 
+def test_the_verdict_separates_inconclusive_from_evidence_against():
+    against = vc.summarize(rows([0.0, 0.02, -0.02, 0.01], [0.30, 0.28, 0.32, 0.31], [0.15, 0.14, 0.16]), {"12m": 12})
+    assert vc.verdict(against, "12m") == "against"
+    good = vc.summarize(rows([0.30, 0.28, 0.32, 0.31], [0.0, 0.02, -0.02, 0.01], [0.15, 0.14, 0.16]), {"12m": 12})
+    assert vc.verdict(good, "12m") == "passes"
+    t = good.copy()
+    t.loc[t.stance == "bullish", ["edge_low", "spread_low", "spread_high"]] = [-0.01, -0.05, 0.05]
+    assert vc.verdict(t, "12m") == "inconclusive"
+
+
+def test_coverage_counts_peer_rows_and_dropped_dates():
+    r = rows([0.1, 0.1, 0.1], [0.0, 0.0, 0.0], dates=3)
+    r["pe_vs_history"] = 0.2
+    r["pe_vs_peers"] = None
+    r.loc[r.ticker == "b0", "pe_vs_peers"] = 0.3
+    thin = rows([0.1], [0.0], dates=1)
+    thin["date"] = pd.Timestamp("2019-06-28")
+    thin["pe_vs_history"], thin["pe_vs_peers"] = 0.2, None
+    c = vc.coverage(pd.concat([r, thin]))
+    assert c["dates_total"] == 4 and c["dates_dropped"] == 1 and c["dropped_by_year"] == {"2019": 1}
+    assert c["peer_tickers"] == ["b0"] and 0 < c["peer_share"] < c["history_share"] == 1.0
+
+
 def test_the_json_has_the_shape_the_vote_reads():
     import json
     t = vc.summarize(rows([0.3, 0.3, 0.3], [0.0, 0.0, 0.0], [0.1, 0.1, 0.1]), {"12m": 12})
-    meta = {"prices": "x", "first": "a", "last": "b", "extract_date": "c"}
+    meta = {"prices": "x", "first": "a", "last": "b", "extract_date": "c", "coverage": {}}
     d = json.loads(vc.to_json(t, meta))
     assert d["agent"] == "value" and {r["window"] for r in d["rows"]} == {"12m"}
-    assert {"stance", "edge", "edge_low", "bull_minus_bear"} <= set(d["rows"][0])
+    assert {"stance", "edge", "edge_low", "bull_minus_bear", "spread_low", "spread_high", "block_months"} <= set(d["rows"][0])

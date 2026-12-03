@@ -14,8 +14,10 @@ def ev(spread=-0.01, low=-0.01, horizon="medium"):
     return {"rows": [{"horizon": horizon, "stance": "bullish", "bull_minus_bear": spread, "edge_low": low}]}
 
 
-def vev(spread=-0.01, low=-0.05, window="12m"):
-    return {"rows": [{"window": window, "stance": "bullish", "bull_minus_bear": spread, "edge_low": low}]}
+def vev(spread=-0.03, low=-0.05, s_lo=-0.06, s_hi=-0.01, window="12m"):
+    """Default: evidence against the call (spread interval entirely below zero)."""
+    return {"rows": [{"window": window, "stance": "bullish", "bull_minus_bear": spread, "edge_low": low,
+                      "spread_low": s_lo, "spread_high": s_hi}]}
 
 
 NO_VALUE = {}      # tests of the technical check alone leave the value evidence out
@@ -45,9 +47,11 @@ def test_a_signal_that_beat_chance_keeps_its_weight():
 def test_no_horizon_or_no_evidence_changes_nothing():
     base = {"technical": 3.0, "value": 1.0}
     assert statcheck.adjust(base, None, True, ev(), vev()) == (base, {})
-    assert statcheck.adjust(base, "long", True, ev(), NO_VALUE) == (base, {"checks": [], "unchecked": ["technical", "value"]})
+    w, note = statcheck.adjust(base, "long", True, ev(), NO_VALUE)
+    assert w == base and note["checks"] == [] and note["unchecked"] == ["technical", "value"]
+    assert note["missing"] == ["value_check.json (value)"]       # an empty file is reported, not read as "no test"
     w, note = statcheck.adjust(base, "short", True, {}, {})
-    assert w == base and "missing" in note["why"]
+    assert w == base and "missing" in note["why"] and len(note["missing"]) == 2
 
 
 def test_the_vote_moves_when_the_check_is_on(monkeypatch):
@@ -89,20 +93,27 @@ def test_value_is_judged_on_a_year_at_the_medium_and_long_horizons_and_not_at_al
     base = {"technical": 1.5, "value": 1.5, "risk": 2.0}
     w, note = statcheck.adjust(base, "medium", True, {}, vev())
     assert w == {"technical": 1.5, "value": 0.75, "risk": 2.0} and note["checks"][0]["agent"] == "value"
-    assert "12m bullish minus bearish -1.00%" in note["checks"][0]["why"]
+    assert "12m bullish minus bearish -3.00%" in note["checks"][0]["why"]
+    assert "evidence against" in note["checks"][0]["why"]
     w, _ = statcheck.adjust({"technical": 1.0, "value": 3.0, "risk": 2.0}, "long", True, {}, vev())
     assert w["value"] == 1.5
     w, note = statcheck.adjust({"technical": 3.0, "value": 1.0, "risk": 2.0}, "short", True, ev(0.02, 0.01, "short"), vev())
     assert w["value"] == 1.0 and note["unchecked"] == ["risk", "value"]          # no test at the short horizon
 
 
-def test_a_value_signal_that_beat_chance_keeps_its_weight():
-    w, note = statcheck.adjust({"value": 3.0, "technical": 1.0}, "long", True, {}, vev(0.03, 0.01))
+def test_value_is_cut_only_on_evidence_against_not_on_an_inconclusive_result():
+    base = {"value": 3.0, "technical": 1.0}
+    w, note = statcheck.adjust(base, "long", True, {}, vev(0.03, 0.01, 0.01, 0.05))           # passes
     assert w["value"] == 3.0 and note["checks"][0]["factor"] == 1.0
-    w, _ = statcheck.adjust({"value": 3.0, "technical": 1.0}, "long", True, {}, vev(0.03, -0.01))      # interval spans zero
-    assert w["value"] == 1.5
-    w, _ = statcheck.adjust({"value": 3.0, "technical": 1.0}, "long", True, {}, vev(-0.01, 0.01))     # wrong way round
-    assert w["value"] == 1.5
+    w, note = statcheck.adjust(base, "long", True, {}, vev(-0.004, -0.056, -0.084, 0.069))   # the committed shape
+    assert w["value"] == 3.0 and "inconclusive, weight kept" in note["checks"][0]["why"]
+    w, note = statcheck.adjust(base, "long", True, {}, vev(-0.03, -0.05, -0.06, -0.01))      # interval below zero
+    assert w["value"] == 1.5 and "evidence against" in note["checks"][0]["why"]
+
+
+def test_technical_keeps_its_stricter_rule():
+    w, _ = statcheck.adjust({"technical": 3.0, "value": 1.0}, "short", True, ev(0.02, -0.01, "short"), NO_VALUE)
+    assert w["technical"] == 1.5          # a technical fail is still cut even when it only "could not tell"
 
 
 def test_both_agents_are_checked_together_and_the_trace_names_each(monkeypatch):
@@ -113,18 +124,29 @@ def test_both_agents_are_checked_together_and_the_trace_names_each(monkeypatch):
     assert r["stat_check"]["unchecked"] == ["risk"]
 
 
-def test_a_missing_value_file_leaves_value_alone(monkeypatch):
+def test_a_missing_evidence_file_is_named_in_the_note(monkeypatch):
     monkeypatch.setattr(statcheck, "load", lambda p, *a: ev() if p == statcheck.EVIDENCE else {})
     w, note = statcheck.adjust({"technical": 1.5, "value": 1.5}, "medium", True)
     assert w == {"technical": 0.75, "value": 1.5} and note["unchecked"] == ["value"]
+    assert note["missing"] == ["value_check.json (value)"] and "value_check.json" in note["why"]
+    monkeypatch.setattr(statcheck, "load", lambda p, *a: {} if p == statcheck.EVIDENCE else vev())
+    _, note = statcheck.adjust({"technical": 1.5, "value": 1.5}, "medium", True)
+    assert note["missing"] == ["signal_check.json (technical)"]
 
 
-def test_the_saved_value_evidence_is_readable_and_fails_at_the_horizons_it_covers():
+def test_the_saved_value_evidence_is_inconclusive_so_value_keeps_its_weight():
     d = statcheck.load(statcheck.VALUE_EVIDENCE)
     assert {r["window"] for r in d["rows"]} == {"12m", "36m"}
     assert statcheck.value_passes("short", d)[0] is None
     for h in ("medium", "long"):
-        assert statcheck.value_passes(h, d)[0] is False      # the committed result: the call has not beaten chance
+        ok, why = statcheck.value_passes(h, d)
+        assert ok is True and "inconclusive" in why       # spread interval straddles zero: no evidence either way
+
+
+def test_on_the_committed_evidence_value_still_beats_risk_on_a_long_horizon():
+    # the reviewer's case: value bullish against risk bearish at equal confidence
+    r = resolve([F("value", "bullish", 0.7), F("risk", "bearish", 0.7)], "long")
+    assert (r["rule"], r["stance"]) == (3, "bullish")
 
 
 def test_with_both_agents_halved_a_value_technical_clash_keeps_its_verdict():

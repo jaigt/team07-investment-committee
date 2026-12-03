@@ -18,7 +18,10 @@ Cheap against its benchmarks is bullish and expensive is bearish, as in the live
 compares the average forward return of the bullish stocks with the bearish ones and with all stocks that day, then
 averages over dates. Intervals are block bootstraps over the dates (windows overlap), wider and more honest than the
 technical check's. The pass rule is the technical check's: bullish minus bearish above zero and the bullish edge's
-interval entirely above zero. The 12-month result is the one the vote reads; 36 months is shown as a robustness check.
+interval entirely above zero. That rule needs cheap stocks to beat the average by several points a year before it can
+pass, which a plain P/E signal with this much data cannot show, so the vote does not cut value on a fail alone: it
+cuts only on evidence against the call, a bullish-minus-bearish interval entirely below zero (see
+agents/conflict-rules/statcheck.py). The 12-month result is the one the vote reads; 36 months is a robustness check.
 
     python -m evaluation.value_check --wrds data/wrds
 """
@@ -178,7 +181,7 @@ def summarize(rows: pd.DataFrame, windows: dict = WINDOWS) -> pd.DataFrame:
                         "stocks": int((w.stance == stance).sum()), "mean_return": float(d[stance].mean()),
                         "all_stocks_mean": float(d["all"].mean()), "edge": float(e.mean()), "edge_low": lo,
                         "edge_high": hi, "bull_minus_bear": float(spread.mean()),
-                        "spread_low": s_lo, "spread_high": s_hi})
+                        "spread_low": s_lo, "spread_high": s_hi, "block_months": block})
     return pd.DataFrame(out)
 
 
@@ -191,13 +194,49 @@ def passes(table: pd.DataFrame, window: str) -> bool | None:
     return bool(r.bull_minus_bear > 0 and r.edge_low > 0)
 
 
+def verdict(table: pd.DataFrame, window: str) -> str | None:
+    """What the vote does with one window: 'passes' (keeps weight), 'against' (spread interval entirely below zero:
+    weight cut) or 'inconclusive' (neither: weight kept). None when there is no row."""
+    bull = table[(table.window == window) & (table.stance == "bullish")]
+    if bull.empty:
+        return None
+    r = bull.iloc[0]
+    if r.bull_minus_bear > 0 and r.edge_low > 0:
+        return "passes"
+    return "against" if r.spread_high < 0 else "inconclusive"
+
+
+def coverage(rows: pd.DataFrame, window: str = "12m") -> dict:
+    """How much of the live two-vote call the replay could rebuild, and which test dates were dropped."""
+    w = rows[rows.window == window]
+    kept = set(per_date(w).date)
+    dropped = sorted(set(w.date) - kept)
+    both = w.pe_vs_history.notna() & w.pe_vs_peers.notna()
+    return {"rows": len(w), "peer_share": float(w.pe_vs_peers.notna().mean()),
+            "history_share": float(w.pe_vs_history.notna().mean()), "both_share": float(both.mean()),
+            "peer_tickers": sorted(w[w.pe_vs_peers.notna()].ticker.unique()),
+            "dates_total": int(w.date.nunique()), "dates_dropped": len(dropped),
+            "dropped_by_year": {str(y): n for y, n in pd.Series([d.year for d in dropped]).value_counts().sort_index().items()}}
+
+
 def to_markdown(table: pd.DataFrame, meta: dict) -> str:
+    c = meta["coverage"]
     lines = ["# Does the value analyst's cheap-or-expensive call point the right way?", "",
              f"Stocks: {meta['stocks']} with WRDS prices and fundamentals ({', '.join(meta['tickers'])}). Prices and "
              f"fundamentals: WRDS extract of {meta['extract_date']}; month-end test dates {meta['first']} to "
-             f"{meta['last']} for the 12-month window (dates with at least {MIN_PER_SIDE} bullish and {MIN_PER_SIDE} bearish stocks). The call is the live analyst's: P/E against its own five fiscal "
-             "years and against its peers (market value over net income, report dates respected). Forward return is "
-             "the total return over the next 12 or 36 months.", "",
+             f"{meta['last']} for the 12-month window. The stance rule is the live analyst's: P/E (market value over net "
+             "income, report dates respected) against its own five fiscal years and against its peers. Forward return "
+             "is the total return over the next 12 or 36 months.", "",
+             f"**How much of the call was replayed.** Of the {c['rows']} stock-months in the 12-month window, "
+             f"{c['history_share']:.1%} have a comparison with the stock's own history and only {c['peer_share']:.1%} "
+             f"have a peer comparison ({len(c['peer_tickers'])} tickers: {', '.join(c['peer_tickers'])}); "
+             f"{c['both_share']:.1%} have both. Most peer groups have fewer than two members in the extract. So this "
+             "mainly tests the 'P/E against its own history' half of the call; the peer half and the "
+             "both-votes-agree case are barely tested.", "",
+             f"**Dates dropped.** A test date counts only with at least {MIN_PER_SIDE} bullish and {MIN_PER_SIDE} "
+             f"bearish stocks; {c['dates_dropped']} of {c['dates_total']} month-ends fail that "
+             f"({_years(c['dropped_by_year'])}). Dropping dates by the call's own spread can tilt the sample, so read "
+             "the result with that in mind.", "",
              "| Window | Call | Test dates | Stock-months | Avg forward return | All stocks: avg | Edge | 95% interval "
              "| Bullish minus bearish | 95% interval |",
              "|---|---|---:|---:|---:|---:|---:|---|---:|---|"]
@@ -205,16 +244,26 @@ def to_markdown(table: pd.DataFrame, meta: dict) -> str:
         lines.append(f"| {r.window} | {r.stance} | {r.dates} | {r.stocks} | {r.mean_return:+.2%} | "
                      f"{r.all_stocks_mean:+.2%} | {r.edge:+.2%} | {r.edge_low:+.2%} to {r.edge_high:+.2%} | "
                      f"{r.bull_minus_bear:+.2%} | {r.spread_low:+.2%} to {r.spread_high:+.2%} |")
+    blocks = ", ".join(f"{r.window} {r.block_months}" for r in table[table.stance == "bullish"].itertuples())
     lines += ["", f"Pass rule (set before the run, the technical check's): bullish minus bearish above zero and the "
               f"bullish edge interval above zero. 12-month window: {_word(meta['pass_12m'])}. 36-month window "
               f"(robustness, not used by the vote): {_word(meta['pass_36m'])}.", "",
+              "That rule has little power here: with about 90 overlapping month-ends the bullish edge interval is "
+              "several points wide on each side, so cheap stocks would have to beat the average by more than that "
+              "every year to pass. A fail therefore mostly means 'could not tell'. The vote (decided after review of "
+              "this run, not before it) cuts value's weight only on evidence against the call: a bullish-minus-bearish "
+              f"interval entirely below zero. 12-month window for the vote: **{meta['verdict_12m']}**.", "",
               "Edge is the average forward return after the call minus the average over all stocks on the same date. "
-              "Intervals are block bootstraps over the test dates with a block as long as the window, because "
-              "neighbouring windows share most of their months. The stocks are those in the extract (a 48-name "
+              f"Intervals are block bootstraps over the test dates, block length in months: {blocks} (the window, "
+              "capped at a quarter of the test dates), because neighbouring windows share most of their months. The stocks are those in the extract (a 48-name "
               "backtest universe plus the megacaps), not a random draw, and the ten years held a long stretch in "
               "which expensive growth stocks beat cheap ones. Read a fail as 'did not work in this sample', not as "
               "'value does not work'."]
     return "\n".join(lines) + "\n"
+
+
+def _years(by_year: dict) -> str:
+    return "none" if not by_year else "by year: " + ", ".join(f"{y} {n}" for y, n in by_year.items())
 
 
 def _word(ok: bool | None) -> str:
@@ -224,9 +273,10 @@ def _word(ok: bool | None) -> str:
 def to_json(table: pd.DataFrame, meta: dict) -> str:
     """The table in the shape agents/conflict-rules/statcheck.py reads for the value analyst."""
     keep = ["window", "forward_months", "stance", "dates", "edge", "edge_low", "edge_high", "bull_minus_bear",
-            "spread_low", "spread_high"]
+            "spread_low", "spread_high", "block_months"]
     return json.dumps({"agent": "value", "source": "evaluation/results/value_check.md", "prices": meta["prices"],
                        "start": meta["first"], "end": meta["last"], "fetched": meta["extract_date"],
+                       "coverage": meta["coverage"],
                        "rows": table[keep].round(6).to_dict("records")}, indent=1) + "\n"
 
 
@@ -248,7 +298,8 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
             "extract_date": manifest.get("extract_date", date.today().isoformat()),
             "first": w12.date.min().strftime("%Y-%m-%d"), "last": w12.date.max().strftime("%Y-%m-%d"),
             "prices": "WRDS crspq.dsf_v2 (total return, market value) and comp.fundq / comp.funda",
-            "pass_12m": passes(table, "12m"), "pass_36m": passes(table, "36m")}
+            "pass_12m": passes(table, "12m"), "pass_36m": passes(table, "36m"),
+            "verdict_12m": verdict(table, "12m"), "coverage": coverage(rows)}
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "value_check.md").write_text(to_markdown(table, meta))
