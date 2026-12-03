@@ -17,7 +17,7 @@ Run 2026-12-03 on `jai/llm-committee-eval-fixes`, which includes `main` at `f87d
 | Key numbers stated | 105, 108, 108 of 108 | 108/108 | 108/108 | 4/108 |
 | Questions with every key number stated | 49, 50, 50 of 50 | 50/50 | 50/50 | 0/50 |
 | Numeric claims with no evidence in the tool log | 0/430, 0/446, 0/452 | 0/1,515 | 0/3,829 | 51/51 |
-| Conflict questions passed (scorer) | 10/10 each run | 10/10 | 10/10 | 2 of 2 scored |
+| Conflict questions passed (scorer) | 10/10 each run | 10/10 | 10/10 | 2 of 10 (8 not scorable) |
 | Fact traps declined (Q57 to Q60) | 4/4 each run | not read | not read | 2/4 |
 | Mean answer length, words | 78, 78, 80 | 240 | 606 | 236 |
 
