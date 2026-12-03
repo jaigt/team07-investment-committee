@@ -302,10 +302,17 @@ def _no_numbers(text: str) -> Finding:
     return Finding(agent="risk", stance="neutral", confidence=0.1, summary=text)
 
 
+def _owner(portfolio: str | None) -> str:
+    """How an answer names the portfolio: the sample one by name, a user's own never by its private id."""
+    return "The demo portfolio" if portfolio == "demo" else "Your portfolio"
+
+
 def _summary(portfolio: str, out: dict) -> str:
     pos, limit = out["positions"], _pct(out["weight_limit"]).rstrip("0").rstrip(".")
     # "latest price", not "close": during market hours the last bar is still moving
-    s = [f"Your {portfolio} portfolio is worth ${out['portfolio_value']:,.2f} at the latest prices "
+    # The saved name is the browser's private id (frontend/js/store.js, "p-" + 32 hex digits). Anyone who knows it can
+    # read or replace the portfolio, so it never goes into answer text; the name the user typed stays in the browser.
+    s = [f"{_owner(portfolio)} is worth ${out['portfolio_value']:,.2f} at the latest prices "
          f"({out['as_of']})."]
     shares = [f"{p['ticker']} is {_pct(p['weight'])}%" for p in pos]
     s.append(("The holdings by weight: " + ", ".join(shares) + ".") if len(shares) > 1
@@ -425,7 +432,7 @@ def what_if(trade: dict, holdings: list[dict], histories: dict, closes: dict, ou
     held = sum(float(h["shares"]) for h in holdings if h["ticker"] == t)
     out["post_trade"] = {"side": "sell", "ticker": t, "kind": kind, "requested": amount}
     if held <= 0:
-        return f" Your {out['portfolio']} portfolio holds no {t}, so there is nothing to sell.", None
+        return f" {_owner(out['portfolio'])} holds no {t}, so there is nothing to sell.", None
     price, total = float(closes[t]), before["portfolio_value"]
     sold = {"all": held, "fraction": held * amount, "shares": min(amount, held),
             "dollars": min(amount / price, held), "target": max(0.0, held - amount * total / price)}[kind]
