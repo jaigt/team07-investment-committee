@@ -407,10 +407,21 @@ def portfolio_sweep(req: Request, log, period: str = HISTORY_PERIOD) -> Finding:
     downtrend. Each holding's numbers are logged as its own technical_snapshot row. Overall stance is neutral: a list
     of holdings is not one call."""
     from datalayer import holdings as dh
-    from datalayer.prices import DataUnavailable, get_prices
     tickers, left_out = dh.sweep_tickers(req.portfolio, log)
     if not tickers:
         return Finding("technical", "neutral", 0.1, "Your saved portfolio has no holdings to read.")
+    return read_many(req, log, tickers, left_out, "the stocks in your portfolio", "holdings", period)
+
+
+MAX_COMPARE = 5    # most tickers one named comparison reads ("how are NVDA and AMD trending?")
+
+
+def read_many(req: Request, log, tickers: list[str], left_out: list[str], what: str, noun: str,
+              period: str = HISTORY_PERIOD) -> Finding:
+    """Several stocks read the same way as one: snapshot, horizon-weighted call (no chart patterns), one logged
+    technical_snapshot row each, then grouped into uptrend, mixed and downtrend. Neutral overall: a comparison
+    of several stocks is not one call."""
+    from datalayer.prices import DataUnavailable, get_prices
     groups, skipped, evidence = {"bullish": [], "neutral": [], "bearish": []}, [], []
     for t in tickers:
         try:
@@ -438,8 +449,8 @@ def portfolio_sweep(req: Request, log, period: str = HISTORY_PERIOD) -> Finding:
         return ", ".join(bits)
 
     h = req.horizon if req.horizon in HORIZON_WEIGHTS else DEFAULT_HORIZON
-    parts = [f"I read the price trend of the stocks in your portfolio for a {h} horizon, from momentum and "
-             "moving averages (no chart patterns)."]
+    parts = [f"I read the price trend of {what} for a {h} horizon, from momentum and moving averages "
+             "(no chart patterns)."]
     for stance, head in (("bullish", "Uptrend"), ("neutral", "Mixed"), ("bearish", "Downtrend")):
         if groups[stance]:
             ordered = sorted(groups[stance], key=lambda x: -x[0] if stance == "bullish" else x[0])
@@ -447,11 +458,12 @@ def portfolio_sweep(req: Request, log, period: str = HISTORY_PERIOD) -> Finding:
     if skipped:
         parts.append(f"No usable price history for {', '.join(skipped)}.")
     if left_out:
-        parts.append(f"I read at most twenty holdings at a time, so I left out {', '.join(left_out)}.")
+        most = "twenty" if noun == "holdings" else "five"
+        parts.append(f"I read at most {most} {noun} at a time, so I left out {', '.join(left_out)}.")
     parts.append(DESCRIBE_NOTE)
     return Finding(agent="technical", stance="neutral", confidence=0.4 if evidence else 0.1,
                    summary=" ".join(parts), evidence=evidence,
-                   would_change="A holding's momentum turning, or its price crossing its 200-day average.")
+                   would_change="A stock's momentum turning, or its price crossing its 200-day average.")
 
 
 def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD,
@@ -469,6 +481,11 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     if ticker is None:
         return Finding(agent="technical", stance="neutral", confidence=0.1,
                        summary="I need a ticker to read a price trend.")
+    if len(req.tickers) > 1 and prices is None:          # several named: read each, not just the first
+        named = list(dict.fromkeys(req.tickers))
+        if len(named) > 1:
+            return read_many(req, log, named[:MAX_COMPARE], named[MAX_COMPARE:], ", ".join(named[:MAX_COMPARE]),
+                             "stocks", period)
     if prices is None:
         from datalayer.prices import DataUnavailable, get_prices
         try:

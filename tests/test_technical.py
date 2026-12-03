@@ -137,3 +137,21 @@ def test_a_question_about_my_stocks_reads_each_holding(monkeypatch, log):
 def test_without_my_holdings_in_the_question_a_ticker_is_still_asked_for(log):
     f = tech.technical(Request("Which stocks are trending?", "r1", portfolio="p-abc"), log)
     assert "I need a ticker" in f.summary
+
+
+def test_naming_several_stocks_reads_each_of_them(monkeypatch, log):
+    import datalayer.prices as dp
+    data = {"UPP": frame(rising()), "DWN": frame(rising(step=-0.25, start=200.0))}
+    monkeypatch.setattr(dp, "get_prices", lambda t, period, log: data[t])
+    f = tech.technical(Request("How are UPP and DWN trending?", "r9", tickers=["UPP", "DWN"]), log)
+    assert "I read only" not in f.summary and f.stance == "neutral" and len(f.evidence) == 2
+    assert "trend of UPP, DWN" in f.summary
+    assert "Uptrend: UPP at $" in f.summary and "Downtrend: DWN at $" in f.summary
+
+
+def test_more_than_five_named_stocks_names_the_ones_left_out(monkeypatch, log):
+    import datalayer.prices as dp
+    monkeypatch.setattr(dp, "get_prices", lambda t, period, log: frame(rising()))
+    names = ["A", "B", "C", "D", "E", "F", "G"]
+    f = tech.technical(Request("Trend of all of these?", "r10", tickers=names), log)
+    assert len(f.evidence) == 5 and "I read at most five stocks at a time, so I left out F, G." in f.summary
