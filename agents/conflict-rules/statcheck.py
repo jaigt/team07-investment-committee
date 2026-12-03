@@ -1,6 +1,6 @@
-"""Optional statistical check on the conflict vote (off by default).
+"""Statistical check on the conflict vote (on by default).
 
-    CONFLICT_STAT_CHECK=1 python ask.py "..."      # or resolve(..., stat_check=True)
+    CONFLICT_STAT_CHECK=0 python ask.py "..."      # off, to see the vote without it; or resolve(..., stat_check=False)
 
 Rishit's suggestion: before voting, test whether each agent's signal has beaten chance, and give less weight to one
 that has not. Only the technical analyst has such a test (evaluation/signal_check.py: what the stock did after its
@@ -24,10 +24,10 @@ DEFAULT_FACTOR = 0.5
 
 
 def enabled(flag: bool | None = None) -> bool:
-    """The explicit argument wins; otherwise CONFLICT_STAT_CHECK (1, true, yes or on). Off by default."""
+    """The explicit argument wins; otherwise CONFLICT_STAT_CHECK (0, false, no or off turns it off). On by default."""
     if flag is not None:
         return bool(flag)
-    return os.environ.get("CONFLICT_STAT_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("CONFLICT_STAT_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def factor() -> float:

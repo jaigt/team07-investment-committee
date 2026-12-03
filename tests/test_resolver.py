@@ -1,7 +1,12 @@
 """Conflict rules 1, 3, 4 on the shape of the 10 conflict questions (Q39-Q48)."""
 import pytest
 from common.contract import Finding
-from resolver import resolve
+import resolver
+
+
+def resolve(findings, horizon=None):
+    """These tests are about rules 1, 3 and 4 and the hand-set horizon weights, so the statistical check stays out of them."""
+    return resolver.resolve(findings, horizon, stat_check=False)
 
 
 def F(agent, stance, conf=0.7, flags=()):

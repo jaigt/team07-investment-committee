@@ -1,4 +1,4 @@
-"""The optional statistical check on the conflict vote: off by default, technical only, evidence from signal_check."""
+"""The statistical check on the conflict vote: on by default, technical only, evidence from signal_check."""
 import json
 import pytest
 import statcheck
@@ -20,18 +20,20 @@ def clean_env(monkeypatch):
     monkeypatch.delenv("CONFLICT_STAT_FACTOR", raising=False)
 
 
-def test_off_by_default_changes_nothing(monkeypatch):
+def test_on_by_default_and_off_when_asked(monkeypatch):
     split = [F("technical", "bullish", 0.5), F("value", "bearish", 0.8)]
-    base = resolve(split, "medium")
-    assert "stat_check" not in base and resolve(split, "medium", stat_check=False) == base
+    assert statcheck.enabled() and "stat_check" in resolve(split, "medium")
+    base = resolve(split, "medium", stat_check=False)
+    assert "stat_check" not in base
+    for off in ("0", "false", "no", "off"):
+        monkeypatch.setenv("CONFLICT_STAT_CHECK", off)
+        assert not statcheck.enabled() and resolve(split, "medium") == base
+
+
+def test_the_argument_beats_the_environment(monkeypatch):
+    assert statcheck.enabled() and statcheck.enabled(True) and not statcheck.enabled(False)
     monkeypatch.setenv("CONFLICT_STAT_CHECK", "0")
-    assert resolve(split, "medium") == base
-
-
-def test_env_and_argument_switch_it_on(monkeypatch):
-    assert not statcheck.enabled() and statcheck.enabled(True) and not statcheck.enabled(False)
-    monkeypatch.setenv("CONFLICT_STAT_CHECK", "1")
-    assert statcheck.enabled() and not statcheck.enabled(False)
+    assert not statcheck.enabled() and statcheck.enabled(True)
 
 
 def test_a_technical_signal_that_failed_loses_weight_and_the_trace_says_why():
@@ -61,8 +63,8 @@ def test_the_vote_moves_when_the_check_is_on(monkeypatch):
     monkeypatch.setattr(statcheck, "load", lambda *a: ev(-0.01, -0.02, "medium"))
     # medium: 1.5 x 0.8 each side is a dead heat, so both sides are shown; with technical halved, bullish 0.60 vs 1.20
     split = [F("technical", "bullish", 0.8), F("value", "bearish", 0.8)]
-    off = resolve(split, "medium")
-    on = resolve(split, "medium", stat_check=True)
+    off = resolve(split, "medium", stat_check=False)
+    on = resolve(split, "medium")
     assert off["rule"] == 4 and off["show_both_sides"] and "stat_check" not in off
     assert on["stat_check"]["factor"] == 0.5 and "stat check" in on["trace"]
     assert (on["rule"], on["stance"], on["show_both_sides"]) == (3, "bearish", False)
@@ -90,3 +92,10 @@ def test_the_saved_evidence_file_is_readable_and_covers_all_horizons():
     for h in ("short", "medium", "long"):
         ok, _ = statcheck.technical_passes(h, d)
         assert ok is False        # the committed result: the trend call has not beaten chance at any horizon
+
+
+@pytest.mark.parametrize("conf", [0.3, 0.5, 0.7, 0.9])
+def test_a_margin_of_exactly_the_threshold_wins_whatever_the_float_rounding(conf):
+    # short horizon with technical halved: 1.5 x c against 1.0 x c is exactly a 20% margin for every c
+    r = resolve([F("technical", "bullish", conf), F("value", "bearish", conf)], "short")
+    assert (r["rule"], r["stance"]) == (3, "bullish")
