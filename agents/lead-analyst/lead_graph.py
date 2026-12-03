@@ -298,7 +298,11 @@ def run(question: str, *, horizon: str | None = None, portfolio: str | None = No
     if use_llm:
         try:
             p = llm_steps.plan(question)
-            planned, tickers, plan_source = p["agents"], p["tickers"] or tickers, "llm"
+            # Same securities found both ways: keep the code's symbols, which pick the listing the data layer
+            # is set up for (Toyota is 7203.T in yen here; the model answers TM, the New York ADR).
+            if len(p["tickers"]) != len(tickers):
+                tickers = p["tickers"] or tickers
+            planned, plan_source = p["agents"], "llm"
             if not planned:
                 plan_source = "llm (no specialist matched)"
         except llm.LLMError as e:
