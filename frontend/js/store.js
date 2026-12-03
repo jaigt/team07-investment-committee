@@ -24,6 +24,7 @@ function saveConversations(list) {
 // The ids and names of this browser's portfolios: [{ id, label, n }]. There are no accounts, so the server never
 // lists portfolios, and anyone who knows an id can read that portfolio.
 const MINE_KEY = "committee.portfolios";
+const PICK_KEY = "committee.selected";      // the portfolio picked next to the question box
 function loadMine() { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch { return []; } }
 function rememberMine(list) { try { localStorage.setItem(MINE_KEY, JSON.stringify(list)); } catch {} }
 const newPortfolioId = () => "p-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");

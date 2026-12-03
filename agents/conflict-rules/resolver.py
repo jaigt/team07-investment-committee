@@ -97,8 +97,8 @@ def resolve(findings, horizon=None, stat_check: bool | None = None) -> dict:
             raise ValueError(f"unknown horizon {horizon!r}")
         w, check = statcheck.adjust(w, horizon, stat_check)
         note = {"stat_check": check} if check else {}
-        tail = (f"; stat check: {check['agent']} weight x{check['factor']:g} ({check['why']})"
-                if check.get("agent") and check["factor"] != 1.0 else "")
+        cut = [c for c in check.get("checks", []) if c["factor"] != 1.0]
+        tail = "; stat check: " + "; ".join(f"{c['agent']} weight x{c['factor']:g} ({c['why']})" for c in cut) if cut else ""
         up, down = _votes(findings, w)
         total = up + down
         if total > 0 and abs(up - down) / total >= MARGIN - 1e-9:      # 'at least', so a margin of exactly MARGIN wins

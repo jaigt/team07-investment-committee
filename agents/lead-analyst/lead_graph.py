@@ -231,7 +231,11 @@ def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
             audit.record(log.db_path, "output", "escalated", "needs_review", run_id=req.run_id, detail=r, question=req.question)
         guards = {"status": verdict.status, "input_flags": [], "events": [e.as_dict() for e in verdict.events],
                   "escalate": bool(reasons), "reasons": reasons, "consistency": score}
-        out = {"answer": verdict.answer, "guards": guards}
+        answer = verdict.answer
+        if not req.portfolio and any(f.agent == "risk" and f.evidence for f in state.get("checked", [])):
+            # risk_manager falls back to the demo portfolio; the drafted wording ("your TSM") can hide that
+            answer = DEMO_NOTICE + " " + answer
+        out = {"answer": answer, "guards": guards}
         if verdict.used_plain:
             out["draft_source"] = "plain (llm draft failed the output guard)"
             if state.get("ownership"):      # ownership said the LLM worded it; the guard has since replaced that
@@ -274,6 +278,10 @@ def _stopped(req: Request, answer: str, status: str, rule: str, flags: list[str]
             "ownership": None, "confidence": {"llm": None, "statistical": []},
             "guards": {"status": status, "input_flags": flags, "events": [], "escalate": status == "held",
                        "reasons": reasons if status == "held" else [], "consistency": None}}
+
+
+DEMO_NOTICE = ("No portfolio is selected, so these figures are for the demo portfolio, not yours. "
+               "Choose your portfolio next to the question box to see your own.")
 
 
 def run(question: str, *, horizon: str | None = None, portfolio: str | None = None,

@@ -160,7 +160,7 @@ def test_a_holding_without_prices_is_left_out_with_a_plain_sentence(log, live):
 
 def test_portfolio_with_no_saved_holdings_says_so(log, live):
     res = brief(Request("How is my portfolio?", "r1", portfolio="nobody"), log)
-    assert res["text"] == "I have no holdings saved for portfolio nobody, so I cannot brief on it."
+    assert res["text"] == "I have no holdings saved for your portfolio, so I cannot brief on it."
 
 
 def test_no_market_data_says_so_instead_of_failing(log, live):

@@ -180,7 +180,7 @@ def test_no_saved_holdings_gives_a_neutral_finding_and_fetches_nothing(log, fake
     fake_prices({"AAPL": 200.0})
     f = risk_manager(req(portfolio="nobody"), log)
     assert f.stance == "neutral" and f.risk_flags == [] and f.evidence == []
-    assert f.summary == "I have no holdings saved for portfolio nobody, so I cannot assess its risk."
+    assert f.summary == "I have no holdings saved for your portfolio, so I cannot assess its risk."
     assert log.for_run("r1") == []
 
 
@@ -583,3 +583,12 @@ def test_beta_says_so_when_factors_are_unavailable(log, tmp_path, monkeypatch):
     f = risk_manager(req("What is my beta?"), log)
     assert "I could not compute the portfolio's beta" in f.summary
     assert "Annualized volatility" in f.summary
+
+
+def test_a_private_portfolio_id_never_appears_in_the_answer():
+    import inspect
+    import risk_manager as rm
+    assert rm._owner("p-ffbe25028743d4bb548104f3a6288d2f") == "Your portfolio"
+    assert rm._owner("demo") == "The demo portfolio"
+    src = inspect.getsource(rm)
+    assert "{portfolio} portfolio" not in src and "{out['portfolio']} portfolio" not in src
