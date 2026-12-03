@@ -66,10 +66,13 @@ def strategy_row(res: bt.Result, ew: bt.Result, spy: pd.Series, mult: float = 1.
 MIN_SEGMENT_NAMES = 6   # a point-in-time segment starts once this many of its stocks can be ranked
 
 
-def run_set(inp: bt.Inputs, cols: list[str], mask: pd.DataFrame | None, freqs, spy: pd.Series) -> dict:
-    """Every variant and frequency on one set of stocks, all starting on the same day."""
+def run_set(inp: bt.Inputs, cols: list[str], mask: pd.DataFrame | None, freqs, spy: pd.Series) -> dict | None:
+    """Every variant and frequency on one set of stocks, all starting on the same day. None for a point-in-time
+    set that never holds MIN_SEGMENT_NAMES rankable stocks (a small universe split three ways)."""
     elig = inp.eligible[cols] if mask is None else inp.eligible[cols] & mask[cols].fillna(False).astype(bool)
     start = bt.first_signal_day(elig) if mask is None else bt.first_signal_day(elig, MIN_SEGMENT_NAMES, half=False)
+    if start is None and mask is not None:
+        return None
     out = {"start": start}
     for freq in freqs:
         ew = bt.simulate(inp, 1.0, 0.0, freq, cols, mask, equal_weight=True, start=start)
@@ -134,6 +137,10 @@ def segment_table(sets: dict, keys: dict[str, str], label: str) -> list[str]:
          "| Max drawdown |",
          "|---|---|---:|---|---|---|---:|---:|---:|---:|"]
     for key, shown in keys.items():
+        if sets.get(key) is None:
+            L.append(f"| {shown} | too few stocks (fewer than {MIN_SEGMENT_NAMES} can be ranked on any day) "
+                     "|  |  |  |  |  |  |  |  |")
+            continue
         for name in ["equal weight", *VARIANTS]:
             r = sets[key][(name, SEGMENT_FREQ)]
             vs = "" if name == "equal weight" else _d(r, "ew")
@@ -230,7 +237,7 @@ def to_markdown(out: dict, meta: dict) -> str:
 
     def listed(test) -> str:
         hits = [f"{name} ({'whole universe' if s == 'all' else s}, {f})" for s, f in runs for name in VARIANTS
-                if test(sets[s][(name, f)])]
+                if sets.get(s) is not None and test(sets[s][(name, f)])]
         return ", ".join(hits) if hits else "none"
     L += ["", "## Reading the tables", "",
           "Net Sharpe above the equal-weight stocks of the same set, with the whole 95% interval of the difference above "
