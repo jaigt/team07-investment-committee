@@ -538,3 +538,48 @@ def test_selling_what_is_not_held_or_more_than_is_held(log, tmp_path, fake_price
     post = log.for_run("r1")[-1]["output"]["post_trade"]
     assert post["sold_shares"] == 10 and "You hold 10 AAPL shares" in f.summary
     assert "AAPL would leave it" in f.summary and clean(f.summary, log) == []
+
+
+# ---- beta: only when the question asks, matching evaluation/answer_key.py ----
+
+def _beta_setup(monkeypatch, log, tmp_path, factors_ok=True):
+    from datalayer import factors
+    rng = np.random.default_rng(0)
+    days = pd.bdate_range("2026-01-01", periods=60)
+    mkt = pd.Series(rng.normal(0, 0.01, len(days)), index=days)
+    ret = pd.Series(1.5 * mkt.values, index=days)
+    close = (1 + ret).cumprod() * 100
+    monkeypatch.setattr(prices, "_download", lambda t, p, c: pd.DataFrame({"Close": close}))
+    frame = pd.DataFrame({"mkt_rf": mkt, "smb": 0.0, "hml": 0.0, "rf": 0.0})
+
+    def get_factors(start=None, log=None, **kw):
+        if not factors_ok:
+            raise prices.DataUnavailable("no factors")
+        log.record("get_factors", {"start": start}, {"n_days": len(frame), "latest_mkt_rf": 0.001},
+                   source="ken_french", as_of_date="2026-03-20")
+        return frame
+    monkeypatch.setattr(factors, "get_factors", get_factors)
+    save(log, tmp_path, {"AAPL": 10})
+
+
+def test_beta_is_stated_when_asked_and_survives_the_fact_checker(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path)
+    f = risk_manager(req("What is my portfolio's beta against the market?"), log)
+    assert "beta against the market was 1.50" in f.summary
+    assert clean(f.summary, log) == []
+    out = [e for e in log.for_run("r1") if e["tool"] == "portfolio_weights"][0]["output"]
+    assert out["beta"] == pytest.approx(1.5, abs=1e-4)
+
+
+def test_beta_is_left_out_unless_asked(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path)
+    f = risk_manager(req(), log)
+    assert "beta" not in f.summary
+    assert not [e for e in log.for_run("r1") if e["tool"] == "get_factors"]
+
+
+def test_beta_says_so_when_factors_are_unavailable(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path, factors_ok=False)
+    f = risk_manager(req("What is my beta?"), log)
+    assert "I could not compute the portfolio's beta" in f.summary
+    assert "Annualized volatility" in f.summary

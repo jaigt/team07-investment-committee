@@ -50,6 +50,7 @@ PERIOD = "1y"
 LIMIT_FLAG = "single_stock_limit"
 _FRONTIER = re.compile(r"efficient\s+frontier|optimal\s+(?:portfolio|weights?|allocation|mix)|\boptimi[sz]e\b|"
                        r"\bmax(?:imum|imi[sz]e)?\s+sharpe|minimum[\s-]variance|\bmean[\s-]variance", re.IGNORECASE)
+_BETA = re.compile(r"\bbeta\b", re.IGNORECASE)
 _VERB = r"(?:add|buy|purchase|get|pick\s+up|put|invest|move|spend)"
 _SHARES = re.compile(rf"\b{_VERB}\s+(?:another\s+|an\s+additional\s+)?([1-9][0-9,]*)\s+(?:more\s+|additional\s+)?shares\b",
                      re.IGNORECASE)
@@ -281,6 +282,26 @@ def vs_spy(holdings: list[dict], histories: dict, log, period: str) -> dict:
         return {}
 
 
+def portfolio_beta(holdings: list[dict], histories: dict, log) -> dict:
+    """Beta of today's weights on the market, from daily returns on the dates they share with the Ken French factors:
+    cov(portfolio - rf, mkt_rf) / var(mkt_rf), as in evaluation/answer_key.py. {} if factors are unavailable."""
+    from datalayer.factors import get_factors
+    from datalayer.prices import DataUnavailable
+    try:
+        factors = get_factors(log=log)
+    except DataUnavailable:
+        return {}
+    held = {h["ticker"]: histories[h["ticker"]] for h in holdings}
+    returns = pd.concat(held, axis=1, join="inner").pct_change(fill_method=None).dropna()
+    shares = pd.Series({h["ticker"]: float(h["shares"]) for h in holdings})
+    values = shares * pd.Series({t: s.iloc[-1] for t, s in held.items()})
+    aligned = factors.join((returns @ (values / values.sum())).rename("portfolio"), how="inner")
+    if len(aligned) < 30 or not aligned.mkt_rf.var() > 0:
+        return {}
+    return {"beta": round(float((aligned.portfolio - aligned.rf).cov(aligned.mkt_rf) / aligned.mkt_rf.var()), 6),
+            "beta_start": aligned.index[0].date().isoformat(), "beta_end": aligned.index[-1].date().isoformat()}
+
+
 def frontier_summary(f: dict) -> str:
     """Plain sentences for the efficient frontier; every figure is in the logged `frontier` block."""
     now, best, safe = f["current"], f["max_sharpe"], f["min_variance"]
@@ -340,6 +361,11 @@ def _summary(portfolio: str, out: dict) -> str:
         if "spy_return" in out:
             s.append(f"Over the same dates ({out['return_start']} to {out['return_end']}) your current holdings "
                      f"returned {_pct(out['portfolio_return'])}%, against {_pct(out['spy_return'])}% for SPY.")
+        if "beta" in out:
+            s.append(f"Your portfolio's beta against the market was {_num(out['beta'], '0.01')}, from daily returns "
+                     f"on the dates it shares with the Ken French factors ({out['beta_start']} to {out['beta_end']}).")
+        elif out.get("beta_requested"):
+            s.append("I could not compute the portfolio's beta because the market factor data was unavailable.")
     else:
         s.append("I need sufficient overlapping price history for every holding to estimate portfolio volatility and Value at Risk.")
     return " ".join(s)
@@ -500,6 +526,8 @@ def risk_manager(req: Request, log, period: str = PERIOD,
         out.update(historical_risk(holdings, histories))
         if "volatility" in out:
             out.update(vs_spy(holdings, histories, log, period))
+            if _BETA.search(req.question):
+                out.update(portfolio_beta(holdings, histories, log) or {"beta_requested": True})
 
     trade_summary = ""
     breaches = out["breaches"]
