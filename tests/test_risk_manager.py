@@ -6,6 +6,7 @@ temporary database. No network.
 """
 import random
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -356,3 +357,184 @@ def test_a_purchase_of_a_stock_without_prices_says_so_and_flags_nothing(log, tmp
     f = risk_manager(Request(question="Should I buy 5 shares of Nvidia?", run_id="r1", portfolio="demo",
                              tickers=["NVDA"]), log)
     assert "I need prices for NVDA" in f.summary and f.risk_flags == []
+
+
+def test_risk_contributions_add_to_one_and_match_the_volatility_by_hand():
+    from risk_manager import risk_contributions
+    rng = np.random.default_rng(0)
+    r = pd.DataFrame({"A": rng.normal(0, 0.02, 250), "B": rng.normal(0, 0.01, 250)})
+    w = pd.Series({"B": 0.5, "A": 0.5})
+    rc = risk_contributions(r, w)
+    cov = r.cov().to_numpy()
+    wv = np.array([0.5, 0.5])
+    by_hand = wv * (cov @ wv) / (wv @ cov @ wv)
+    assert list(rc) == ["A", "B"]                                      # the more volatile stock first
+    assert rc["A"] == pytest.approx(by_hand[0], abs=1e-6) and sum(rc.values()) == pytest.approx(1, abs=1e-5)
+    assert np.sqrt(wv @ cov @ wv * 252) == pytest.approx((r @ wv).std() * np.sqrt(252))   # same volatility as reported
+
+
+def test_a_hedge_gets_a_negative_share_and_one_holding_gets_none():
+    from risk_manager import risk_contributions
+    x = np.random.default_rng(1).normal(0, 0.01, 250)
+    r = pd.DataFrame({"STOCK": x, "HEDGE": -0.5 * x + np.random.default_rng(2).normal(0, 0.001, 250)})
+    rc = risk_contributions(r, pd.Series({"STOCK": 0.8, "HEDGE": 0.2}))
+    assert rc["HEDGE"] < 0 < 1 < rc["STOCK"]
+    assert risk_contributions(r[["STOCK"]], pd.Series({"STOCK": 1.0})) == {}
+
+
+def test_the_volatility_breakdown_is_logged_stated_and_passes_the_fact_check(log, tmp_path, monkeypatch):
+    save(log, tmp_path, {"AAPL": 2, "VTI": 1})
+    rng = np.random.default_rng(4)
+    paths = {"AAPL": 100 * np.cumprod(1 + rng.normal(0, 0.03, len(DAYS))),
+             "VTI": 100 * np.cumprod(1 + rng.normal(0, 0.01, len(DAYS)))}
+    monkeypatch.setattr(prices, "_download",
+                        lambda ticker, period, cache_dir: pd.DataFrame({"Close": paths[ticker]}, index=DAYS))
+    finding = risk_manager(req(), log)
+    out = log.for_run("r1")[-1]["output"]
+    rc = out["risk_contributions"]
+    assert list(rc) == ["AAPL", "VTI"] and sum(rc.values()) == pytest.approx(1, abs=1e-5)
+    aapl_weight = next(p["weight"] for p in out["positions"] if p["ticker"] == "AAPL")
+    assert rc["AAPL"] > aapl_weight                                     # the volatile stock carries more risk than value
+    assert f"AAPL is {aapl_weight * 100:.2f}% of the value" in finding.summary
+    assert "Share of that volatility by holding: AAPL" in finding.summary
+    assert clean(finding.summary, log) == []
+
+
+# ---- what-if sales, trims and swaps; risk before and after every trade ----
+
+def test_parse_sale_reads_trims_sales_and_swaps():
+    from risk_manager import parse_sale
+    sale = lambda q, t=(): parse_sale(q, list(t))
+    assert sale("What happens to my risk if I trim my Apple position by half?") == \
+        {"side": "sell", "ticker": "AAPL", "buy": None, "kind": "fraction", "amount": 0.5}
+    assert sale("What if I sell all my TSM and buy VTI with the proceeds?", ["TSM", "VTI"]) == \
+        {"side": "sell", "ticker": "TSM", "buy": "VTI", "kind": "all", "amount": 1.0}
+    assert sale("What if I sell 10 shares of AAPL?")["kind"] == "shares"
+    assert sale("Sell $5,000 of Apple")["amount"] == 5000.0
+    assert sale("What if I trim NVDA to 10% of my portfolio?") == \
+        {"side": "sell", "ticker": "NVDA", "buy": None, "kind": "target", "amount": pytest.approx(0.1)}
+    assert sale("What if I reduce my Apple position by 25%?")["amount"] == pytest.approx(0.25)
+    assert sale("Swap my Tesla for Microsoft")[("ticker")] == "TSLA" and sale("Swap my Tesla for Microsoft")["buy"] == "MSFT"
+    assert sale("sell my Nvidia and put the money into VTI")["buy"] == "VTI"
+
+
+def test_parse_sale_leaves_unclear_trades_to_the_plain_answer():
+    from risk_manager import parse_sale
+    for q in ("What if I trim Apple?",                      # no amount
+              "Buy 10 shares of AAPL and sell TSM",          # a purchase named first
+              "Sell TSM and buy 10 shares of VTI",           # the purchase has its own amount
+              "Sell AAPL and MSFT",                          # two stocks sold
+              "Is the Fed going to cut rates?", "How risky is my portfolio?"):
+        assert parse_sale(q, []) is None, q
+    assert parse_sale("If I add 50 shares of NVDA, does my portfolio get riskier?", []) is None
+
+
+SNAPSHOT_DAYS = pd.bdate_range("2025-11-21", "2026-11-20")
+
+
+@pytest.fixture
+def snapshot(tmp_path, monkeypatch):
+    """A small answer-key snapshot (holdings and closes) and the same closes served to the risk manager."""
+    import json
+    rng = np.random.default_rng(11)
+    n = len(SNAPSHOT_DAYS)
+    vol = {"AAPL": 0.02, "TSM": 0.025, "VTI": 0.01, "NVDA": 0.03}
+    closes = {t: pd.Series(100 * np.cumprod(1 + rng.normal(0.0004, v, n)), index=SNAPSHOT_DAYS, name="Close")
+              for t, v in vol.items()}
+    closes["NVDA"] = closes["NVDA"].iloc[60:] * 1.5           # a shorter history: post-trade dates differ for Q30
+    root = tmp_path / "snap"
+    root.mkdir()
+    holdings = {"AAPL": 30.0, "TSM": 25.0, "VTI": 40.0}      # floats, as the data layer saves them
+    (root / "holdings_demo.json").write_text(json.dumps([{"ticker": t, "shares": s} for t, s in holdings.items()]))
+    (root / "peer_groups.json").write_text(json.dumps({"groups": {}}))
+    for t, c in closes.items():
+        c.rename_axis("Date").to_frame().to_csv(root / f"price_{t}.csv")
+    monkeypatch.setattr(prices, "_download",
+                        lambda ticker, period, cache_dir: closes[ticker].to_frame() if ticker in closes else pd.DataFrame())
+    return root, holdings
+
+
+def answer_key_numbers(root, qid):
+    import csv
+    from evaluation import answer_key
+    with open("evaluation/queries/questions.csv", newline="", encoding="utf-8") as f:
+        row = next(r for r in csv.DictReader(f) if r["id"] == qid)
+    return row["question"], {k: v["value"] for k, v in answer_key.build(root, [row], "2026-11-21")[qid]["numbers"].items()}
+
+
+@pytest.mark.parametrize("qid", ["Q24", "Q25", "Q30"])
+def test_what_if_risk_before_and_after_matches_the_answer_key(qid, snapshot, log, tmp_path):
+    root, holdings = snapshot
+    question, key = answer_key_numbers(root, qid)
+    save(log, tmp_path, holdings)
+    finding = risk_manager(Request(question=question, run_id="r1", portfolio="demo"), log)
+    out = log.for_run("r1")[-1]["output"]
+    post = out["post_trade"]["risk"]
+    assert set(key) == {"volatility", "max_drawdown", "post_trade_volatility", "post_trade_max_drawdown"}
+    assert out["volatility"] == pytest.approx(key["volatility"], abs=1e-9)
+    assert out["max_drawdown"] == pytest.approx(key["max_drawdown"], abs=1e-9)
+    assert post["volatility"] == pytest.approx(key["post_trade_volatility"], abs=1e-9)
+    assert post["max_drawdown"] == pytest.approx(key["post_trade_max_drawdown"], abs=1e-9)
+    stated = f"from {float(key['volatility']) * 100:.2f}% before the trade to {key['post_trade_volatility'] * 100:.2f}%"
+    assert stated in finding.summary
+    assert clean(finding.summary, log) == []
+
+
+def test_q24_trim_holds_the_proceeds_as_cash(snapshot, log, tmp_path):
+    root, holdings = snapshot
+    save(log, tmp_path, holdings)
+    risk_manager(req("What happens to my risk if I trim my Apple position by half?"), log)
+    out = log.for_run("r1")[-1]["output"]
+    post, before = out["post_trade"], {p["ticker"]: p for p in out["positions"]}
+    assert post["sold_shares"] == pytest.approx(15) and post["bought_ticker"] is None
+    assert post["cash"] == pytest.approx(before["AAPL"]["value"] / 2, abs=0.01)
+    assert post["portfolio_value"] == pytest.approx(out["portfolio_value"], abs=0.01)    # value moves to cash, not out
+    aapl = next(p for p in post["positions"] if p["ticker"] == "AAPL")
+    assert aapl["weight"] == pytest.approx(before["AAPL"]["weight"] / 2, abs=1e-6)
+
+
+def test_q25_swap_moves_the_whole_tsm_value_into_vti(snapshot, log, tmp_path):
+    root, holdings = snapshot
+    save(log, tmp_path, holdings)
+    f = risk_manager(req("What if I sell all my TSM and buy VTI with the proceeds?"), log)
+    out = log.for_run("r1")[-1]["output"]
+    post, before = out["post_trade"], {p["ticker"]: p for p in out["positions"]}
+    assert {p["ticker"] for p in post["positions"]} == {"AAPL", "VTI"} and "cash" not in post
+    assert post["bought_shares"] * before["VTI"]["last_close"] == pytest.approx(before["TSM"]["value"], rel=1e-3)
+    assert "Selling all 25 TSM shares" in f.summary and "TSM would leave it" in f.summary
+    assert "selling and buying costs about" in f.summary and "VTI and AAPL would each be over" in f.summary
+
+
+def test_q30_purchase_states_whether_the_portfolio_gets_riskier(snapshot, log, tmp_path):
+    root, holdings = snapshot
+    save(log, tmp_path, holdings)
+    f = risk_manager(req("If I add 50 shares of NVDA, does my portfolio get riskier?"), log)
+    risk = log.for_run("r1")[-1]["output"]["post_trade"]["risk"]
+    assert risk["history_start"] == SNAPSHOT_DAYS[60].date().isoformat()     # aligned on NVDA's shorter history
+    assert "so by volatility the portfolio would be riskier" in f.summary or "less risky" in f.summary
+
+
+def test_trimming_a_breach_to_the_limit_clears_the_risk_flag(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 50, "VTI": 50, "MSFT": 50, "KO": 50, "PG": 50, "JNJ": 50, "XOM": 50, "JPM": 50,
+                         "WMT": 50, "NVDA": 200})
+    fake_prices({t: 100.0 for t in ("AAPL", "VTI", "MSFT", "KO", "PG", "JNJ", "XOM", "JPM", "WMT", "NVDA")})
+    plain = risk_manager(req("How risky is my portfolio?"), log)
+    assert plain.risk_flags == ["single_stock_limit"]
+    f = risk_manager(req("What if I trim NVDA to 10% of my portfolio?"), log)
+    post = log.for_run("r1")[-1]["output"]["post_trade"]
+    nvda = next(p for p in post["positions"] if p["ticker"] == "NVDA")
+    assert nvda["weight"] == pytest.approx(0.10, abs=1e-6) and post["breaches"] == []
+    assert f.risk_flags == [] and f.stance == "neutral"
+    assert "No holding would be over the 10% single-stock limit." in f.summary
+    assert clean(f.summary, log) == []
+
+
+def test_selling_what_is_not_held_or_more_than_is_held(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 10, "VTI": 10})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0, "TSLA": 50.0})
+    f = risk_manager(req("What if I sell all my Tesla?"), log)
+    assert "holds no TSLA, so there is nothing to sell" in f.summary
+    f = risk_manager(req("What if I sell 25 shares of AAPL?"), log)
+    post = log.for_run("r1")[-1]["output"]["post_trade"]
+    assert post["sold_shares"] == 10 and "You hold 10 AAPL shares" in f.summary
+    assert "AAPL would leave it" in f.summary and clean(f.summary, log) == []

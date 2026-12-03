@@ -47,6 +47,7 @@ class Result:
     cost: np.ndarray          # daily cost at 1x the cost model, as a fraction of the portfolio
     traded: np.ndarray        # sum of |weight change| on each day (0 on days with no trade)
     holdings: int             # stocks held after the last trade
+    weights: np.ndarray | None = None   # the book at the close of the last day, after any trade that day
 
     def net(self, mult: float = 1.0) -> np.ndarray:
         return self.gross - mult * self.cost
@@ -84,6 +85,17 @@ def segment_mask(cap: pd.DataFrame, seg: str) -> pd.DataFrame:
     return (cap >= lo) & (cap < hi)
 
 
+LIQUIDITY_TIERS = ("high", "mid", "low")
+
+
+def liquidity_mask(pct: pd.DataFrame, tier: str) -> pd.DataFrame:
+    """Point-in-time membership by liquidity: the stock's dollar-volume percentile that day falls in `tier`, the same
+    bands that set its trading cost (common.costs.liquidity_tier). False where the percentile is not known yet."""
+    if tier not in LIQUIDITY_TIERS:
+        raise ValueError(f"unknown liquidity tier {tier!r}")
+    return pct.apply(lambda col: col.map(lambda p: not pd.isna(p) and costs.liquidity_tier(float(p)) == tier))
+
+
 def rebalance_days(index: pd.DatetimeIndex, freq: str) -> np.ndarray:
     """Positions of the last trading day of each week, month or quarter."""
     pos = pd.Series(np.arange(len(index)), index=index)
@@ -115,30 +127,32 @@ def first_signal_day(eligible: pd.DataFrame, min_names: int = 3, half: bool = Tr
 
 def simulate(inp: Inputs, w_mom: float, w_rev: float, freq: str = "monthly", columns: list[str] | None = None,
              mask: pd.DataFrame | None = None, equal_weight: bool = False, top_fraction: float = TOP_FRACTION,
-             lag: int = LAG, start: int | None = None) -> Result:
+             lag: int = LAG, start: int | None = None, stop: int | None = None,
+             w0: np.ndarray | None = None) -> Result:
     """Run the strategy on `columns` (default: all). `mask` narrows eligibility day by day (point-in-time segments).
-    `start` fixes the first signal day so runs at different frequencies cover the same days."""
+    `start` fixes the first signal day so runs at different frequencies cover the same days. `stop` ends the run
+    before that day's position, and `w0` is the book held going into the first trade day (default: all cash), so a
+    walk-forward run can chain one window onto the next and pay the real turnover of switching."""
     cols = list(columns or inp.returns.columns)
     elig = inp.eligible[cols] if mask is None else inp.eligible[cols] & mask[cols].fillna(False).astype(bool)
     score = (w_mom * inp.momentum[cols] + w_rev * inp.reversal[cols]).to_numpy()
     R = inp.returns[cols].fillna(0.0).to_numpy()
     E = elig.to_numpy()
     B = np.nan_to_num(inp.cost_bps[cols].to_numpy(), nan=costs.DEFAULT_BPS)
-    T = len(R)
+    T = len(R) if stop is None else min(stop, len(R))
     first = first_signal_day(elig) if start is None else start
     if first is None or first + lag >= T:
         raise ValueError("too little history to start the backtest")
     signal_days = [first] + [p for p in rebalance_days(inp.returns.index, freq) if p > first]
     trade_at = {p + lag: p for p in signal_days if p + lag < T}
     begin = first + lag
-    w = np.zeros(len(cols))
+    w = np.zeros(len(cols)) if w0 is None else np.asarray(w0, dtype=float).copy()
     gross, cost, traded = np.zeros(T), np.zeros(T), np.zeros(T)
     for d in range(begin, T):
-        if d > begin:
-            rp = float(w @ R[d])
-            gross[d] = rp
-            if 1 + rp > 0:
-                w = w * (1 + R[d]) / (1 + rp)
+        rp = float(w @ R[d])                      # from cash this is 0 on the buy day, as before
+        gross[d] = rp
+        if 1 + rp > 0:
+            w = w * (1 + R[d]) / (1 + rp)
         if d in trade_at:
             s = trade_at[d]
             target = target_weights(score[s], E[s], top_fraction, equal_weight)
@@ -146,5 +160,5 @@ def simulate(inp: Inputs, w_mom: float, w_rev: float, freq: str = "monthly", col
             traded[d] = dw.sum()
             cost[d] = float((dw * B[d]).sum()) / 10_000
             w = target
-    return Result(dates=inp.returns.index[begin:], gross=gross[begin:], cost=cost[begin:], traded=traded[begin:],
-                  holdings=int((w > 0).sum()))
+    return Result(dates=inp.returns.index[begin:T], gross=gross[begin:], cost=cost[begin:], traded=traded[begin:],
+                  holdings=int((w > 0).sum()), weights=w)

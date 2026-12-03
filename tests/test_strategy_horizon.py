@@ -120,5 +120,5 @@ def test_strategy_backtest_cli_compares_frequencies_costs_and_segments(tmp_path,
     sb.main(["--universe", str(_universe(tmp_path, c)), "--out", str(tmp_path)])
     md = (tmp_path / "strategy_backtest.md").read_text()
     for phrase in ("weekly", "monthly", "quarterly", "2x costs", "Net minus SPY", "| small | momentum |",
-                   "Survivorship"):
+                   "Survivorship", "## By liquidity tier", "## Walk-forward"):
         assert phrase in md, phrase

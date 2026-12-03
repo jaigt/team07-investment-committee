@@ -58,10 +58,10 @@ def mean_ci(x, block: int, reps: int = 2000, seed: int = 0) -> tuple[float, floa
 
 
 def max_drawdown(returns) -> float:
-    """Deepest fall from a running peak of the compounded return path, as a negative fraction."""
+    """Deepest fall from a running peak of the compounded return path, as a positive fraction (0.25 = a 25% fall)."""
     wealth = np.cumprod(1 + np.asarray(returns, dtype=float))
     peak = np.maximum.accumulate(np.r_[1.0, wealth])[1:]
-    return float((wealth / peak - 1).min()) if len(wealth) else 0.0
+    return float((1 - wealth / peak).max()) if len(wealth) else 0.0
 
 
 def annual_return(returns, periods: int = DAYS) -> float:
