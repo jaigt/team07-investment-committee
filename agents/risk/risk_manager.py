@@ -22,6 +22,13 @@ Historical risk uses overlapping adjusted closes over the requested period. Vola
 holding's share is w_i (S w)_i / w'S w for today's weights w and the sample covariance S of daily returns, so the
 shares add to 1 and a holding that moves against the rest has a negative share.
 
+What-if trades: a purchase (parse_trade: "add 100 shares of Apple"), or a sale, trim or swap (parse_sale: "trim my
+Apple position by half", "sell all my TSM and buy VTI with the proceeds", "sell 10 shares of AAPL", "trim NVDA to 10%").
+Sale proceeds are held as cash that earns nothing unless the question names a stock to buy with them, as in
+evaluation/answer_key.py. Every trade reports the weights, the single-stock limit, the trading cost, and the
+annualized volatility and maximum drawdown before and after the trade over the aligned price history, all logged in
+`post_trade`.
+
 Profit is shown next to what it costs: the portfolio's return over that history beside SPY's over the same dates
 (left out if SPY prices cannot be fetched), and, on a what-if purchase, the estimated trading cost from
 common/costs.py. Both are logged, so their sentences pass the fact checker.
@@ -83,6 +90,70 @@ def parse_trade(question: str, tickers: list[str]) -> dict | None:
     return None
 
 
+_SELL = re.compile(r"\b(?:sell(?:ing)?|trim(?:ming)?|cut(?:ting)?|reduc(?:e|ing)|dump(?:ing)?|unload(?:ing)?|"
+                   r"get(?:ting)?\s+rid\s+of|exit(?:ing)?|swap(?:ping)?|replac(?:e|ing))\b", re.IGNORECASE)
+_ALL_OUT = re.compile(r"^(?:sell|dump|unload|get|exit|swap|replac)", re.IGNORECASE)   # no amount named: the whole position
+_CONNECT = re.compile(r"\s*,?\s*\b(?:and\s+(?:then\s+)?(?:buy|put|invest|move|use|get)|then\s+(?:buy|put)|to\s+buy|"
+                      r"buy|into|for|with)\b", re.IGNORECASE)
+_NUMBER = r"([0-9][0-9,]*(?:\.[0-9]+)?)"
+_FRACTIONS = {"half": 0.5, "a third": 1 / 3, "one third": 1 / 3, "a quarter": 0.25, "one quarter": 0.25}
+
+
+def _tickers_in(text: str, known: list[str]) -> list[str]:
+    """Tickers named in part of a question, in order; limited to `known` when the request already named some."""
+    try:
+        import routing
+        found = routing.extract_tickers(text)
+    except Exception:
+        found = []
+    if known:
+        found = [t for t in found if t in known] or [t for t in known
+                                                     if re.search(rf"(?<![A-Za-z]){re.escape(t)}(?![A-Za-z])", text, re.I)]
+    return list(dict.fromkeys(found))
+
+
+def parse_sale(question: str, tickers: list[str]) -> dict | None:
+    """A what-if sale in the question, or None.
+
+    {"side": "sell", "ticker", "kind": all|fraction|shares|dollars|target, "amount", "buy": ticker or None}.
+    fraction is the share of the position sold, target the weight of the whole portfolio to trim down to. "buy" is
+    the stock the proceeds go into ("... and buy VTI with the proceeds", "swap Tesla for Microsoft"); without one the
+    proceeds stay as cash. A buy named before the sale, a buy with its own amount, or several stocks on one side is
+    not a single sale to price, so the answer is the plain risk answer.
+    """
+    m = _SELL.search(question)
+    if not m:
+        return None
+    first_buy = re.search(rf"\b{_VERB}\b", question, re.IGNORECASE)
+    if first_buy and first_buy.start() < m.start():
+        return None
+    rest = question[m.start():]
+    c = _CONNECT.search(rest, m.end() - m.start())
+    clause, after = (rest[:c.start()], rest[c.end():]) if c else (rest, "")
+    sold = _tickers_in(clause, tickers)
+    bought = _tickers_in(after, [t for t in tickers if t not in sold]) if after else []
+    if len(sold) != 1 or len(bought) > 1 or (bought and re.search(r"[0-9]", after)):
+        return None
+    out = {"side": "sell", "ticker": sold[0], "buy": bought[0] if bought else None}
+    pct = lambda x: float(x.replace(",", "")) / 100
+    if (x := re.search(rf"\b(?:down\s+)?to\s+{_NUMBER}\s*%", clause)) and 0 <= pct(x[1]) < 1:
+        return {**out, "kind": "target", "amount": pct(x[1])}
+    if (x := re.search(rf"\bby\s+{_NUMBER}\s*%|\b{_NUMBER}\s*%\s+of\s+(?:my|the|its)\b", clause)) \
+            and 0 < pct(x[1] or x[2]) <= 1:
+        return {**out, "kind": "fraction", "amount": pct(x[1] or x[2])}
+    if x := re.search(r"\b(half|a\s+third|one\s+third|a\s+quarter|one\s+quarter)\b", clause, re.IGNORECASE):
+        return {**out, "kind": "fraction", "amount": _FRACTIONS[re.sub(r"\s+", " ", x[1].lower())]}
+    if (x := re.search(rf"\b{_NUMBER}\s+(?:[A-Za-z.]+\s+)?shares\b", clause)) and float(x[1].replace(",", "")) > 0:
+        return {**out, "kind": "shares", "amount": float(x[1].replace(",", ""))}
+    if x := re.search(rf"\$\s?{_NUMBER}\s*(k|m)?\b", clause, re.IGNORECASE):
+        value = float(x[1].replace(",", "")) * {"k": 1_000, "m": 1_000_000}.get((x[2] or "").lower(), 1)
+        return {**out, "kind": "dollars", "amount": value} if value > 0 else None
+    if re.search(r"\b(?:all|entire|whole|everything|completely|fully)\b", clause, re.IGNORECASE) \
+            or _ALL_OUT.match(m[0]):
+        return {**out, "kind": "all", "amount": 1.0}
+    return None                     # "trim my Apple" names no amount
+
+
 def _pct(fraction: float) -> str:
     """A logged fraction as a percent with 2 decimals, rounded half up like the fact checker."""
     return str(Decimal(repr(fraction * 100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -93,11 +164,12 @@ def _num(x: float, places: str) -> str:
 
 
 def portfolio_weights(holdings: list[dict], closes: dict[str, float],
-                      weight_limit: float = WEIGHT_LIMIT) -> dict:
+                      weight_limit: float = WEIGHT_LIMIT, cash: float = 0.0) -> dict:
     """Value, weights and concentration of the holdings that have a close. Pure: no data pull, no log.
 
-    holdings: [{"ticker", "shares"}]; closes: {ticker: last close}.
-    Returns fractions rounded to 6 decimals and dollars rounded to cents.
+    holdings: [{"ticker", "shares"}]; closes: {ticker: last close}; cash: uninvested dollars (after a what-if sale),
+    which count in the portfolio value, so weights are of the whole portfolio. The concentration index is of the
+    invested holdings only. Returns fractions rounded to 6 decimals and dollars rounded to cents.
     Positions are sorted by weight, largest first.
     """
     priced = [h for h in holdings if h["ticker"] in closes]
@@ -107,17 +179,19 @@ def portfolio_weights(holdings: list[dict], closes: dict[str, float],
                   "last_close": round(float(closes[h["ticker"]]), 2),
                   "value": round(float(h["shares"]) * float(closes[h["ticker"]]), 2)}
                  for h in priced]
-    total = sum(p["value"] for p in positions)
-    if total <= 0:
+    invested = sum(p["value"] for p in positions)
+    total = invested + cash
+    if invested <= 0:
         raise ValueError("portfolio value is not positive")
     for p in positions:
         p["weight"] = round(p["value"] / total, 6)
     positions.sort(key=lambda p: (-p["weight"], p["ticker"]))
 
-    hhi = sum((p["value"] / total) ** 2 for p in positions)   # Herfindahl index: 1 = everything in one holding
+    hhi = sum((p["value"] / invested) ** 2 for p in positions)   # Herfindahl index: 1 = everything in one holding
     top = positions[0]
+    extra = {"cash": round(cash, 2), "cash_weight": round(cash / total, 6)} if cash else {}
     return {
-        "portfolio_value": round(total, 2),
+        "portfolio_value": round(total, 2), **extra,
         "positions": positions,
         "max_ticker": top["ticker"],
         "max_weight": top["weight"],
@@ -144,15 +218,17 @@ def fetch_histories(tickers: list[str], log, period: str) -> tuple[dict, list]:
     return histories, missing
 
 
-def historical_risk(holdings: list[dict], histories: dict) -> dict:
-    """Apply current portfolio weights to aligned daily adjusted-close returns."""
-    prices = pd.concat(histories, axis=1, join="inner")
+def historical_risk(holdings: list[dict], histories: dict, cash: float = 0.0) -> dict:
+    """Apply today's weights (of holdings plus cash, which earns nothing) to aligned daily adjusted-close returns of
+    the holdings. `histories` may hold extra tickers; only the holdings' are used."""
+    held = {h["ticker"]: histories[h["ticker"]] for h in holdings}
+    prices = pd.concat(held, axis=1, join="inner")
     returns = prices.pct_change(fill_method=None).dropna()
     if len(returns) < 2:
         return {}
     shares = pd.Series({h["ticker"]: h["shares"] for h in holdings})
-    values = shares * pd.Series({ticker: close.iloc[-1] for ticker, close in histories.items()})
-    total = values.sum()
+    values = shares * pd.Series({ticker: close.iloc[-1] for ticker, close in held.items()})
+    total = values.sum() + cash
     daily = returns @ (values / total)
     equity = pd.concat([pd.Series([1.0]), (1 + daily).cumprod()], ignore_index=True)
     var = max(0.0, -float(daily.quantile(0.05)))
@@ -269,6 +345,138 @@ def _summary(portfolio: str, out: dict) -> str:
     return " ".join(s)
 
 
+def _shares(x: float) -> str:
+    x = round(float(x), 2)
+    return f"{int(x):,}" if x.is_integer() else f"{x:,.2f}"
+
+
+def _risk_change(before: dict, after: dict) -> str:
+    """Volatility and maximum drawdown before and after a trade; every figure is logged."""
+    if "volatility" not in before or not after:
+        return " I need enough overlapping price history for every stock held after the trade to compare its risk."
+    pv, av = _pct(before["volatility"]), _pct(after["volatility"])
+    verdict = "riskier" if float(av) > float(pv) else "less risky" if float(av) < float(pv) else "about as risky"
+    return (f" Annualized volatility would go from {pv}% before the trade to {av}% after it, and maximum drawdown "
+            f"from {_pct(before['max_drawdown'])}% to {_pct(after['max_drawdown'])}% (after the trade over "
+            f"{after['history_start']} to {after['history_end']}), so by volatility the portfolio would be {verdict}.")
+
+
+def what_if(trade: dict, holdings: list[dict], histories: dict, closes: dict, out: dict, log, period: str,
+            weight_limit: float) -> tuple[str, list[str] | None]:
+    """Price a what-if purchase or sale, log it in out["post_trade"] and describe it.
+
+    Returns (summary, breaches after the trade), or (summary, None) to keep today's breaches.
+    """
+    limit = _pct(weight_limit).rstrip("0").rstrip(".")
+    sale = trade.get("side") == "sell"
+    t = trade["ticker"]
+    buy = trade.get("buy") if sale else t
+    wanted = [x for x in dict.fromkeys((t, buy)) if x]
+    need = [x for x in wanted if x not in histories]
+    if need:
+        extra, _ = fetch_histories(need, log, period)
+        histories = {**histories, **extra}
+        closes = {**closes, **{k: v.iloc[-1] for k, v in extra.items()}}
+    if out["missing"] or any(x not in closes for x in wanted):
+        return (f" I need prices for {' and '.join(wanted)} and all portfolio holdings to assess the proposed "
+                f"{'trade' if sale else 'purchase'}.", [])
+    before = portfolio_weights(holdings, closes, weight_limit)
+    bps = one_way_bps() / 10_000
+
+    if not sale:
+        total_before = before["portfolio_value"]
+        price = float(closes[t])
+        if trade["kind"] == "shares":
+            added = trade["amount"]
+        elif trade["kind"] == "percent":
+            added = total_before * trade["amount"] / price
+        else:
+            added = trade["amount"] / price
+        held = any(h["ticker"] == t for h in holdings)
+        proposed = ([dict(h, shares=h["shares"] + added) if h["ticker"] == t else h for h in holdings]
+                    if held else [*holdings, {"ticker": t, "shares": added}])
+        projected = portfolio_weights(proposed, closes, weight_limit)
+        position = next(p for p in projected["positions"] if p["ticker"] == t)
+        value = added * price
+        added_out = int(added) if float(added).is_integer() else round(added, 2)
+        post_risk = historical_risk(proposed, histories)
+        out["post_trade"] = {"side": "buy", "ticker": t, "added_shares": added_out, **projected,
+                             "trade_value": round(value, 2), "trade_cost_usd": round(trade_cost(value), 2),
+                             "trade_cost_fraction": bps, "risk": post_risk}
+        limit_result = "above" if t in projected["breaches"] else "at or below"
+        if trade["kind"] == "shares":
+            lead = f" Assuming the {added_out} additional {t} shares are funded with new cash, "
+        else:
+            lead = (f" Assuming ${value:,.2f} of new cash is put into {t} "
+                    f"(about {added_out:,} shares at the latest price), ")
+        text = (f"{lead}{t} would be {_pct(position['weight'])}% of the portfolio, "
+                f"{limit_result} the {limit}% single-stock limit. "
+                f"Buying them is about ${value:,.2f}; at an assumed trading cost of "
+                f"{_pct(bps)}% that costs about ${trade_cost(value):,.2f}.")
+        if trade["kind"] == "percent":
+            current = next((p["weight"] for p in before["positions"] if p["ticker"] == t), 0.0)
+            reallocated = round(current + trade["amount"], 6)
+            out["post_trade"]["reallocated_weight"] = reallocated
+            text += (f" If the money came from selling other holdings instead, {t} would be "
+                     f"{_pct(reallocated)}% of the portfolio.")
+        return text + _risk_change(out, post_risk), projected["breaches"]
+
+    kind, amount = trade["kind"], trade["amount"]
+    held = sum(float(h["shares"]) for h in holdings if h["ticker"] == t)
+    out["post_trade"] = {"side": "sell", "ticker": t, "kind": kind, "requested": amount}
+    if held <= 0:
+        return f" Your {out['portfolio']} portfolio holds no {t}, so there is nothing to sell.", None
+    price, total = float(closes[t]), before["portfolio_value"]
+    sold = {"all": held, "fraction": held * amount, "shares": min(amount, held),
+            "dollars": min(amount / price, held), "target": max(0.0, held - amount * total / price)}[kind]
+    if sold <= 0:
+        weight = next(p["weight"] for p in before["positions"] if p["ticker"] == t)
+        return (f" {t} is {_pct(weight)}% of the portfolio, already at or below {_pct(amount)}%, "
+                f"so there is nothing to trim.", None)
+    remaining = 0.0 if sold >= held - 1e-9 else held - sold
+    sale_value = sold * price
+    proposed = [dict(h, shares=remaining) if h["ticker"] == t else h for h in holdings]
+    proposed = [h for h in proposed if h["shares"] > 0]
+    cash, bought = sale_value, 0.0
+    if buy:
+        bought, cash = sale_value / float(closes[buy]), 0.0
+        if any(h["ticker"] == buy for h in proposed):
+            proposed = [dict(h, shares=h["shares"] + bought) if h["ticker"] == buy else h for h in proposed]
+        else:
+            proposed = [*proposed, {"ticker": buy, "shares": bought}]
+    cost = trade_cost(sale_value) + (trade_cost(sale_value) if buy else 0.0)
+    out["post_trade"].update({"sold_shares": round(sold, 6), "sale_value": round(sale_value, 2),
+                              "bought_ticker": buy, "bought_shares": round(bought, 6),
+                              "trade_cost_usd": round(cost, 2), "trade_cost_fraction": bps})
+    capped = (f" You hold {_shares(held)} {t} shares, so that is the most that can be sold."
+              if kind in ("shares", "dollars") and remaining == 0 and sold < (amount if kind == "shares"
+                                                                             else amount / price) else "")
+    if not proposed:
+        out["post_trade"].update({"cash": round(cash, 2), "cash_weight": 1.0, "risk": {}})
+        return (f" Selling all {_shares(sold)} {t} shares (about ${sale_value:,.2f}) would leave the portfolio "
+                f"entirely in cash, with no market risk left.{capped}", [])
+    projected = portfolio_weights(proposed, closes, weight_limit, cash=cash)
+    post_risk = historical_risk(proposed, histories, cash=cash)
+    out["post_trade"].update({**projected, "risk": post_risk})
+    w = {p["ticker"]: p["weight"] for p in projected["positions"]}
+    text = (f" Selling {'all ' if remaining == 0 else ''}{_shares(sold)} {t} shares (about ${sale_value:,.2f} at "
+            f"the latest price)")
+    if buy:
+        text += (f" and buying about {_shares(bought)} {buy} shares with the proceeds, {buy} would be "
+                 f"{_pct(w[buy])}% of the portfolio")
+    else:
+        text += (f" and holding the proceeds as cash, cash would be {_pct(projected['cash_weight'])}% of the "
+                 f"portfolio")
+    text += f" and {t} {_pct(w[t])}%." if t in w else f" and {t} would leave it."
+    b = projected["breaches"]
+    text += (f" No holding would be over the {limit}% single-stock limit." if not b else
+             f" {b[0] if len(b) == 1 else ', '.join(b[:-1]) + ' and ' + b[-1]} would {'each ' if len(b) > 1 else ''}"
+             f"be over the {limit}% single-stock limit.")
+    text += (f"{capped} At an assumed trading cost of {_pct(bps)}% per trade, {'selling and buying' if buy else 'selling'} "
+             f"costs about ${cost:,.2f}, which the figures above leave out.")
+    return text + _risk_change(out, post_risk), b
+
+
 def risk_manager(req: Request, log, period: str = PERIOD,
                  weight_limit: float = WEIGHT_LIMIT) -> Finding:
     """Specialist entry point: (Request, log) -> Finding."""
@@ -295,58 +503,11 @@ def risk_manager(req: Request, log, period: str = PERIOD,
 
     trade_summary = ""
     breaches = out["breaches"]
-    trade = parse_trade(req.question, req.tickers)
+    trade = parse_sale(req.question, req.tickers) or parse_trade(req.question, req.tickers)
     if trade:
-        t = trade["ticker"]
-        extra = {}
-        if t not in closes:
-            extra, _ = fetch_histories([t], log, period)
-            if t in extra:
-                closes = {**closes, t: extra[t].iloc[-1]}
-        if missing or t not in closes:
-            trade_summary = (f" I need prices for {t} and all portfolio holdings to assess the proposed purchase.")
-            breaches = []
-        else:
-            before = portfolio_weights(holdings, closes, weight_limit)
-            total_before = before["portfolio_value"]
-            price = float(closes[t])
-            if trade["kind"] == "shares":
-                added = trade["amount"]
-            elif trade["kind"] == "percent":
-                added = total_before * trade["amount"] / price
-            else:
-                added = trade["amount"] / price
-            held = any(h["ticker"] == t for h in holdings)
-            proposed = ([dict(h, shares=h["shares"] + added) if h["ticker"] == t else h for h in holdings]
-                        if held else [*holdings, {"ticker": t, "shares": added}])
-            projected = portfolio_weights(proposed, closes, weight_limit)
-            position = next(p for p in projected["positions"] if p["ticker"] == t)
-            breaches = projected["breaches"]
-            limit = _pct(weight_limit).rstrip("0").rstrip(".")
-            value = added * price
-            added_out = int(added) if float(added).is_integer() else round(added, 2)
-            out["post_trade"] = {"ticker": t, "added_shares": added_out, **projected,
-                                 "trade_value": round(value, 2),
-                                 "trade_cost_usd": round(trade_cost(value), 2),
-                                 "trade_cost_fraction": one_way_bps() / 10_000}
-            limit_result = "above" if t in breaches else "at or below"
-            if trade["kind"] == "shares":
-                lead = f" Assuming the {added_out} additional {t} shares are funded with new cash, "
-            else:
-                lead = (f" Assuming ${value:,.2f} of new cash is put into {t} "
-                        f"(about {added_out:,} shares at the latest price), ")
-            trade_summary = (
-                f"{lead}{t} would be {_pct(position['weight'])}% of the portfolio, "
-                f"{limit_result} the {limit}% single-stock limit. "
-                f"Buying them is about ${value:,.2f}; at an assumed trading cost of "
-                f"{_pct(one_way_bps() / 10_000)}% that costs about ${trade_cost(value):,.2f}."
-            )
-            if trade["kind"] == "percent":
-                current = next((p["weight"] for p in before["positions"] if p["ticker"] == t), 0.0)
-                reallocated = round(current + trade["amount"], 6)
-                out["post_trade"]["reallocated_weight"] = reallocated
-                trade_summary += (f" If the money came from selling other holdings instead, {t} would be "
-                                  f"{_pct(reallocated)}% of the portfolio.")
+        trade_summary, after = what_if(trade, holdings, histories, closes, out, log, period, weight_limit)
+        if after is not None:
+            breaches = after
     if _FRONTIER.search(req.question) and not missing and len(histories) > 1:
         from frontier import efficient_frontier
         prices_ = pd.concat(histories, axis=1, join="inner")
