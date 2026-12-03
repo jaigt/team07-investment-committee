@@ -208,6 +208,19 @@ def test_secd_days_continue_the_crsp_series_without_a_jump(tmp_path):
     assert after["Low"].iloc[-1] == pytest.approx(after["Close"].iloc[-1] * 0.97)
 
 
+def test_secd_days_carry_the_last_crsp_market_cap(tmp_path):
+    d = make_extract(tmp_path)
+    add_volume_cap(d)                                                  # CRSP cap is 3e9 on its last day
+    log = SqliteToolLog(str(tmp_path / "t.db"))
+    add_secd(d, [("2026-01-06", 990.0, 99.0), ("2026-01-07", 1089.0, 108.9), ("2026-01-08", 1089.0, 108.9)])
+    after = wx.get_wrds_prices("AAA", log=log, data_dir=d)
+    assert after["Cap"].iloc[-3:].tolist() == [3e9, 3e9, 3e9]
+    (tmp_path / "nocap").mkdir()
+    d2 = make_extract(tmp_path / "nocap")                              # no cap anywhere: stays empty, no error
+    add_secd(d2, [("2026-01-06", 990.0, 99.0), ("2026-01-07", 1089.0, 108.9)])
+    assert wx.get_wrds_prices("AAA", log=log, data_dir=d2)["Cap"].isna().all()
+
+
 def test_secd_without_the_shared_day_or_the_ticker_is_not_joined(tmp_path):
     d = make_extract(tmp_path)
     log = SqliteToolLog(str(tmp_path / "t.db"))

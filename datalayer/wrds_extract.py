@@ -173,7 +173,9 @@ def _chain_secd(out: pd.DataFrame, ticker: str, data_dir: str) -> tuple[pd.DataF
     CRSP's daily file ends before the extract does; the extractor saves the later days from comp.secd in a separate
     file, starting with CRSP's last day. That shared day links the two: the secd series is multiplied by
     (CRSP close / secd close) on it, so there is no jump at the join. Without the file, the ticker's rows, or the
-    shared day, nothing is appended (the series simply ends where CRSP does). Cap stays empty on the added days.
+    shared day, nothing is appended (the series simply ends where CRSP does). The extract has no market cap after
+    CRSP's last day, so the last cap CRSP reported is carried over the added days (empty if CRSP never had one);
+    cap-based segments in the backtest would otherwise hold no stocks on those days.
     """
     path = os.path.join(data_dir, "prices_comp_secd.csv")
     if not os.path.exists(path):
@@ -188,11 +190,12 @@ def _chain_secd(out: pd.DataFrame, ticker: str, data_dir: str) -> tuple[pd.DataF
     new = secd[secd.index > last]
     if new.empty:
         return out, 0
+    cap = out["Cap"].dropna()
     added = pd.DataFrame({
         "Close": new["adj_price"] * scale,
         "Price": new["price_raw"],
         "Volume": new["volume"] if "volume" in new else float("nan"),
-        "Cap": float("nan"),
+        "Cap": float(cap.iloc[-1]) if len(cap) else float("nan"),
         "Open": new["adj_open"] * scale if "adj_open" in new else float("nan"),
         "High": new["adj_high"] * scale if "adj_high" in new else float("nan"),
         "Low": new["adj_low"] * scale if "adj_low" in new else float("nan"),
