@@ -47,6 +47,7 @@ from common.contract import Finding, Request
 from datalayer.fundamentals import NotACompany, get_fundamentals, ttm_value
 from datalayer.prices import DataUnavailable, get_prices, splits_in, unadjusted_closes
 import mosaic_engine as engine
+from datalayer.holdings import about_own_holdings
 from datalayer.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
 
 _PEER_FILE = pathlib.Path(__file__).parents[2] / "data" / "peer_groups.json"
@@ -58,11 +59,6 @@ MAX_PEERS = 4
 # extended filing and still catches a company whose filings stopped or were not read.
 STALE_DAYS = 548
 MAX_TICKERS = 3    # a question comparing companies gets at most this many snapshots; the rest are named as left out
-MAX_HOLDINGS = 20  # "which of my stocks are cheap?" values at most this many holdings, largest by shares first
-# A question about the user's own holdings with no ticker named: value the saved portfolio's holdings.
-_MINE = re.compile(r"\b(my|our)\s+(stocks?|holdings?|positions?|portfolio|shares|names|companies)\b|\bi (own|hold)\b",
-                   re.IGNORECASE)
-
 # Figures the data layer does not have. A question about one of them gets this sentence and no figure.
 NOT_PROVIDED = {
     "dividend yield": "The valuation data does not provide dividend yield.",
@@ -508,13 +504,13 @@ def value_analyst(req: Request, log) -> Finding:
     declines, only_those = not_provided(req.question)
     if only_those:
         return Finding("value", "neutral", 0.0, " ".join(declines))
-    if not req.tickers and req.portfolio and _MINE.search(req.question):
+    if not req.tickers and req.portfolio and about_own_holdings(req.question):
         return portfolio_sweep(req, log, declines)
     tickers, left_out = req.tickers[:MAX_TICKERS], req.tickers[MAX_TICKERS:]
     if left_out:
         declines.insert(0, f"I compare at most three companies at a time, so I left out {_and(left_out)}.")
     if not tickers:
-        return Finding("value", "neutral", 0.0, "I need a ticker to value, or a saved portfolio to look through.")
+        return Finding("value", "neutral", 0.0, "I need a ticker to value.")
     snaps, missing = [], []
     for t in tickers:
         try:
@@ -548,13 +544,10 @@ def portfolio_sweep(req: Request, log, declines: list[str]) -> Finding:
     """Value each stock in the user's saved portfolio and sort them by the live `view`: cheap (bullish), in line,
     expensive (bearish). Every figure comes from a logged value_snapshot. No overall buy or sell view: the stance is
     neutral, because a list of holdings is not one call."""
-    from datalayer.holdings import get_holdings
-    holdings = sorted(get_holdings(req.portfolio, log), key=lambda h: -float(h.get("shares") or 0))
-    tickers = list(dict.fromkeys(h["ticker"] for h in holdings))
+    from datalayer import holdings as dh
+    tickers, left_out = dh.sweep_tickers(req.portfolio, log)
     if not tickers:
         return Finding("value", "neutral", 0.0, "Your saved portfolio has no holdings to value.")
-    left_out = tickers[MAX_HOLDINGS:]
-    tickers = tickers[:MAX_HOLDINGS]
     snaps, skipped, peer_cache = [], [], {}
     for t in tickers:
         try:

@@ -110,3 +110,30 @@ def test_data_failure_is_reported_not_raised(log, monkeypatch):
     monkeypatch.setattr(dp, "get_prices", boom)
     f = tech.technical(req(), log)
     assert f.stance == "neutral" and "could not get price data" in f.summary
+
+
+# --- "which of my stocks are in an uptrend?": the saved portfolio is read when no ticker is named
+
+def test_a_question_about_my_stocks_reads_each_holding(monkeypatch, log):
+    import datalayer.holdings as dh
+    import datalayer.prices as dp
+    monkeypatch.setattr(dh, "get_holdings", lambda name, log=None: [
+        {"ticker": "UPP", "shares": 5}, {"ticker": "DWN", "shares": 50}, {"ticker": "NODATA", "shares": 1}])
+    data = {"UPP": frame(rising()), "DWN": frame(rising(step=-0.25, start=200.0))}
+
+    def fake(t, period, log):
+        if t not in data:
+            raise dp.DataUnavailable(t)
+        return data[t]
+    monkeypatch.setattr(dp, "get_prices", fake)
+    f = tech.technical(Request("Which of my stocks are in an uptrend?", "r1", portfolio="p-abc"), log)
+    assert f.stance == "neutral" and len(f.evidence) == 2
+    assert "Uptrend: UPP at $" in f.summary and "Downtrend: DWN at $" in f.summary
+    assert "No usable price history for NODATA" in f.summary and "p-abc" not in f.summary
+    rows = [r for r in log.for_run("r1") if r["tool"] == "technical_snapshot"]
+    assert {r["args"]["ticker"] for r in rows} == {"UPP", "DWN"}
+
+
+def test_without_my_holdings_in_the_question_a_ticker_is_still_asked_for(log):
+    f = tech.technical(Request("Which stocks are trending?", "r1", portfolio="p-abc"), log)
+    assert "I need a ticker" in f.summary

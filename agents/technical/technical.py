@@ -401,6 +401,59 @@ def is_timing_question(question: str) -> bool:
     return bool(_TIMING.search(question))
 
 
+def portfolio_sweep(req: Request, log, period: str = HISTORY_PERIOD) -> Finding:
+    """Read the trend of each stock in the user's saved portfolio with the same indicators and horizon weights as a
+    single-stock answer (no chart patterns, as in evaluation/signal_check.py), and sort them into uptrend, mixed and
+    downtrend. Each holding's numbers are logged as its own technical_snapshot row. Overall stance is neutral: a list
+    of holdings is not one call."""
+    from datalayer import holdings as dh
+    from datalayer.prices import DataUnavailable, get_prices
+    tickers, left_out = dh.sweep_tickers(req.portfolio, log)
+    if not tickers:
+        return Finding("technical", "neutral", 0.1, "Your saved portfolio has no holdings to read.")
+    groups, skipped, evidence = {"bullish": [], "neutral": [], "bearish": []}, [], []
+    for t in tickers:
+        try:
+            prices = get_prices(t, period, log)
+        except DataUnavailable:
+            skipped.append(t)
+            continue
+        if prices["Close"].dropna().shape[0] < MIN_DAYS:
+            skipped.append(t)
+            continue
+        snap = technical_snapshot(prices, t)
+        verdict = decide(snap, req.horizon)
+        row = log.record("technical_snapshot", {"ticker": t, "horizon": verdict["horizon"]}, {**snap, **verdict},
+                         run_id=req.run_id, source="agent", as_of_date=snap["as_of"], derived=True)
+        evidence.append(row["id"])
+        groups[verdict["stance"]].append((verdict["score"], snap))
+
+    def line(snap):
+        bits = [f"{snap['ticker']} at ${snap['close']:.2f}"]
+        if snap["above_sma_200"] is not None:
+            bits.append(f"{_pct(abs(snap['above_sma_200']))} {'above' if snap['above_sma_200'] >= 0 else 'below'} "
+                        f"its 200-day average")
+        if snap["rsi_14"] is not None:
+            bits.append(f"RSI {snap['rsi_14']:.1f}")
+        return ", ".join(bits)
+
+    h = req.horizon if req.horizon in HORIZON_WEIGHTS else DEFAULT_HORIZON
+    parts = [f"I read the price trend of the stocks in your portfolio for a {h} horizon, from momentum and "
+             "moving averages (no chart patterns)."]
+    for stance, head in (("bullish", "Uptrend"), ("neutral", "Mixed"), ("bearish", "Downtrend")):
+        if groups[stance]:
+            ordered = sorted(groups[stance], key=lambda x: -x[0] if stance == "bullish" else x[0])
+            parts.append(f"{head}: " + "; ".join(line(snap) for _, snap in ordered) + ".")
+    if skipped:
+        parts.append(f"No usable price history for {', '.join(skipped)}.")
+    if left_out:
+        parts.append(f"I read at most twenty holdings at a time, so I left out {', '.join(left_out)}.")
+    parts.append(DESCRIBE_NOTE)
+    return Finding(agent="technical", stance="neutral", confidence=0.4 if evidence else 0.1,
+                   summary=" ".join(parts), evidence=evidence,
+                   would_change="A holding's momentum turning, or its price crossing its 200-day average.")
+
+
 def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str = HISTORY_PERIOD,
               benchmark: pd.DataFrame | None = None) -> Finding:
     """Specialist entry point: (Request, log) -> Finding. Pass `prices` to skip the data pulls (tests); then SPY is
@@ -409,6 +462,10 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
     if "stock price" in question and ("what will" in question or "forecast" in question):
         return Finding("technical", "neutral", 0.1, "I can describe historical price moves, but the data does not provide a future stock-price forecast.")
     ticker = req.tickers[0] if req.tickers else None
+    if ticker is None and prices is None and req.portfolio:
+        from datalayer.holdings import about_own_holdings
+        if about_own_holdings(req.question):
+            return portfolio_sweep(req, log, period)
     if ticker is None:
         return Finding(agent="technical", stance="neutral", confidence=0.1,
                        summary="I need a ticker to read a price trend.")

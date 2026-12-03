@@ -16,6 +16,22 @@ from datalayer.cache import as_of
 TICKER = re.compile(r"[A-Z0-9.=^-]{1,15}")
 # Reading a portfolio looks up one price per position, so its size bounds the outbound requests of one call.
 MAX_POSITIONS = 200
+# A question about the user's own holdings ("which of my stocks ...", "I own ..."). With no ticker named and a
+# portfolio selected, the value and technical analysts read the saved holdings instead of asking for a ticker.
+OWN_HOLDINGS = re.compile(r"\b(my|our)\s+(stocks?|holdings?|positions?|portfolio|shares|names|companies)\b"
+                          r"|\bi (own|hold)\b", re.IGNORECASE)
+MAX_SWEEP = 20     # most holdings one sweep reads, largest by shares first
+
+
+def about_own_holdings(question: str) -> bool:
+    return bool(OWN_HOLDINGS.search(question or ""))
+
+
+def sweep_tickers(portfolio: str, log=None) -> tuple[list[str], list[str]]:
+    """(tickers to read, tickers left out): the saved holdings, largest by shares first, at most MAX_SWEEP."""
+    rows = sorted(get_holdings(portfolio, log), key=lambda h: -float(h.get("shares") or 0))
+    tickers = list(dict.fromkeys(h["ticker"] for h in rows))
+    return tickers[:MAX_SWEEP], tickers[MAX_SWEEP:]
 # Bounds on what one row may say. float() also accepts "inf" and "nan", which would break every weight and ratio.
 MAX_SHARES = 1e9
 MAX_PRICE = 1e7

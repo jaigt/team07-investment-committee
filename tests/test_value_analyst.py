@@ -624,7 +624,7 @@ def _snap(t, pe, vs_hist, vs_peers=None, med=20.0, peer_med=None):
 
 def test_a_question_about_my_stocks_values_the_saved_portfolio(monkeypatch):
     import datalayer.holdings as dh
-    monkeypatch.setattr(dh, "get_holdings", lambda name, log: [
+    monkeypatch.setattr(dh, "get_holdings", lambda name, log=None: [
         {"ticker": "AAA", "shares": 10}, {"ticker": "BBB", "shares": 50}, {"ticker": "FUND", "shares": 5},
         {"ticker": "LOSS", "shares": 1}])
     snaps = {"AAA": _snap("AAA", 12.0, -0.4), "BBB": _snap("BBB", 40.0, 0.5, 0.3, peer_med=30.8),
