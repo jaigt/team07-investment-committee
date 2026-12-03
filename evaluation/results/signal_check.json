@@ -1,0 +1,100 @@
+{
+ "agent": "technical",
+ "source": "evaluation/results/signal_check.md",
+ "prices": "Yahoo Finance via datalayer.get_prices",
+ "start": "2016-12-02",
+ "end": "2026-12-01",
+ "fetched": "2026-12-02",
+ "rows": [
+  {
+   "horizon": "short",
+   "stance": "bullish",
+   "days": 5983,
+   "edge": -0.0022,
+   "edge_low": -0.0048,
+   "edge_high": 0.0004,
+   "bull_minus_bear": -0.0075,
+   "rank_corr": -0.034
+  },
+  {
+   "horizon": "short",
+   "stance": "neutral",
+   "days": 630,
+   "edge": 0.0011,
+   "edge_low": -0.0069,
+   "edge_high": 0.009000000000000001,
+   "bull_minus_bear": -0.0075,
+   "rank_corr": -0.034
+  },
+  {
+   "horizon": "short",
+   "stance": "bearish",
+   "days": 2327,
+   "edge": 0.0053,
+   "edge_low": 0.0002,
+   "edge_high": 0.0104,
+   "bull_minus_bear": -0.0075,
+   "rank_corr": -0.034
+  },
+  {
+   "horizon": "medium",
+   "stance": "bullish",
+   "days": 5860,
+   "edge": -0.005600000000000001,
+   "edge_low": -0.0105,
+   "edge_high": -0.0007000000000000001,
+   "bull_minus_bear": -0.0208,
+   "rank_corr": -0.061
+  },
+  {
+   "horizon": "medium",
+   "stance": "neutral",
+   "days": 620,
+   "edge": -0.0031,
+   "edge_low": -0.018000000000000002,
+   "edge_high": 0.0118,
+   "bull_minus_bear": -0.0208,
+   "rank_corr": -0.061
+  },
+  {
+   "horizon": "medium",
+   "stance": "bearish",
+   "days": 2280,
+   "edge": 0.0152,
+   "edge_low": 0.0063,
+   "edge_high": 0.0241,
+   "bull_minus_bear": -0.0208,
+   "rank_corr": -0.061
+  },
+  {
+   "horizon": "long",
+   "stance": "bullish",
+   "days": 5361,
+   "edge": -0.046799999999999994,
+   "edge_low": -0.062400000000000004,
+   "edge_high": -0.031200000000000002,
+   "bull_minus_bear": -0.1934,
+   "rank_corr": -0.114
+  },
+  {
+   "horizon": "long",
+   "stance": "neutral",
+   "days": 570,
+   "edge": -0.09210000000000002,
+   "edge_low": -0.1316,
+   "edge_high": -0.0527,
+   "bull_minus_bear": -0.1934,
+   "rank_corr": -0.114
+  },
+  {
+   "horizon": "long",
+   "stance": "bearish",
+   "days": 2069,
+   "edge": 0.1466,
+   "edge_low": 0.1105,
+   "edge_high": 0.1827,
+   "bull_minus_bear": -0.1934,
+   "rank_corr": -0.114
+  }
+ ]
+}

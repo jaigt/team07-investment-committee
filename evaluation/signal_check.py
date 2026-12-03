@@ -16,6 +16,7 @@ the forward return says the same thing in one number.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pathlib
 import sys
@@ -98,6 +99,14 @@ def to_markdown(table: pd.DataFrame, meta: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def to_json(table: pd.DataFrame, meta: dict) -> str:
+    """The table in the shape agents/conflict-rules/statcheck.py reads (the optional check on the vote)."""
+    keep = ["horizon", "stance", "days", "edge", "edge_low", "edge_high", "bull_minus_bear", "rank_corr"]
+    return json.dumps({"agent": "technical", "source": "evaluation/results/signal_check.md",
+                       "prices": meta["source"], "start": meta["start"], "end": meta["end"], "fetched": meta["fetched"],
+                       "rows": table[keep].round(6).to_dict("records")}, indent=1) + "\n"
+
+
 def main(argv: list[str] | None = None) -> pd.DataFrame:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tickers", nargs="+", default=hr.UNIVERSE)
@@ -119,6 +128,7 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "signal_check.md").write_text(to_markdown(table, meta))
+    (out / "signal_check.json").write_text(to_json(table, meta))
     print(to_markdown(table, meta))
     return table
 

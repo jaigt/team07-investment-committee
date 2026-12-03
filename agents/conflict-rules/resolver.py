@@ -22,6 +22,8 @@ No LLM and no data pull here: it only uses stance, confidence and risk_flags.
 """
 from __future__ import annotations
 
+import statcheck
+
 # How much each agent counts at each horizon. Short trades lean on the trend,
 # long holds lean on valuation, risk always carries weight. The briefer has no
 # view on direction, so it never votes.
@@ -64,7 +66,7 @@ def _agreed(findings) -> str:
     return stances.pop() if len(stances) == 1 else "neutral"
 
 
-def resolve(findings, horizon=None) -> dict:
+def resolve(findings, horizon=None, stat_check: bool | None = None) -> dict:
     findings = list(findings)
     if not findings:
         return {"stance": "neutral", "rule": None, "show_both_sides": False,
@@ -93,18 +95,22 @@ def resolve(findings, horizon=None) -> dict:
         w = WEIGHTS.get(horizon)
         if w is None:
             raise ValueError(f"unknown horizon {horizon!r}")
+        w, check = statcheck.adjust(w, horizon, stat_check)
+        note = {"stat_check": check} if check else {}
+        tail = (f"; stat check: {check['agent']} weight x{check['factor']:g} ({check['why']})"
+                if check.get("agent") and check["factor"] != 1.0 else "")
         up, down = _votes(findings, w)
         total = up + down
         if total > 0 and abs(up - down) / total >= MARGIN:
             stance = "bullish" if up > down else "bearish"
-            return {"stance": stance, "rule": 3, "show_both_sides": False,
-                    "trace": f"{horizon} horizon: bullish {up:.2f} vs bearish {down:.2f}"}
-        trace = f"{horizon} horizon too close: bullish {up:.2f} vs bearish {down:.2f}"
+            return {"stance": stance, "rule": 3, "show_both_sides": False, **note,
+                    "trace": f"{horizon} horizon: bullish {up:.2f} vs bearish {down:.2f}{tail}"}
+        trace = f"{horizon} horizon too close: bullish {up:.2f} vs bearish {down:.2f}{tail}"
     else:
-        trace = "no horizon given"
+        trace, note = "no horizon given", {}
 
     # Rule 4: still split, show both sides, but report which way the vote leans.
     up, down = _votes(findings, w)
     lean = _lean(up, down)
-    return {"stance": "neutral", "rule": 4, "show_both_sides": True, "lean": lean,
+    return {"stance": "neutral", "rule": 4, "show_both_sides": True, "lean": lean, **note,
             "votes": {"bullish": round(up, 3), "bearish": round(down, 3)}, "trace": trace}
