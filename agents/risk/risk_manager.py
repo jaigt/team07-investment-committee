@@ -18,7 +18,9 @@ Rules, so nothing is invented:
   - no saved holdings, or no prices at all: a neutral finding with no numbers
   - req.portfolio unset falls back to "demo", the portfolio the evaluation set uses
 
-Historical risk uses overlapping adjusted closes over the requested period.
+Historical risk uses overlapping adjusted closes over the requested period. Volatility is split by holding: each
+holding's share is w_i (S w)_i / w'S w for today's weights w and the sample covariance S of daily returns, so the
+shares add to 1 and a holding that moves against the rest has a negative share.
 
 Profit is shown next to what it costs: the portfolio's return over that history beside SPY's over the same dates
 (left out if SPY prices cannot be fetched), and, on a what-if purchase, the estimated trading cost from
@@ -154,7 +156,7 @@ def historical_risk(holdings: list[dict], histories: dict) -> dict:
     daily = returns @ (values / total)
     equity = pd.concat([pd.Series([1.0]), (1 + daily).cumprod()], ignore_index=True)
     var = max(0.0, -float(daily.quantile(0.05)))
-    return {
+    out = {
         "volatility": float(daily.std() * sqrt(252)),
         "max_drawdown": float((1 - equity / equity.cummax()).max()),
         "var_95": var,
@@ -164,6 +166,26 @@ def historical_risk(holdings: list[dict], histories: dict) -> dict:
         "history_start": prices.index[0].date().isoformat(),
         "history_end": prices.index[-1].date().isoformat(),
     }
+    contributions = risk_contributions(returns, values / total)
+    if contributions:
+        out["risk_contributions"] = contributions
+    return out
+
+
+def risk_contributions(returns: pd.DataFrame, weights: pd.Series) -> dict:
+    """{ticker: share of portfolio variance}, largest first, rounded to 6 decimals; {} for one holding or no variance.
+
+    Share_i = w_i (S w)_i / w'S w. The shares add to 1, and with the sample covariance S of the same daily returns,
+    w'S w x 252 is the square of the annualized volatility reported beside them."""
+    if returns.shape[1] < 2:
+        return {}
+    w = weights.reindex(returns.columns).astype(float)
+    cov = returns.cov()
+    total = float(w @ cov @ w)
+    if not total > 0:
+        return {}
+    share = w * (cov @ w) / total
+    return {t: round(float(x), 6) for t, x in share.sort_values(ascending=False).items()}
 
 
 def vs_spy(holdings: list[dict], histories: dict, log, period: str) -> dict:
@@ -230,6 +252,13 @@ def _summary(portfolio: str, out: dict) -> str:
         s.append(f"Annualized volatility was {_pct(out['volatility'])}% and maximum drawdown was "
                  f"{_pct(out['max_drawdown'])}% over the aligned price history "
                  f"({out['history_start']} to {out['history_end']}).")
+        if out.get("risk_contributions"):
+            rc, weight = out["risk_contributions"], {p["ticker"]: p["weight"] for p in pos}
+            parts = [f"{t} {_pct(x)}%" + (" (it moved against the rest, lowering the total)" if x < 0 else "")
+                     for t, x in rc.items()]
+            top = next(iter(rc))
+            s.append(f"Share of that volatility by holding: {', '.join(parts)}. {top} is {_pct(weight[top])}% of the "
+                     f"value and {_pct(rc[top])}% of the volatility.")
         s.append(f"Historical 95% one-day Value at Risk was ${out['var_95_usd']:,.2f} "
                  f"({_pct(out['var_95'])}% of portfolio value). Losses can exceed this estimate.")
         if "spy_return" in out:

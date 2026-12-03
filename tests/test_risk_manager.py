@@ -6,6 +6,7 @@ temporary database. No network.
 """
 import random
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -356,3 +357,44 @@ def test_a_purchase_of_a_stock_without_prices_says_so_and_flags_nothing(log, tmp
     f = risk_manager(Request(question="Should I buy 5 shares of Nvidia?", run_id="r1", portfolio="demo",
                              tickers=["NVDA"]), log)
     assert "I need prices for NVDA" in f.summary and f.risk_flags == []
+
+
+def test_risk_contributions_add_to_one_and_match_the_volatility_by_hand():
+    from risk_manager import risk_contributions
+    rng = np.random.default_rng(0)
+    r = pd.DataFrame({"A": rng.normal(0, 0.02, 250), "B": rng.normal(0, 0.01, 250)})
+    w = pd.Series({"B": 0.5, "A": 0.5})
+    rc = risk_contributions(r, w)
+    cov = r.cov().to_numpy()
+    wv = np.array([0.5, 0.5])
+    by_hand = wv * (cov @ wv) / (wv @ cov @ wv)
+    assert list(rc) == ["A", "B"]                                      # the more volatile stock first
+    assert rc["A"] == pytest.approx(by_hand[0], abs=1e-6) and sum(rc.values()) == pytest.approx(1, abs=1e-5)
+    assert np.sqrt(wv @ cov @ wv * 252) == pytest.approx((r @ wv).std() * np.sqrt(252))   # same volatility as reported
+
+
+def test_a_hedge_gets_a_negative_share_and_one_holding_gets_none():
+    from risk_manager import risk_contributions
+    x = np.random.default_rng(1).normal(0, 0.01, 250)
+    r = pd.DataFrame({"STOCK": x, "HEDGE": -0.5 * x + np.random.default_rng(2).normal(0, 0.001, 250)})
+    rc = risk_contributions(r, pd.Series({"STOCK": 0.8, "HEDGE": 0.2}))
+    assert rc["HEDGE"] < 0 < 1 < rc["STOCK"]
+    assert risk_contributions(r[["STOCK"]], pd.Series({"STOCK": 1.0})) == {}
+
+
+def test_the_volatility_breakdown_is_logged_stated_and_passes_the_fact_check(log, tmp_path, monkeypatch):
+    save(log, tmp_path, {"AAPL": 2, "VTI": 1})
+    rng = np.random.default_rng(4)
+    paths = {"AAPL": 100 * np.cumprod(1 + rng.normal(0, 0.03, len(DAYS))),
+             "VTI": 100 * np.cumprod(1 + rng.normal(0, 0.01, len(DAYS)))}
+    monkeypatch.setattr(prices, "_download",
+                        lambda ticker, period, cache_dir: pd.DataFrame({"Close": paths[ticker]}, index=DAYS))
+    finding = risk_manager(req(), log)
+    out = log.for_run("r1")[-1]["output"]
+    rc = out["risk_contributions"]
+    assert list(rc) == ["AAPL", "VTI"] and sum(rc.values()) == pytest.approx(1, abs=1e-5)
+    aapl_weight = next(p["weight"] for p in out["positions"] if p["ticker"] == "AAPL")
+    assert rc["AAPL"] > aapl_weight                                     # the volatile stock carries more risk than value
+    assert f"AAPL is {aapl_weight * 100:.2f}% of the value" in finding.summary
+    assert "Share of that volatility by holding: AAPL" in finding.summary
+    assert clean(finding.summary, log) == []
