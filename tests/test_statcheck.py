@@ -90,3 +90,14 @@ def test_the_saved_evidence_file_is_readable_and_covers_all_horizons():
     for h in ("short", "medium", "long"):
         ok, _ = statcheck.technical_passes(h, d)
         assert ok is False        # the committed result: the trend call has not beaten chance at any horizon
+
+
+def test_the_app_setting_overrides_the_environment_and_goes_back(monkeypatch):
+    monkeypatch.setenv("CONFLICT_STAT_CHECK", "1")
+    try:
+        statcheck.set_override(False)
+        assert not statcheck.enabled() and statcheck.status()["source"] == "app"
+        statcheck.set_override(None)
+        assert statcheck.enabled() and statcheck.status()["source"] == "env"
+    finally:
+        statcheck.set_override(None)

@@ -48,6 +48,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 import briefer
 import briefing_store
 import lead_graph
+import statcheck
 import technical as technical_agent
 from common import llm
 from common.guards import DISCLAIMER, audit
@@ -131,6 +132,8 @@ class Resolution(BaseModel):
     lean: Literal["bullish", "bearish"] | None = Field(None, description="Rule 4 only: which way the weighted vote "
                                                                          "leans. Not a verdict.")
     votes: Votes | None = Field(None, description="Rule 4 only: the weighted vote behind `lean`.")
+    stat_check: dict[str, Any] | None = Field(None, description="Only when the optional statistical check was on and had a horizon: "
+                                                                "which agent's weight it looked at, the factor applied and why.")
 
 
 class Ownership(BaseModel):
@@ -302,6 +305,18 @@ class WrdsRefresh(BaseModel):
 class PriceSourceChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Literal["yahoo", "wrds"] = Field(description="Where answers get prices. Fundamentals always come from SEC EDGAR.")
+
+
+class ConflictCheckChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(description="Turn the optional statistical check on the conflict vote on or off for this server.")
+
+
+class ConflictCheckStatus(BaseModel):
+    enabled: bool
+    source: Literal["off", "env", "app"] = Field(description="Where the setting comes from: `app` = set here, `env` = CONFLICT_STAT_CHECK, `off` = default.")
+    factor: float = Field(description="What the technical analyst's weight is multiplied by where its calls did not beat chance.")
+    evidence: dict[str, Any] = Field(description="The signal-check evidence the check reads: its end date and, per horizon, whether the technical call passes.")
 
 
 class WrdsStatus(BaseModel):
@@ -491,6 +506,18 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         _own_machine(request)
         data_source.set_price_source(body.source)
         return WrdsStatus(**wrds_session.status())
+
+    @app.get("/settings/conflict-check", summary="The optional statistical check on the conflict vote")
+    def conflict_check_status() -> ConflictCheckStatus:
+        return ConflictCheckStatus(**statcheck.status())
+
+    @app.post("/settings/conflict-check", summary="Turn the statistical check on the conflict vote on or off",
+              responses={403: {"model": Error}})
+    def set_conflict_check(body: ConflictCheckChoice, request: Request) -> ConflictCheckStatus:
+        _own_machine(request)
+        statcheck.set_override(body.enabled)
+        audit.record(db_path, "settings", "conflict_check_on" if body.enabled else "conflict_check_off", "set_conflict_check")
+        return ConflictCheckStatus(**statcheck.status())
 
     def _name(name: str, *, allow_demo: bool = False) -> str:
         name = name.strip()

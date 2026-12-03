@@ -206,3 +206,20 @@ def test_api_refuses_wrds_changes_from_another_machine_without_an_api_key(tmp_pa
 
 def test_api_refresh_without_a_login_is_a_400(client):
     assert client.post("/wrds/refresh", json={}).status_code == 400
+
+
+def test_api_conflict_check_toggle_status_and_guard(client, tmp_path):
+    import statcheck
+    try:
+        r = client.get("/settings/conflict-check").json()
+        assert r["enabled"] is False and r["source"] == "off" and r["factor"] == 0.5
+        assert {h["horizon"] for h in r["evidence"]["horizons"]} == {"short", "medium", "long"}
+        assert client.post("/settings/conflict-check", json={"enabled": True}).json()["enabled"] is True
+        assert statcheck.enabled() and client.get("/settings/conflict-check").json()["source"] == "app"
+        assert client.post("/settings/conflict-check", json={"enabled": False}).json()["enabled"] is False
+        assert client.post("/settings/conflict-check", json={"enabled": "maybe"}).status_code == 422
+        other = TestClient(api.create_app(mock=True, log=SqliteToolLog(str(tmp_path / "o.db"))), client=("203.0.113.9", 5000))
+        assert other.post("/settings/conflict-check", json={"enabled": True}).status_code == 403
+        assert other.get("/settings/conflict-check").status_code == 200
+    finally:
+        statcheck.set_override(None)

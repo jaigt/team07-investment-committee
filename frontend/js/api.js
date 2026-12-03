@@ -60,3 +60,7 @@ const wrdsConnect = (username, password) => callApi("/wrds/connect", { username,
 const wrdsDisconnect = () => callApi("/wrds/disconnect", {});
 const wrdsRefresh = (full) => callApi("/wrds/refresh", { full });
 const setPriceSource = (source) => callApi("/settings/price-source", { source });
+
+// Optional statistical check on the conflict vote (off by default): it gives the technical analyst less weight at a horizon where its calls did not beat chance.
+const conflictCheckStatus = () => callApi("/settings/conflict-check");
+const setConflictCheck = (enabled) => callApi("/settings/conflict-check", { enabled });

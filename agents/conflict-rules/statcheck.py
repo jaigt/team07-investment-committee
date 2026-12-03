@@ -23,11 +23,36 @@ EVIDENCE = pathlib.Path(__file__).resolve().parents[2] / "evaluation" / "results
 DEFAULT_FACTOR = 0.5
 
 
+_override: bool | None = None       # set from the app's settings (POST /settings/conflict-check); lost on restart
+
+
+def set_override(value: bool | None) -> None:
+    """Turn the check on or off for this server process; None goes back to the environment setting."""
+    global _override
+    _override = None if value is None else bool(value)
+
+
+def _env() -> bool:
+    return os.environ.get("CONFLICT_STAT_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def enabled(flag: bool | None = None) -> bool:
-    """The explicit argument wins; otherwise CONFLICT_STAT_CHECK (1, true, yes or on). Off by default."""
+    """The explicit argument wins, then the app's setting, then CONFLICT_STAT_CHECK (1, true, yes or on). Off by default."""
     if flag is not None:
         return bool(flag)
-    return os.environ.get("CONFLICT_STAT_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
+    return _override if _override is not None else _env()
+
+
+def status() -> dict:
+    """{enabled, source: off | env | app, factor, evidence: per horizon whether the technical call passes}."""
+    ev = load()
+    horizons = []
+    for h in ("short", "medium", "long"):
+        ok, why = technical_passes(h, ev)
+        horizons.append({"horizon": h, "passes": ok, "why": why})
+    on = enabled()
+    return {"enabled": on, "source": "app" if _override is not None else "env" if _env() else "off",
+            "factor": factor(), "evidence": {"through": ev.get("end"), "fetched": ev.get("fetched"), "horizons": horizons}}
 
 
 def factor() -> float:

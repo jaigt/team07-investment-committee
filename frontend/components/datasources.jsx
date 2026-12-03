@@ -1,14 +1,17 @@
-// Data sources: log in to WRDS with your own account, bring the saved extract up to date, and choose where answers get prices.
+// Data sources: log in to WRDS with your own account, bring the saved extract up to date, choose where answers get prices,
+// and turn the optional statistical check on the conflict vote on or off.
 function DataSourcesDialog({ onClose }) {
   const [st, setSt] = useState(null);             // GET /wrds/status; null while loading, false when the server is unreachable
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [cc, setCc] = useState(null);             // GET /settings/conflict-check; null while loading, false when unreachable
 
   const load = () => wrdsStatus().then(setSt).catch(() => setSt(false));
   useEffect(() => {
     load();
+    conflictCheckStatus().then(setCc).catch(() => setCc(false));
     const esc = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -23,6 +26,10 @@ function DataSourcesDialog({ onClose }) {
   async function act(call) {
     setBusy(true); setError("");
     try { setSt(await call()); } catch (e) { setError(e.message); } finally { setBusy(false); setPass(""); }   // the password never lingers
+  }
+  async function toggleCheck(on) {
+    setBusy(true); setError("");
+    try { setCc(await setConflictCheck(on)); } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   const x = st && st.extract;
   const r = st && st.refresh;
@@ -52,6 +59,30 @@ function DataSourcesDialog({ onClose }) {
                   falls back to Yahoo. Company financials always come from SEC EDGAR.</small>
                 {!x && <small>No WRDS extract has been saved yet. Log in below and refresh to make one.</small>}
               </section>
+
+              {cc && (
+                <section>
+                  <b>Conflict vote: statistical check</b>
+                  <div className="row">
+                    {[[false, "Off"], [true, "On"]].map(([on, name]) => (
+                      <button key={name} type="button" className={"chip-btn" + (cc.enabled === on ? " on" : "")} aria-pressed={cc.enabled === on}
+                              disabled={busy} onClick={() => toggleCheck(on)}>{name}</button>
+                    ))}
+                  </div>
+                  <small>When a horizon vote splits the technical and value analysts, this gives the technical analyst
+                    {" "}<b>{Math.round(cc.factor * 100)}%</b> of its usual weight at any horizon where its past calls did not beat chance.
+                    The value and risk analysts have no such test, so their weights never change. Off by default.
+                    {cc.source === "env" ? " Currently set by the server's CONFLICT_STAT_CHECK setting." : ""}</small>
+                  {cc.evidence && cc.evidence.horizons && (
+                    <table className="data kv"><tbody>
+                      {cc.evidence.horizons.map((h) => (
+                        <tr key={h.horizon}><td>{h.horizon} horizon</td>
+                          <td className="n">{h.passes === null ? "no evidence" : h.passes ? "technical call beat chance" : "technical call did not beat chance"}</td></tr>
+                      ))}
+                    </tbody></table>
+                  )}
+                </section>
+              )}
 
               <section>
                 <b>WRDS account</b>
