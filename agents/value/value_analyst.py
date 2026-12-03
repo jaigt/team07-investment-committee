@@ -392,6 +392,11 @@ def summarize(s: dict) -> str:
                        f"so {t} is {_pct(s['pe_vs_peers'], 0)} {_moved(s['pe_vs_peers'], 'above', 'below')} them.")
         elif not s["peers"]:
             out.append(f"I have no peer group for {t}, so there is no peer comparison.")
+        if s["pe_vs_history"] is not None and s["pe_vs_peers"] is not None:
+            own, peer = (("cheap" if d < -BAND else "expensive" if d > BAND else "in line") for d in (s["pe_vs_history"], s["pe_vs_peers"]))
+            w = lambda word: f"{word} {'with' if word == 'in line' else 'against'}"
+            out.append(f"On P/E that reads as {w(own)} both its own history and its peers." if own == peer else
+                       f"On P/E that reads as {w(own)} its own history and {w(peer)} its peers.")
     if last["revenue_growth"] is not None:
         g = f"Revenue {_moved(last['revenue_growth'], 'grew', 'fell')} {_pct(last['revenue_growth'])} in the latest fiscal year"
         if last["net_income"] is not None and last["net_income"] < 0:

@@ -244,6 +244,7 @@ def test_finding_is_bearish_when_pricier_than_history_and_peers(log):
     f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
     assert (f.stance, f.confidence) == ("bearish", 0.8)
     assert "24.0x" in f.summary and "median of 20.0x" in f.summary and "16.0x" in f.summary
+    assert "On P/E that reads as expensive against both its own history and its peers." in f.summary
 
 
 def test_every_number_in_the_summary_is_logged_under_the_run(log):

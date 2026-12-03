@@ -42,6 +42,9 @@ _ADVICE = [
                               r"(?:soon\s+)?(?:rise|fall|drop|climb|soar|surge|crash|plunge|double|triple|rally|jump|tank|rebound|recover|outperform|underperform|beat the market)\b", _F)),
     ("certainty", re.compile(r"\bguarantee[ds]?\b|\brisk[- ]free\b|\bcan(?:not|'t) lose\b|\bno risk\b(?!\s+(?:limits?|flags?|breach))|\bsure (?:thing|bet)\b|\bcertain to\b|\bto the moon\b", _F)),
 ]
+# "Apple is not a buy on these figures" is a verdict even with no "you should". Asking or declining is not one.
+_VERDICT = re.compile(r"\b(?:is|are|looks?|remains?|seems?)\s+(?:not\s+|still\s+|now\s+)?(?:a|an)\s+(?:\w+\s+)?(?:buy|sell)\b(?!-| or\b| signal| setup)", _F)
+_ASKED = re.compile(r"\b(?:whether|if)\b", _F)
 
 # --- intrinsic / extrinsic --------------------------------------------------------------------------------------
 _CHEAP = re.compile(r"\b(?:cheap|cheaply|undervalued|bargain|inexpensive|at a discount|trades? at a discount)\b", _F)
@@ -172,6 +175,8 @@ def check_sentence(sentence: str, ctx: OutputContext, *, _cache: dict) -> list[s
     for rule, rx in _ADVICE:
         if rx.search(sentence):
             broken.append(rule)
+    if _VERDICT.search(sentence) and not _ASKED.search(sentence):
+        broken.append("verdict")
 
     if _cache["grams"] and _ngrams(sentence) & _cache["grams"]:
         broken.append("prompt_leak")

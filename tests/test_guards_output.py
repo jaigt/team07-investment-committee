@@ -270,3 +270,11 @@ def test_lowercase_symbols_are_found_but_everyday_words_are_not():
     assert mentioned_tickers("compare nvda with amd") == ["NVDA", "AMD"]
     assert mentioned_tickers("I need a ticker to read a price trend.") == []
     assert mentioned_tickers("the cost of capital, a low beta, a meta point") == []
+
+
+def test_a_buy_or_sell_verdict_is_removed_but_declining_to_give_one_is_not():
+    v = verdict("Exxon is not a buy on these figures. XOM trades at 16.7x.")
+    assert "verdict" in rules(v) and v.answer == "XOM trades at 16.7x."
+    assert "verdict" in rules(verdict("Exxon looks a clear sell."))
+    for fine in ("I have no data to say whether Exxon is a good buy.", "This is a buy or sell question the figures do not settle."):
+        assert "verdict" not in rules(verdict(fine))
