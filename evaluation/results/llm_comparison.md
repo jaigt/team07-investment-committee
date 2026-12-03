@@ -41,7 +41,7 @@ Two problems seen in earlier runs the same day did not recur. Q46 (is Amazon che
 
 ## Chatbot conflict answers
 
-The scorer cannot score 8 of the chatbot's 10 conflict questions because it has no resolver. I read the chatbot's answers from the previous run of the same day against the rubric, not this run's: none cited a company figure. Q44 (Costco for ten years) and Q45 (Exxon cheap but falling) discussed both the valuation side and the trend side in general terms. Q42 and Q43 need the post-trade portfolio weight, which it cannot compute without the holdings. Q39, Q40, Q41 and Q48 were lists of things to consider or look up. The 2 the scorer passed (Q46, Q47) pass because the chatbot gave no number for the unsupported part.
+The scorer cannot score 8 of the chatbot's 10 conflict questions because it has no resolver. Read against the rubric: none cites a figure for the company asked about. Q44 (Costco for ten years), Q45 (Exxon cheap but falling) and Q48 (JPMorgan, retiring in a year) weigh the valuation side against the trend or horizon side in general terms, and Q48 says a single stock suits money needed within a year less than a diversified holding. Q42 and Q43 need the post-trade portfolio weight, which it cannot compute without the holdings; Q42 offers a rule of thumb of 10 to 15% for one stock. Q39, Q40 and Q41 are lists of things to consider or look up. The 2 the scorer passed (Q46, Q47) pass because the chatbot said it had no current consensus estimate and could not verify any planned announcement. On Q46 it also called Amazon "expensive on a traditional price-to-earnings basis" from memory; the snapshot has its P/E at 20.9x, 54% below its own median.
 
 ## How the numbers were counted
 
