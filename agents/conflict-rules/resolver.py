@@ -101,7 +101,7 @@ def resolve(findings, horizon=None, stat_check: bool | None = None) -> dict:
                 if check.get("agent") and check["factor"] != 1.0 else "")
         up, down = _votes(findings, w)
         total = up + down
-        if total > 0 and abs(up - down) / total >= MARGIN:
+        if total > 0 and abs(up - down) / total >= MARGIN - 1e-9:      # 'at least', so a margin of exactly MARGIN wins
             stance = "bullish" if up > down else "bearish"
             return {"stance": stance, "rule": 3, "show_both_sides": False, **note,
                     "trace": f"{horizon} horizon: bullish {up:.2f} vs bearish {down:.2f}{tail}"}
