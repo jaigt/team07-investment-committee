@@ -538,3 +538,13 @@ def test_selling_what_is_not_held_or_more_than_is_held(log, tmp_path, fake_price
     post = log.for_run("r1")[-1]["output"]["post_trade"]
     assert post["sold_shares"] == 10 and "You hold 10 AAPL shares" in f.summary
     assert "AAPL would leave it" in f.summary and clean(f.summary, log) == []
+
+
+
+def test_a_private_portfolio_id_never_appears_in_the_answer():
+    import inspect
+    import risk_manager as rm
+    assert rm._owner("p-ffbe25028743d4bb548104f3a6288d2f") == "Your portfolio"
+    assert rm._owner("demo") == "The demo portfolio"
+    src = inspect.getsource(rm)
+    assert "{portfolio} portfolio" not in src and "{out['portfolio']} portfolio" not in src
