@@ -5,7 +5,14 @@ function App() {
   const [turns, setTurns] = useState([]);
   const [text, setText] = useState("");
   const [horizon, setHorizon] = useState("");
-  const [portfolio, setPortfolio] = useState("");
+  // The selected portfolio survives a reload; without it the next question silently used the demo portfolio.
+  const [portfolio, setPortfolioState] = useState(() => {
+    try {
+      const id = localStorage.getItem(PICK_KEY) || "";
+      return id === "demo" || loadMine().some((m) => m.id === id) ? id : "";     // a removed portfolio is not kept
+    } catch { return ""; }
+  });
+  const setPortfolio = (id) => { setPortfolioState(id); try { localStorage.setItem(PICK_KEY, id || ""); } catch {} };
   const [health, setHealth] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
   const [theme, setTheme] = useState(document.documentElement.dataset.theme);

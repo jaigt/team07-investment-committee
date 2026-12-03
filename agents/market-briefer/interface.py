@@ -50,7 +50,8 @@ def _live_market(req, log, holdings, tickers, ids):
     if req.portfolio:
         holdings = holdings or live_market.holdings_from_db(req.portfolio, log)
         if holdings is None:
-            return None, None, f"I have no holdings saved for portfolio {req.portfolio}, so I cannot brief on it."
+            return None, None, ("I have no holdings saved for the demo portfolio, so I cannot brief on it." if req.portfolio == "demo"
+                               else "I have no holdings saved for your portfolio, so I cannot brief on it.")
         tickers = [h["ticker"] for h in holdings["holdings"]]
     before = {r["id"] for r in log.for_run(req.run_id)}
     try:
