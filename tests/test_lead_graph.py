@@ -335,6 +335,16 @@ def test_an_llm_plan_with_no_specialists_is_recorded_in_plan_source(ask, monkeyp
     assert r["plan"] == [] and r["plan_source"] == "llm (no specialist matched)"
 
 
+@pytest.mark.parametrize("question, model_tickers, kept", [
+    ("Is Toyota above its 200-day moving average?", ["TM"], ["7203.T"]),     # same company: the code's listing
+    ("Compare Toyota and Snowflake", ["TM", "SNOW"], ["TM", "SNOW"]),        # the model found more: its list
+    ("Is the iPhone maker cheap?", ["AAPL"], ["AAPL"]),                      # the code found none: the model's
+])
+def test_the_codes_symbol_is_kept_when_the_model_names_the_same_securities(ask, monkeypatch, question, model_tickers, kept):
+    monkeypatch.setattr(lead_graph.llm_steps, "plan", lambda q: {"agents": [], "tickers": model_tickers})
+    assert ask(question, use_llm=True)["request"].tickers == kept
+
+
 # ---- tickers and routing together: every routing miss in review came from testing them separately ----
 def route(question, portfolio=None):
     tickers = lead_graph.extract_tickers(question)

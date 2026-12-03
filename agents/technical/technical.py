@@ -386,6 +386,8 @@ TIMING_NOTE = ("I cannot tell you when to buy or sell, or what the price will do
 
 
 _VOLATILITY = re.compile(r"\bvolatil|\bhow (?:risky|jumpy|bumpy|wild|much does .{0,30} (?:move|swing))", re.I)
+_PERIOD = re.compile(r"\b(?:past|last|previous)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+months?\b", re.I)
+_NUMBER_WORDS = {w: i for i, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 _DIRECTION = re.compile(r"\b(buy|sell|hold|should|trend|uptrend|downtrend|overextended|momentum|go up|go down|bullish|bearish)\b", re.I)
 VOLATILITY_NOTE = ("You asked about volatility, which is the size of the swings and not their direction, so I am not "
                    "giving a directional view; here are the numbers.")
@@ -399,6 +401,12 @@ def is_volatility_question(question: str) -> bool:
 def is_timing_question(question: str) -> bool:
     """A question that wants a date or a next-few-days call, which no price chart can honestly give."""
     return bool(_TIMING.search(question))
+
+
+def asked_months(question: str) -> int | None:
+    """N from 'over the past N months', which the question wants a return for."""
+    m = _PERIOD.search(question)
+    return None if m is None else int(m[1]) if m[1].isdigit() else _NUMBER_WORDS[m[1].lower()]
 
 
 def portfolio_sweep(req: Request, log, period: str = HISTORY_PERIOD) -> Finding:
@@ -517,6 +525,19 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
             base = prior.iloc[-1] if len(prior) else window.iloc[0]
             out["year_return"] = float(window.iloc[-1] / base - 1)
             out["year_volatility"] = float(window.pct_change(fill_method=None).std() * 252 ** 0.5)
+    close = prices["Close"].dropna()
+    if len(close) > 252:
+        out["high_close_52w"] = float(close.iloc[-252:].max())
+        out["low_close_52w"] = float(close.iloc[-252:].min())
+    prior_rsi = rsi(close.loc[:close.index[-1] - pd.DateOffset(months=1)])
+    if prior_rsi is not None:
+        out["prior_rsi_14"] = round(float(prior_rsi), 1)
+    months = asked_months(question)
+    if months:
+        start = close.loc[:close.index[-1] - pd.DateOffset(months=months)]
+        if len(start):
+            out["asked_months"] = months
+            out["asked_period_return"] = float(close.iloc[-1] / start.iloc[-1] - 1)
     row = log.record("technical_snapshot", {"ticker": ticker, "horizon": verdict["horizon"]}, out,
                      run_id=req.run_id, source="agent", as_of_date=snap["as_of"], derived=True)
 
@@ -531,15 +552,23 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         side = "above" if snap["above_sma_200"] >= 0 else "below"
         parts.append(f"The price is {_pct(abs(snap['above_sma_200']))} {side} its 200-day average.")
     if snap["ret_5d"] is not None and snap["ret_126d"] is not None:
-        parts.append(f"It returned {_pct(snap['ret_5d'])} over the last 5 trading days "
-                     f"and {_pct(snap['ret_126d'])} over six months.")
+        # a six-month question gets one six-month figure: the calendar one below, not this 126-bar one
+        six_months = "" if out.get("asked_months") == 6 else f" and {_pct(snap['ret_126d'])} over six months"
+        parts.append(f"It returned {_pct(snap['ret_5d'])} over the last 5 trading days{six_months}.")
     if snap["ret_12_1"] is not None:
         parts.append(f"Its 12-month return, leaving out the latest month, is {_pct(snap['ret_12_1'])}.")
     if snap["from_52w_high"] is not None:
         parts.append("It is at its 52-week high." if snap["from_52w_high"] > -0.0005 else
                      f"It sits {_pct(abs(snap['from_52w_high']))} below its 52-week high.")
+    if "high_close_52w" in out:
+        parts.append(f"Its 52-week high close is {currency}{out['high_close_52w']:.2f} and its 52-week low close is "
+                     f"{currency}{out['low_close_52w']:.2f}.")
+    if "asked_period_return" in out:
+        ret = out["asked_period_return"]
+        parts.append(f"Over the past {out['asked_months']} months it returned {_pct(ret)}, so its momentum over "
+                     f"that period has been {'positive' if ret > 0 else 'flat' if ret == 0 else 'negative'}.")
     if snap["rsi_14"] is not None:
-        parts.append(f"RSI is {snap['rsi_14']:.1f}.")
+        parts.append(f"RSI is {snap['rsi_14']:.1f}" + (f", against {out['prior_rsi_14']:.1f} a month ago." if "prior_rsi_14" in out else "."))
     w_mom, w_rev = verdict["weights"]["momentum"], verdict["weights"]["reversion"]
     blend = ("the stance rests on momentum alone, because the reversal read showed no edge out of sample"
              if w_rev == 0 else f"the stance weighs them {_half_up(w_mom, 2)} and {_half_up(w_rev, 2)}")

@@ -244,6 +244,7 @@ def test_finding_is_bearish_when_pricier_than_history_and_peers(log):
     f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
     assert (f.stance, f.confidence) == ("bearish", 0.8)
     assert "24.0x" in f.summary and "median of 20.0x" in f.summary and "16.0x" in f.summary
+    assert "On P/E that reads as expensive against both its own history and its peers." in f.summary
 
 
 def test_every_number_in_the_summary_is_logged_under_the_run(log):
@@ -261,7 +262,7 @@ def test_net_loss_means_no_pe_and_no_view(log):
     f = va.value_analyst(Request("Is LLL cheap?", "r1", tickers=["LLL"]), log)
     assert f.stance == "neutral" and f.confidence == 0.3
     assert "lost money" in f.summary and "not meaningful" in f.summary and "-$1.50" in f.summary
-    assert "Revenue fell 5.0% in the latest fiscal year and the company made a net loss." in f.summary
+    assert "Revenue fell 5.0% in the latest fiscal year and the company made a net loss of $60." in f.summary
     assert "Net margin is -15.8%, down from 10.0% 1 fiscal year earlier." in f.summary
     assert factcheck.check(f.summary, log.for_run("r1"), "r1").dropped == []
 
@@ -513,11 +514,11 @@ def test_an_ifrs_filer_gets_currency_free_figures_and_no_price_multiples(log, tm
         "TSMX is a foreign filer (Form 20-F, IFRS): its accounts are in TWD while its US listing is priced in "
         "dollars and may stand for a different number of ordinary shares (an ADR), so I do not compute P/E, "
         "EV/EBITDA, P/S, P/FCF or market cap, and give no cheap-or-expensive view.")
-    assert "Revenue grew 31.0% in the latest fiscal year and net income grew 46.2%." in f.summary
+    assert "Revenue grew 31.0% in the latest fiscal year and net income grew 46.2% to TWD 1.71 trillion." in f.summary
     assert "Net margin is 45.0%, up from 40.3% 1 fiscal year earlier; operating margin is 50.0%." in f.summary
     assert "Return on equity is 38.0%." in f.summary
-    assert ("Free cash flow was TWD 1.1 trillion, up 31.0% on the year before, "
-            "and operating cash flow covers capital spending 1.9 times.") in f.summary
+    assert ("Free cash flow was TWD 1.10 trillion, up 31.0% from TWD 840.00 billion the year before, and operating "
+            "cash flow of TWD 2.30 trillion covers capital spending of TWD 1.20 trillion 1.9 times.") in f.summary
     assert "$" not in f.summary
     assert f.summary.endswith("It passes 5 of 5 quality checks (profitable, positive free cash flow, "
                               "return on equity, revenue growth, margin trend).")
@@ -613,6 +614,26 @@ def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
     prev = {"start": "2024-09-29", "end": "2025-03-29", "val": 4.05, "form": "10-Q", "filed": "2026-05-01"}
     parts = ttm_parts([fy53, cur, prev], "2025-09-27")
     assert [p["value"] for p in parts] == [4.85, 4.05, 7.46]
+
+
+def test_summary_states_the_earlier_figures_behind_each_comparison(log):
+    f = va.value_analyst(Request("Is AAA cheap?", "r1", tickers=["AAA"]), log)
+    assert "net income grew 25.0% to $150." in f.summary                      # growth: the level it grew to
+    assert "Net margin is 12.5% (12.0% the year before), up from 10.0% 3 fiscal years earlier" in f.summary
+    assert "operating margin is 20.0%." in f.summary                          # AAA has no operating income in earlier years
+    assert ("Free cash flow was $200, up 33.3% from $150 the year before, and operating cash flow of $300 "
+            "covers capital spending of $100 3.0 times.") in f.summary       # growth and coverage: both inputs
+    rows = log.for_run("r1")
+    last = [r for r in rows if r["tool"] == "value_snapshot"][0]["output"]["latest"]
+    assert (last["operating_cash_flow"], last["capex"]) == (300.0, 100.0)
+    res = factcheck.check(f.summary, rows, "r1")
+    assert res.dropped == []                                                 # every new figure is in the logged row
+
+
+def test_money_gives_two_decimals_so_rounding_stays_inside_the_checker_tolerance():
+    assert va._money(4_741_000_000) == "$4.74 billion"
+    assert va._money(28_358_000_000) == "$28.36 billion"
+    assert va._money(45_725_000) == "$45.73 million"
 
 
 # --- "which of my stocks are cheap?": the saved portfolio's holdings are valued when no ticker is named

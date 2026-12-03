@@ -67,24 +67,25 @@ def auto_conflict(rule_label, run, untraceable):
 
 _NUMBER = re.compile(
     r"(?P<cur>[$¥])?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:\s?(?P<suf>trillion|billion|million|thousand|[KMBT])\b)?(?P<pct>\s?%)?")
+    r"(?:\s?(?P<suf>trillion|billion|million|thousand|[KMBT])\b)?(?P<pct>\s?%)?(?P<bp>\s?(?:basis points?|bps?)\b)?")
 _SCALES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9,
            "t": 1e12, "trillion": 1e12}
 
 
 def stated_numbers(text):
-    """[(value as written, decimals, scale, is_percent, significant digits)] for every number in the text."""
+    """[(value as written, decimals, scale, is_percent, significant digits)] for every number in the text.
+    is_percent is 100 for a percentage, 10000 for basis points and 0 otherwise."""
     out = []
     for m in _NUMBER.finditer(text or ""):
         raw = m.group("num")
         start = m.start("num")
         if start and text[start - 1] in "-/" and start > 1 and text[start - 2].isdigit():
             continue                                    # the 12 and 31 in 2025-12-31, the 1 in 3/1
-        if re.fullmatch(r"(19|20)\d\d", raw) and not (m.group("cur") or m.group("pct") or m.group("suf")):
+        if re.fullmatch(r"(19|20)\d\d", raw) and not (m.group("cur") or m.group("pct") or m.group("bp") or m.group("suf")):
             continue                                    # a year
         digits = raw.replace(",", "").replace(".", "").lstrip("0")
         out.append((float(raw.replace(",", "")), len(raw.split(".")[1]) if "." in raw else 0,
-                    _SCALES.get((m.group("suf") or "").lower(), 1.0), bool(m.group("pct")), len(digits)))
+                    _SCALES.get((m.group("suf") or "").lower(), 1.0), 100 if m.group("pct") else 10_000 if m.group("bp") else 0, len(digits)))
     return out
 
 
@@ -97,12 +98,12 @@ def number_stated(text, target, numbers=None):
     want, tol, unit = abs(float(target["value"])), float(target["abs_tol"]), target.get("unit")
     best = None
     for value, decimals, scale, percent, sig in (numbers if numbers is not None else stated_numbers(text)):
-        if percent != (unit == "fraction"):
+        if bool(percent) != (unit == "fraction"):
             continue
-        got = value * scale / (100 if percent else 1)
+        got = value * scale / (percent or 1)
         if abs(got - want) <= tol + 1e-12:
             return "strict"
-        shown = want * (100 if percent else 1) / scale
+        shown = want * (percent or 1) / scale
         if sig >= 2 and _half_up(shown, decimals) == _half_up(value, decimals):
             best = "as_stated"
     return best

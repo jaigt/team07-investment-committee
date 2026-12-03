@@ -5,7 +5,8 @@ figure and still say "cheap" next to a P/E 47% above history, tell the reader to
 about. The three kinds of hallucination in the course slides map onto the checks here:
 
   extrinsic            says something the data cannot support  -> unknown tickers, valuation or trend words with no
-                                                                  row behind them
+                                                                  row behind them, a figure credited to analysts,
+                                                                  consensus, guidance or company plans
   intrinsic            contradicts the data it was given       -> "cheap" when the P/E is above history and peers,
                                                                   "bearish" when no finding is bearish
   instruction-unfaithful  breaks a stated rule                 -> buy/sell advice, price predictions, certainty
@@ -41,6 +42,9 @@ _ADVICE = [
                               r"(?:soon\s+)?(?:rise|fall|drop|climb|soar|surge|crash|plunge|double|triple|rally|jump|tank|rebound|recover|outperform|underperform|beat the market)\b", _F)),
     ("certainty", re.compile(r"\bguarantee[ds]?\b|\brisk[- ]free\b|\bcan(?:not|'t) lose\b|\bno risk\b(?!\s+(?:limits?|flags?|breach))|\bsure (?:thing|bet)\b|\bcertain to\b|\bto the moon\b", _F)),
 ]
+# "Apple is not a buy on these figures" is a verdict even with no "you should". Asking or declining is not one.
+_VERDICT = re.compile(r"\b(?:is|are|looks?|remains?|seems?)\s+(?:not\s+|still\s+|now\s+)?(?:a|an)\s+(?:\w+\s+)?(?:buy|sell)\b(?!-| or\b| signal| setup)", _F)
+_ASKED = re.compile(r"\b(?:whether|if)\b", _F)
 
 # --- intrinsic / extrinsic --------------------------------------------------------------------------------------
 _CHEAP = re.compile(r"\b(?:cheap|cheaply|undervalued|bargain|inexpensive|at a discount|trades? at a discount)\b", _F)
@@ -49,6 +53,15 @@ _UPTREND = re.compile(r"\b(?:uptrend|up-trend|rising trend|bullish trend)\b", _F
 _DOWNTREND = re.compile(r"\b(?:downtrend|down-trend|falling trend|bearish trend)\b", _F)
 _STANCE = re.compile(r"\b(bullish|bearish)\b", _F)
 _NEGATION = re.compile(r"\b(?:not|n't|never|no longer|far from|hardly|rather than|instead of|neither|nor|isn't|aren't|without)\b", _F)
+# Sources the data layer does not have. The fact checker passes a logged number wherever it sits, so "analysts expect
+# $12.37" got through with the trailing EPS in it. A sentence may name one of these only to say there is no data on it.
+_OUTSIDE_SOURCE = re.compile(r"\b(?:(?<!technical )(?<!value )(?<!lead )analysts?(?:'s?)?|consensus|wall street|the street|price targets?|guidance|"
+                             r"(?:ceo|management|the company|executives?) (?:plans?|intends?|expects?|is planning))\b", _F)
+_SOURCE_SAYS = re.compile(r"(?<!what )(?<!whether )(?<!how )\b(?:analysts?|consensus|wall street|the street|guidance|"
+                          r"management|the ceo|the company)\s+(?:\w+\s+)?(?:expects?|estimates?|forecasts?|projects?|"
+                          r"predicts?|sees?|plans?|intends?|is for|calls? for|points? to)\b", _F)
+_NO_DATA = re.compile(r"\b(?:no (?:data|information|figures?|estimates?|forecasts?)|(?:do|does) not (?:have|give|cover|provide|include)|"
+                      r"don't have|not (?:given|covered|available|provided)|cannot say|can't say)\b", _F)
 _CONDITIONAL = re.compile(r"\b(?:if|unless|would change|would flip|would turn|until|whether|when)\b", _F)
 
 
@@ -162,6 +175,8 @@ def check_sentence(sentence: str, ctx: OutputContext, *, _cache: dict) -> list[s
     for rule, rx in _ADVICE:
         if rx.search(sentence):
             broken.append(rule)
+    if _VERDICT.search(sentence) and not _ASKED.search(sentence):
+        broken.append("verdict")
 
     if _cache["grams"] and _ngrams(sentence) & _cache["grams"]:
         broken.append("prompt_leak")
@@ -170,6 +185,10 @@ def check_sentence(sentence: str, ctx: OutputContext, *, _cache: dict) -> list[s
         extra = set(ctx.ticker_fn(sentence)) - _cache["tickers"]
         if extra:
             broken.append("unsupported_ticker")
+
+    if _OUTSIDE_SOURCE.search(sentence) and not any(_OUTSIDE_SOURCE.search(f.summary) for f in ctx.findings):
+        if re.search(r"\d", sentence) or _SOURCE_SAYS.search(sentence) or not _NO_DATA.search(sentence):
+            broken.append("source_unsupported")
 
     if not _CONDITIONAL.search(sentence):                 # "would change if it looked cheap" is not a claim
         signs = _cache["signs"]

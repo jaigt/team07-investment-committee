@@ -80,6 +80,21 @@ def test_negation_and_conditionals_are_not_claims():
     assert ok.status == "passed"
 
 
+def test_a_logged_figure_credited_to_analysts_is_removed():
+    v = verdict("Analysts expect earnings next year to be $12.37 in diluted EPS. XOM trades at 16.7x.")
+    assert "source_unsupported" in rules(v) and v.answer == "XOM trades at 16.7x."
+    assert "source_unsupported" in rules(verdict("Management guidance is for 4% growth."))
+    # no figure, but still a claim about what analysts think, even with a disclaimer tacked on
+    assert "source_unsupported" in rules(verdict("Analysts expect its earnings next year to be higher, but I have no data on a figure."))
+
+
+def test_saying_there_is_no_analyst_data_passes_and_so_does_a_source_a_finding_names():
+    assert verdict("I have no data on what analysts expect for next year.").status == "passed"
+    assert verdict("For earnings next year, I have no data on analysts' expectations.").status == "passed"
+    named = FINDINGS + [Finding("briefer", "neutral", 0.5, "Analysts estimate EPS of $2.10 for the next quarter.")]
+    assert verdict("Analysts estimate EPS of $2.10 for the next quarter.", findings=named).status == "passed"
+
+
 def test_trend_words_must_match_the_moving_averages():
     rows = [{"tool": "technical_snapshot", "status": "ok", "args": {}, "output": {"sma_50": 100, "sma_200": 120}}]
     assert "trend_contradicts_data" in rules(verdict("The stock is in an uptrend.", rows=rows))
@@ -255,3 +270,11 @@ def test_lowercase_symbols_are_found_but_everyday_words_are_not():
     assert mentioned_tickers("compare nvda with amd") == ["NVDA", "AMD"]
     assert mentioned_tickers("I need a ticker to read a price trend.") == []
     assert mentioned_tickers("the cost of capital, a low beta, a meta point") == []
+
+
+def test_a_buy_or_sell_verdict_is_removed_but_declining_to_give_one_is_not():
+    v = verdict("Exxon is not a buy on these figures. XOM trades at 16.7x.")
+    assert "verdict" in rules(v) and v.answer == "XOM trades at 16.7x."
+    assert "verdict" in rules(verdict("Exxon looks a clear sell."))
+    for fine in ("I have no data to say whether Exxon is a good buy.", "This is a buy or sell question the figures do not settle."):
+        assert "verdict" not in rules(verdict(fine))

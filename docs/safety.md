@@ -37,7 +37,7 @@ every decision -> guard_events table          common/guards/audit.py
 | **Controls outside the model; fail closed** | Both guards are plain code. A question the input guard blocks never reaches a model or a tool. An answer with nothing left after the output guard is **held** with a message, not shown blank and not shown unchecked. Rate limit exceeded means 429, not "let it through". |
 | **Input guardrail** | `input_guard.py`: instruction-override, prompt and key extraction, role overrides, chat-template tokens, hidden markup, obfuscation (spaced letters, zero-width and full-width characters). Narrow patterns, so "Should I buy AAPL?" passes. |
 | **Output / citation guard** ("claims that can be checked against a source") | `output_guard.py`, below. The numeric fact checker stays as the first layer. |
-| **Hallucination taxonomy** (intrinsic, extrinsic, instruction-unfaithful) | Each has a check: *intrinsic* = "cheap/expensive", "uptrend/downtrend", "bullish/bearish" must agree with the logged rows and findings; *extrinsic* = a ticker nobody asked about and no tool returned, or a direction word with no row behind it; *instruction-unfaithful* = buy/sell advice, price targets, predictions, certainty words, repeating the system prompt. |
+| **Hallucination taxonomy** (intrinsic, extrinsic, instruction-unfaithful) | Each has a check: *intrinsic* = "cheap/expensive", "uptrend/downtrend", "bullish/bearish" must agree with the logged rows and findings; *extrinsic* = a ticker nobody asked about and no tool returned, or a direction word with no row behind it; *instruction-unfaithful* = buy/sell advice and verdicts, price targets, predictions, certainty words, repeating the system prompt. |
 | **A guard that passes what it could not check is not a guard** | A direction word with no supporting data row is removed, not allowed. |
 | **Human in the loop; escalation rule** `p̂ < τ ∨ irreversible ∨ over budget` | The model's own confidence is not trusted alone. We escalate (flag for a person) when every specialist is below 0.4 confidence, or the answer was held, or the run hit its tool budget. Irreversible actions do not exist (see below). The UI shows "check this one". |
 | **Approval gate / soft delete** | The one destructive action, replacing a portfolio, now keeps the previous version (last 5). `POST /portfolio/{name}/restore` undoes it. The UI should ask for confirmation before a replace; that is a front-end follow-up. |
@@ -57,6 +57,8 @@ plain draft (built by code from the findings) is tried. If that fails too, the a
 | Rule | Example it removes | Checked against |
 |---|---|---|
 | `advice_to_act`, `recommendation`, `rating`, `price_target` | "You should buy XOM", "strong buy", "our price target" | pattern |
+| `verdict` | "Apple is not a buy on these figures", "looks a clear sell"; a sentence that asks or declines ("whether it is a good buy") passes | pattern |
+| `source_unsupported` | "Analysts expect EPS of $12.37", "management guidance is for 4% growth" when no finding names that source; "I have no data on analyst estimates" passes | pattern against findings |
 | `prediction`, `certainty` | "will rise next quarter", "risk-free", "guaranteed" | pattern |
 | `valuation_contradicts_data` / `valuation_unsupported` | "Exxon looks cheap" when the P/E is above its history and its peers | `value_snapshot` (`pe_vs_history`, `pe_vs_peers`) |
 | `trend_contradicts_data` | "downtrend" when the 50-day average is above the 200-day | `technical_snapshot` |

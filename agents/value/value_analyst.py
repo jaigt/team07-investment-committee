@@ -133,6 +133,7 @@ def compute_metrics(fin: dict, closes: pd.Series | None) -> dict:
             "fiscal_year_end": end,
             "revenue": p.get("revenue"), "net_income": p.get("net_income"), "eps_diluted": eps,
             "free_cash_flow": pp["fcf"],
+            "operating_cash_flow": p.get("operating_cash_flow"), "capex": p.get("capex"),
             "net_margin": pp["net_margin"], "operating_margin": pp["operating_margin"],
             "roe": pp["roe"], "roic": pp["roic_approx"],
             "net_debt": pp["net_debt"], "net_debt_to_ebitda": pp["net_debt_to_ebitda"],
@@ -341,7 +342,7 @@ def _money(x: float, currency: str = "USD") -> str:
     sign = "$" if currency == "USD" else f"{currency} "
     for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
         if abs(x) >= scale:
-            return f"{sign}{_r(abs(x) / scale, 1)} {word}"
+            return f"{sign}{_r(abs(x) / scale, 2)} {word}"
     return f"{sign}{_r(abs(x), 0)}"
 
 
@@ -391,12 +392,18 @@ def summarize(s: dict) -> str:
                        f"so {t} is {_pct(s['pe_vs_peers'], 0)} {_moved(s['pe_vs_peers'], 'above', 'below')} them.")
         elif not s["peers"]:
             out.append(f"I have no peer group for {t}, so there is no peer comparison.")
+        if s["pe_vs_history"] is not None and s["pe_vs_peers"] is not None:
+            own, peer = (("cheap" if d < -BAND else "expensive" if d > BAND else "in line") for d in (s["pe_vs_history"], s["pe_vs_peers"]))
+            w = lambda word: f"{word} {'with' if word == 'in line' else 'against'}"
+            out.append(f"On P/E that reads as {w(own)} both its own history and its peers." if own == peer else
+                       f"On P/E that reads as {w(own)} its own history and {w(peer)} its peers.")
     if last["revenue_growth"] is not None:
         g = f"Revenue {_moved(last['revenue_growth'], 'grew', 'fell')} {_pct(last['revenue_growth'])} in the latest fiscal year"
         if last["net_income"] is not None and last["net_income"] < 0:
-            g += " and the company made a net loss"
+            g += f" and the company made a net loss of {_money(last['net_income'], s.get('reporting_currency', 'USD'))}"
         elif last["net_income_growth"] is not None:
-            g += f" and net income {_moved(last['net_income_growth'], 'grew', 'fell')} {_pct(last['net_income_growth'])}"
+            g += (f" and net income {_moved(last['net_income_growth'], 'grew', 'fell')} "
+                  f"{_pct(last['net_income_growth'])} to {_money(last['net_income'], s.get('reporting_currency', 'USD'))}")
         out.append(g + ".")
         if s["revenue_growth_change"] is not None:
             prior = s["years"][-2]["revenue_growth"]
@@ -404,12 +411,18 @@ def summarize(s: dict) -> str:
                        f"the year before it {_moved(prior, 'grew', 'fell')} {_pct(prior)}.")
     if last["net_margin"] is not None:
         m = f"Net margin is {_signed_pct(last['net_margin'])}"
+        before = s["years"][-2]["net_margin"] if len(s["years"]) > 1 else None
+        if before is not None and s["margin_span_years"] > 1:    # with one year of span, "earlier" below is the same figure
+            m += f" ({_signed_pct(before)} the year before)"
         if s["net_margin_change"] is not None:
             n = s["margin_span_years"]
             m += (f", {_moved(s['net_margin_change'], 'up', 'down')} from {_signed_pct(s['years'][0]['net_margin'])} "
                   f"{n} fiscal year{'s' if n > 1 else ''} earlier")
         if last["operating_margin"] is not None:
             m += f"; operating margin is {_signed_pct(last['operating_margin'])}"
+            earlier = [y["operating_margin"] for y in s["years"][-3:-1]]
+            if len(earlier) == 2 and None not in earlier:   # the last three fiscal years, oldest first
+                m += f" ({_signed_pct(earlier[0])} two years before and {_signed_pct(earlier[1])} the year before)"
         out.append(m + ".")
     if s.get("foreign_filer"):
         out += _roe_line(s)
@@ -432,12 +445,14 @@ QUALITY_LABELS = {"profitable": "profitable", "positive_fcf": "positive free cas
 def _cash_flow_lines(s: dict) -> list[str]:
     last, out = s["latest"], []
     if last["free_cash_flow"] is not None:
-        f = (f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}"
-             f"{_money(last['free_cash_flow'], s.get('reporting_currency', 'USD'))}")
+        cur = s.get("reporting_currency", "USD")
+        f = f"Free cash flow was {'-' if last['free_cash_flow'] < 0 else ''}{_money(last['free_cash_flow'], cur)}"
         if last["fcf_growth"] is not None:
-            f += f", {_moved(last['fcf_growth'], 'up', 'down')} {_pct(last['fcf_growth'])} on the year before"
+            f += (f", {_moved(last['fcf_growth'], 'up', 'down')} {_pct(last['fcf_growth'])} from "
+                  f"{_money(s['years'][-2]['free_cash_flow'], cur)} the year before")
         if last["capex_coverage"] is not None:
-            f += f", and operating cash flow covers capital spending {_r(last['capex_coverage'], 1)} times"
+            f += (f", and operating cash flow of {_money(last['operating_cash_flow'], cur)} covers capital "
+                  f"spending of {_money(last['capex'], cur)} {_r(last['capex_coverage'], 1)} times")
         out.append(f + ".")
     mult = [f"{_r(s[k], 1)}x {label}" for k, label in (("ev_ebitda", "EV/EBITDA"), ("p_fcf", "free cash flow"), ("p_s", "sales"))
             if s[k] is not None and s[k] > 0]

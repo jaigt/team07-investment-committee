@@ -134,3 +134,34 @@ def test_naming_two_tickers_says_only_the_first_was_read(tmp_path):
     assert "I read only AAPL here" in f.summary and "MSFT" in f.summary
     one = tech.technical(Request(question="Trend?", run_id="m2", tickers=["AAPL"]), log, prices=frame(wavy(400)))
     assert "I read only" not in one.summary
+
+
+def _asked(question, closes, tmp_path):
+    log = SqliteToolLog(str(tmp_path / "log.db"))
+    f = tech.technical(Request(question=question, tickers=["XYZ"], run_id="q1"), log, prices=frame(closes), benchmark=frame(closes))
+    return f.summary, fc.check(f.summary, log.for_run("q1"), run_id="q1")
+
+
+def test_past_n_months_question_states_that_calendar_return_and_follows_its_sign(tmp_path):
+    closes = list(np.linspace(100, 160, 300)) + list(np.linspace(160, 150, 100))
+    text, res = _asked("Has momentum over the past three months been positive?", closes, tmp_path)
+    s = pd.Series(closes, index=frame(closes).index)
+    start = s.loc[:s.index[-1] - pd.DateOffset(months=3)].iloc[-1]
+    assert f"Over the past 3 months it returned {tech._pct(s.iloc[-1] / start - 1)}, so its momentum over that period has been negative." in text
+    assert "has been negative" in text and "over six months" in text
+    assert not res.dropped_sentences
+    assert tech.asked_months("last 6 months") == 6 and tech.asked_months("Is it up?") is None
+
+
+def test_six_month_question_has_a_single_six_month_figure(tmp_path):
+    text, _ = _asked("Is it trending up over the last six months?", wavy(drift=0.2), tmp_path)
+    assert "Over the past 6 months it returned" in text and "over six months" not in text
+
+
+def test_52_week_high_low_closes_and_prior_rsi_are_stated_and_survive_the_checker(tmp_path):
+    closes = wavy(drift=0.1)
+    text, res = _asked("Is it closer to its 52-week high or low?", closes, tmp_path)
+    tail = pd.Series(closes[-252:])
+    assert f"52-week high close is ${tail.max():.2f} and its 52-week low close is ${tail.min():.2f}" in text
+    assert " a month ago." in text
+    assert not res.dropped_sentences

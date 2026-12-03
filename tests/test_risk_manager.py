@@ -294,14 +294,39 @@ def test_a_plain_risk_question_logs_no_trade_cost(log, tmp_path, fake_prices):
     assert "post_trade" not in log.for_run("r1")[-1]["output"] and "trading cost" not in f.summary
 
 
-def test_apple_purchase_keeps_other_projected_breaches(log, tmp_path, fake_prices):
+def test_a_purchase_under_the_limit_is_not_objected_to_for_another_holdings_breach(log, tmp_path, fake_prices):
+    """Rule 1 is 'if a move breaks the user's limits'. VTI was over the limit before the AAPL purchase and the purchase
+    keeps AAPL under it, so the breach is reported but raises no objection to this trade (was Q43 and Q48)."""
     save(log, tmp_path, {"AAPL": 1, "VTI": 100})
     fake_prices({"AAPL": 100.0, "VTI": 100.0})
     finding = risk_manager(req("Should I add 2 more shares of AAPL?"), log)
-    assert finding.risk_flags == ["single_stock_limit"]
-    assert finding.stance == "bearish"
+    assert finding.risk_flags == [] and finding.stance == "neutral"
     assert "AAPL would be" in finding.summary and "at or below" in finding.summary
-    assert "Trimming VTI" in finding.would_change
+    assert "AAPL is not among the holdings over the limit" in finding.summary
+    assert "VTI" in finding.summary                        # the existing breach is still reported
+    assert finding.would_change == "AAPL growing past 10% of the portfolio."
+
+
+def test_a_purchase_that_breaks_the_limit_is_objected_to(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 50, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("Should I add 100 more shares of AAPL?"), log)
+    assert finding.risk_flags == ["single_stock_limit"] and finding.stance == "bearish"
+
+
+def test_a_question_about_an_unrelated_stock_is_judged_on_that_stock(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 100, "VTI": 1})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0, "JPM": 100.0})
+    finding = risk_manager(Request("Is JPM still a good buy?", "r1", tickers=["JPM"], portfolio="demo"), log)
+    assert finding.risk_flags == [] and finding.stance == "neutral"
+    assert "AAPL" in finding.summary                    # the breach is still reported
+
+
+def test_a_whole_portfolio_question_counts_every_breach(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 100, "VTI": 1})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("How risky is my portfolio?"), log)
+    assert finding.risk_flags == ["single_stock_limit"] and finding.stance == "bearish"
 
 
 def test_mock_mode_still_uses_the_fixed_number_stub():
@@ -539,6 +564,50 @@ def test_selling_what_is_not_held_or_more_than_is_held(log, tmp_path, fake_price
     assert post["sold_shares"] == 10 and "You hold 10 AAPL shares" in f.summary
     assert "AAPL would leave it" in f.summary and clean(f.summary, log) == []
 
+
+# ---- beta: only when the question asks, matching evaluation/answer_key.py ----
+
+def _beta_setup(monkeypatch, log, tmp_path, factors_ok=True):
+    from datalayer import factors
+    rng = np.random.default_rng(0)
+    days = pd.bdate_range("2026-01-01", periods=60)
+    mkt = pd.Series(rng.normal(0, 0.01, len(days)), index=days)
+    ret = pd.Series(1.5 * mkt.values, index=days)
+    close = (1 + ret).cumprod() * 100
+    monkeypatch.setattr(prices, "_download", lambda t, p, c: pd.DataFrame({"Close": close}))
+    frame = pd.DataFrame({"mkt_rf": mkt, "smb": 0.0, "hml": 0.0, "rf": 0.0})
+
+    def get_factors(start=None, log=None, **kw):
+        if not factors_ok:
+            raise prices.DataUnavailable("no factors")
+        log.record("get_factors", {"start": start}, {"n_days": len(frame), "latest_mkt_rf": 0.001},
+                   source="ken_french", as_of_date="2026-03-20")
+        return frame
+    monkeypatch.setattr(factors, "get_factors", get_factors)
+    save(log, tmp_path, {"AAPL": 10})
+
+
+def test_beta_is_stated_when_asked_and_survives_the_fact_checker(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path)
+    f = risk_manager(req("What is my portfolio's beta against the market?"), log)
+    assert "beta against the market was 1.50" in f.summary
+    assert clean(f.summary, log) == []
+    out = [e for e in log.for_run("r1") if e["tool"] == "portfolio_weights"][0]["output"]
+    assert out["beta"] == pytest.approx(1.5, abs=1e-4)
+
+
+def test_beta_is_left_out_unless_asked(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path)
+    f = risk_manager(req(), log)
+    assert "beta" not in f.summary
+    assert not [e for e in log.for_run("r1") if e["tool"] == "get_factors"]
+
+
+def test_beta_says_so_when_factors_are_unavailable(log, tmp_path, monkeypatch):
+    _beta_setup(monkeypatch, log, tmp_path, factors_ok=False)
+    f = risk_manager(req("What is my beta?"), log)
+    assert "I could not compute the portfolio's beta" in f.summary
+    assert "Annualized volatility" in f.summary
 
 
 def test_a_private_portfolio_id_never_appears_in_the_answer():

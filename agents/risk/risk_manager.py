@@ -50,6 +50,7 @@ PERIOD = "1y"
 LIMIT_FLAG = "single_stock_limit"
 _FRONTIER = re.compile(r"efficient\s+frontier|optimal\s+(?:portfolio|weights?|allocation|mix)|\boptimi[sz]e\b|"
                        r"\bmax(?:imum|imi[sz]e)?\s+sharpe|minimum[\s-]variance|\bmean[\s-]variance", re.IGNORECASE)
+_BETA = re.compile(r"\bbeta\b", re.IGNORECASE)
 _VERB = r"(?:add|buy|purchase|get|pick\s+up|put|invest|move|spend)"
 _SHARES = re.compile(rf"\b{_VERB}\s+(?:another\s+|an\s+additional\s+)?([1-9][0-9,]*)\s+(?:more\s+|additional\s+)?shares\b",
                      re.IGNORECASE)
@@ -281,6 +282,26 @@ def vs_spy(holdings: list[dict], histories: dict, log, period: str) -> dict:
         return {}
 
 
+def portfolio_beta(holdings: list[dict], histories: dict, log) -> dict:
+    """Beta of today's weights on the market, from daily returns on the dates they share with the Ken French factors:
+    cov(portfolio - rf, mkt_rf) / var(mkt_rf), as in evaluation/answer_key.py. {} if factors are unavailable."""
+    from datalayer.factors import get_factors
+    from datalayer.prices import DataUnavailable
+    try:
+        factors = get_factors(log=log)
+    except DataUnavailable:
+        return {}
+    held = {h["ticker"]: histories[h["ticker"]] for h in holdings}
+    returns = pd.concat(held, axis=1, join="inner").pct_change(fill_method=None).dropna()
+    shares = pd.Series({h["ticker"]: float(h["shares"]) for h in holdings})
+    values = shares * pd.Series({t: s.iloc[-1] for t, s in held.items()})
+    aligned = factors.join((returns @ (values / values.sum())).rename("portfolio"), how="inner")
+    if len(aligned) < 30 or not aligned.mkt_rf.var() > 0:
+        return {}
+    return {"beta": round(float((aligned.portfolio - aligned.rf).cov(aligned.mkt_rf) / aligned.mkt_rf.var()), 6),
+            "beta_start": aligned.index[0].date().isoformat(), "beta_end": aligned.index[-1].date().isoformat()}
+
+
 def frontier_summary(f: dict) -> str:
     """Plain sentences for the efficient frontier; every figure is in the logged `frontier` block."""
     now, best, safe = f["current"], f["max_sharpe"], f["min_variance"]
@@ -300,6 +321,10 @@ def frontier_summary(f: dict) -> str:
 
 def _no_numbers(text: str) -> Finding:
     return Finding(agent="risk", stance="neutral", confidence=0.1, summary=text)
+
+
+def _and_list(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _owner(portfolio: str | None) -> str:
@@ -347,6 +372,11 @@ def _summary(portfolio: str, out: dict) -> str:
         if "spy_return" in out:
             s.append(f"Over the same dates ({out['return_start']} to {out['return_end']}) your current holdings "
                      f"returned {_pct(out['portfolio_return'])}%, against {_pct(out['spy_return'])}% for SPY.")
+        if "beta" in out:
+            s.append(f"Your portfolio's beta against the market was {_num(out['beta'], '0.01')}, from daily returns "
+                     f"on the dates it shares with the Ken French factors ({out['beta_start']} to {out['beta_end']}).")
+        elif out.get("beta_requested"):
+            s.append("I could not compute the portfolio's beta because the market factor data was unavailable.")
     else:
         s.append("I need sufficient overlapping price history for every holding to estimate portfolio volatility and Value at Risk.")
     return " ".join(s)
@@ -507,6 +537,8 @@ def risk_manager(req: Request, log, period: str = PERIOD,
         out.update(historical_risk(holdings, histories))
         if "volatility" in out:
             out.update(vs_spy(holdings, histories, log, period))
+            if _BETA.search(req.question):
+                out.update(portfolio_beta(holdings, histories, log) or {"beta_requested": True})
 
     trade_summary = ""
     breaches = out["breaches"]
@@ -527,13 +559,25 @@ def risk_manager(req: Request, log, period: str = PERIOD,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)
 
-    breach = bool(breaches)
+    # Rule 1 is "if a move breaks the user's limits" (plan, 16 Oct). A question about one stock, or a trade in it, is
+    # judged on that stock: an existing breach in another holding is reported but does not object to this question.
+    # A question that names no stock is about the whole portfolio, so every breach counts.
+    asked = set(req.tickers) | ({trade.get("ticker"), trade.get("buy")} if trade else set())
+    asked.discard(None)
+    relevant = [t for t in breaches if t in asked] if asked else list(breaches)
+    breach = bool(relevant)
     limit = _pct(weight_limit).rstrip("0").rstrip(".")
+    unrelated = ""
+    if breaches and not relevant:
+        unrelated = (f" {_and_list(sorted(asked))} {'is' if len(asked) == 1 else 'are'} not among the holdings over "
+                     f"the limit, so this question does not raise a limit objection; the existing breach stands on "
+                     f"its own.")
     return Finding(
         agent="risk", stance="bearish" if breach else "neutral",
         confidence=0.6 if missing else 0.9,       # weights of a partial portfolio are less certain
         evidence=[row["id"]], risk_flags=[LIMIT_FLAG] if breach else [],
-        summary=_summary(portfolio, out) + trade_summary,
+        summary=_summary(portfolio, out) + trade_summary + unrelated,
         would_change=(f"Trimming {', '.join(breaches)} to at most {limit}% of the portfolio"
                       f"{' each' if len(breaches) > 1 else ''}."
-                      if breach else f"Any holding growing past {limit}% of the portfolio."))
+                      if breach else f"{_and_list(sorted(asked))} growing past {limit}% of the portfolio." if unrelated
+                      else f"Any holding growing past {limit}% of the portfolio."))
