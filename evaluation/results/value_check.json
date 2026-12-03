@@ -1,0 +1,82 @@
+{
+ "agent": "value",
+ "source": "evaluation/results/value_check.md",
+ "prices": "WRDS crspq.dsf_v2 (total return, market value) and comp.fundq / comp.funda",
+ "start": "2018-04-30",
+ "end": "2025-09-30",
+ "fetched": "2026-12-02",
+ "rows": [
+  {
+   "window": "12m",
+   "forward_months": 12,
+   "stance": "bullish",
+   "dates": 90,
+   "edge": -0.01737,
+   "edge_low": -0.056259,
+   "edge_high": 0.017448,
+   "bull_minus_bear": -0.004414,
+   "spread_low": -0.083532,
+   "spread_high": 0.069273
+  },
+  {
+   "window": "12m",
+   "forward_months": 12,
+   "stance": "neutral",
+   "dates": 90,
+   "edge": 0.010776,
+   "edge_low": -0.038068,
+   "edge_high": 0.054209,
+   "bull_minus_bear": -0.004414,
+   "spread_low": -0.083532,
+   "spread_high": 0.069273
+  },
+  {
+   "window": "12m",
+   "forward_months": 12,
+   "stance": "bearish",
+   "dates": 90,
+   "edge": -0.012957,
+   "edge_low": -0.053901,
+   "edge_high": 0.030381,
+   "bull_minus_bear": -0.004414,
+   "spread_low": -0.083532,
+   "spread_high": 0.069273
+  },
+  {
+   "window": "36m",
+   "forward_months": 36,
+   "stance": "bullish",
+   "dates": 66,
+   "edge": -0.067146,
+   "edge_low": -0.129302,
+   "edge_high": 0.005452,
+   "bull_minus_bear": -0.042627,
+   "spread_low": -0.239669,
+   "spread_high": 0.162455
+  },
+  {
+   "window": "36m",
+   "forward_months": 36,
+   "stance": "neutral",
+   "dates": 66,
+   "edge": 0.024417,
+   "edge_low": -0.070748,
+   "edge_high": 0.119885,
+   "bull_minus_bear": -0.042627,
+   "spread_low": -0.239669,
+   "spread_high": 0.162455
+  },
+  {
+   "window": "36m",
+   "forward_months": 36,
+   "stance": "bearish",
+   "dates": 66,
+   "edge": -0.024519,
+   "edge_low": -0.177654,
+   "edge_high": 0.124375,
+   "bull_minus_bear": -0.042627,
+   "spread_low": -0.239669,
+   "spread_high": 0.162455
+  }
+ ]
+}
