@@ -42,11 +42,11 @@ def main():
     banks = set(peer_config["groups"].get("banks", []))
     os.environ.update(EVALUATION_AS_OF=day, EVALUATION_CACHE=str(root), EVALUATION_CAPTURE="1")
     log = SqliteToolLog(str(root / "capture.sqlite"))
-    new_run()
     failures = []
     availability = {}
 
     def collect(key, fn, *values, required=True, **options):
+        new_run()    # each pull is its own run, so the per-run tool-call cap counts one pull and not the whole capture
         try:
             result = fn(*values, log=log, **options)
             if hasattr(result, "to_csv"):
