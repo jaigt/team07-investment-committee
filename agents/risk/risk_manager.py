@@ -323,6 +323,10 @@ def _no_numbers(text: str) -> Finding:
     return Finding(agent="risk", stance="neutral", confidence=0.1, summary=text)
 
 
+def _and_list(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def _owner(portfolio: str | None) -> str:
     """How an answer names the portfolio: the sample one by name, a user's own never by its private id."""
     return "The demo portfolio" if portfolio == "demo" else "Your portfolio"
@@ -555,13 +559,25 @@ def risk_manager(req: Request, log, period: str = PERIOD,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)
 
-    breach = bool(breaches)
+    # Rule 1 is "if a move breaks the user's limits" (plan, 16 Oct). A question about one stock, or a trade in it, is
+    # judged on that stock: an existing breach in another holding is reported but does not object to this question.
+    # A question that names no stock is about the whole portfolio, so every breach counts.
+    asked = set(req.tickers) | ({trade.get("ticker"), trade.get("buy")} if trade else set())
+    asked.discard(None)
+    relevant = [t for t in breaches if t in asked] if asked else list(breaches)
+    breach = bool(relevant)
     limit = _pct(weight_limit).rstrip("0").rstrip(".")
+    unrelated = ""
+    if breaches and not relevant:
+        unrelated = (f" {_and_list(sorted(asked))} {'is' if len(asked) == 1 else 'are'} not among the holdings over "
+                     f"the limit, so this question does not raise a limit objection; the existing breach stands on "
+                     f"its own.")
     return Finding(
         agent="risk", stance="bearish" if breach else "neutral",
         confidence=0.6 if missing else 0.9,       # weights of a partial portfolio are less certain
         evidence=[row["id"]], risk_flags=[LIMIT_FLAG] if breach else [],
-        summary=_summary(portfolio, out) + trade_summary,
+        summary=_summary(portfolio, out) + trade_summary + unrelated,
         would_change=(f"Trimming {', '.join(breaches)} to at most {limit}% of the portfolio"
                       f"{' each' if len(breaches) > 1 else ''}."
-                      if breach else f"Any holding growing past {limit}% of the portfolio."))
+                      if breach else f"{_and_list(sorted(asked))} growing past {limit}% of the portfolio." if unrelated
+                      else f"Any holding growing past {limit}% of the portfolio."))

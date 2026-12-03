@@ -12,7 +12,7 @@ An input guard runs before `route` and an output guard (`final_guard`) after the
 
 Every specialist is a callable `(Request, log) -> Finding` (`common/contract.py`). It computes its numbers in Python, records them in the SQLite `tool_log`, and returns the log row ids as evidence. Conflict rules, in order:
 
-1. Risk limits win: a finding with `risk_flags` stands against any disagreeing agent.
+1. Risk limits win: a finding with `risk_flags` stands against any disagreeing agent. The risk manager raises the flag only for a breach in the stock asked about or traded (a question about the whole portfolio counts every breach); an existing breach in another holding is reported but raises no objection.
 2. Untraceable claims are dropped (the fact checker, run on each finding and on the final answer).
 3. The user's horizon sets the weights: short leans on technical, long on value.
 4. Otherwise show both sides: no horizon given, or the weighted vote is too close to call.

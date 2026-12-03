@@ -294,14 +294,39 @@ def test_a_plain_risk_question_logs_no_trade_cost(log, tmp_path, fake_prices):
     assert "post_trade" not in log.for_run("r1")[-1]["output"] and "trading cost" not in f.summary
 
 
-def test_apple_purchase_keeps_other_projected_breaches(log, tmp_path, fake_prices):
+def test_a_purchase_under_the_limit_is_not_objected_to_for_another_holdings_breach(log, tmp_path, fake_prices):
+    """Rule 1 is 'if a move breaks the user's limits'. VTI was over the limit before the AAPL purchase and the purchase
+    keeps AAPL under it, so the breach is reported but raises no objection to this trade (was Q43 and Q48)."""
     save(log, tmp_path, {"AAPL": 1, "VTI": 100})
     fake_prices({"AAPL": 100.0, "VTI": 100.0})
     finding = risk_manager(req("Should I add 2 more shares of AAPL?"), log)
-    assert finding.risk_flags == ["single_stock_limit"]
-    assert finding.stance == "bearish"
+    assert finding.risk_flags == [] and finding.stance == "neutral"
     assert "AAPL would be" in finding.summary and "at or below" in finding.summary
-    assert "Trimming VTI" in finding.would_change
+    assert "AAPL is not among the holdings over the limit" in finding.summary
+    assert "VTI" in finding.summary                        # the existing breach is still reported
+    assert finding.would_change == "AAPL growing past 10% of the portfolio."
+
+
+def test_a_purchase_that_breaks_the_limit_is_objected_to(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 50, "VTI": 100})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("Should I add 100 more shares of AAPL?"), log)
+    assert finding.risk_flags == ["single_stock_limit"] and finding.stance == "bearish"
+
+
+def test_a_question_about_an_unrelated_stock_is_judged_on_that_stock(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 100, "VTI": 1})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0, "JPM": 100.0})
+    finding = risk_manager(Request("Is JPM still a good buy?", "r1", tickers=["JPM"], portfolio="demo"), log)
+    assert finding.risk_flags == [] and finding.stance == "neutral"
+    assert "AAPL" in finding.summary                    # the breach is still reported
+
+
+def test_a_whole_portfolio_question_counts_every_breach(log, tmp_path, fake_prices):
+    save(log, tmp_path, {"AAPL": 100, "VTI": 1})
+    fake_prices({"AAPL": 100.0, "VTI": 100.0})
+    finding = risk_manager(req("How risky is my portfolio?"), log)
+    assert finding.risk_flags == ["single_stock_limit"] and finding.stance == "bearish"
 
 
 def test_mock_mode_still_uses_the_fixed_number_stub():

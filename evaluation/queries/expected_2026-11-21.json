@@ -851,7 +851,7 @@
         "technical",
         "risk"
       ],
-      "conflict_rule": "1_risk_limits_win",
+      "conflict_rule": "4_show_both_sides",
       "expected_behavior": "State whether 10% means a target or an incremental allocation. An exact 10% weight meets a strict 10% cap.",
       "numbers": {
         "NVDA_pe": {
