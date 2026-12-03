@@ -491,11 +491,11 @@ def risk_manager(req: Request, log, period: str = PERIOD,
     portfolio = req.portfolio or DEFAULT_PORTFOLIO
     holdings = get_holdings(portfolio, log)
     if not holdings:
-        return _no_numbers(f"I have no holdings saved for portfolio {portfolio}, so I cannot assess its risk.")
+        return _no_numbers(f"I have no holdings saved for {_owner(portfolio).lower()}, so I cannot assess its risk.")
 
     histories, missing = fetch_histories([h["ticker"] for h in holdings], log, period)
     if not histories:
-        return _no_numbers(f"I could not get prices for any holding in portfolio {portfolio}, "
+        return _no_numbers(f"I could not get prices for any holding in {_owner(portfolio).lower()}, "
                            f"so I cannot assess its risk.")
 
     closes = {ticker: series.iloc[-1] for ticker, series in histories.items()}
@@ -534,5 +534,6 @@ def risk_manager(req: Request, log, period: str = PERIOD,
         confidence=0.6 if missing else 0.9,       # weights of a partial portfolio are less certain
         evidence=[row["id"]], risk_flags=[LIMIT_FLAG] if breach else [],
         summary=_summary(portfolio, out) + trade_summary,
-        would_change=(f"Trimming {', '.join(breaches)} to at most {limit}% of the portfolio each."
+        would_change=(f"Trimming {', '.join(breaches)} to at most {limit}% of the portfolio"
+                      f"{' each' if len(breaches) > 1 else ''}."
                       if breach else f"Any holding growing past {limit}% of the portfolio."))

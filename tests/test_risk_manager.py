@@ -180,7 +180,7 @@ def test_no_saved_holdings_gives_a_neutral_finding_and_fetches_nothing(log, fake
     fake_prices({"AAPL": 200.0})
     f = risk_manager(req(portfolio="nobody"), log)
     assert f.stance == "neutral" and f.risk_flags == [] and f.evidence == []
-    assert f.summary == "I have no holdings saved for portfolio nobody, so I cannot assess its risk."
+    assert f.summary == "I have no holdings saved for your portfolio, so I cannot assess its risk."
     assert log.for_run("r1") == []
 
 

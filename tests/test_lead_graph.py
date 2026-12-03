@@ -496,3 +496,22 @@ def test_efficient_frontier_and_optimise_questions_go_to_the_risk_specialist():
     from common.contract import Request
     for q in ("Where is my portfolio on the efficient frontier?", "Can you optimise my holdings for the best Sharpe?"):
         assert "risk" in routing.keyword_router(Request(question=q, run_id="r"))
+
+
+def test_risk_on_the_demo_fallback_says_so_in_the_answer(tmp_path, monkeypatch):
+    """Live test, Dec 3: after a page reload no portfolio was selected, 'What if I sell all my TSM?' ran on the demo
+    portfolio, and the drafted answer said 'your TSM'. The answer now opens by saying whose figures they are."""
+    import lead_graph as lg
+    from common.contract import Finding
+    from common.sqlite_log import SqliteToolLog
+
+    def fake_risk(req, log):
+        row = log.record("portfolio_weights", {"portfolio": req.portfolio or "demo"}, {"portfolio_value": 100.0},
+                         run_id=req.run_id, source="agent", derived=True)
+        return Finding("risk", "neutral", 0.9, "The demo portfolio is worth $100.00.", evidence=[row["id"]])
+    graph = lg.build_graph(specialists={"risk": fake_risk})
+    log = SqliteToolLog(str(tmp_path / "d.db"))
+    none = lg.run("How risky is my portfolio?", graph=graph, log=log, use_llm=False)
+    assert none["answer"].startswith(lg.DEMO_NOTICE)
+    mine = lg.run("How risky is my portfolio?", portfolio="p-abc", graph=graph, log=log, use_llm=False)
+    assert not mine["answer"].startswith(lg.DEMO_NOTICE)
