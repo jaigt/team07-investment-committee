@@ -158,7 +158,7 @@ The chat UI's **Data sources** panel logs in to WRDS with the user's own account
 | `POST /wrds/refresh` `{"full"?: false}` | Runs in the background, one at a time. `full` false re-pulls only the Compustat daily prices after CRSP's last day (seconds); true re-runs the whole extract (minutes). Poll `GET /wrds/status`. 400 if not connected or already running. |
 | `POST /settings/price-source` `{"source": "yahoo" \| "wrds"}` | Chooses where answers get prices for this server. Also set at start by `PRICE_SOURCE`. |
 
-The login is one for the whole server, so the three `POST` calls above are refused (403) from any other machine unless the server has an `API_KEY`. They are rate-limited (`WRDS_RATE_PER_MINUTE`, default 10). `WRDS_USERNAME` and `WRDS_PASSWORD` set in the server's environment count as a login too. The value analyst always reads Yahoo prices, because it needs the dividend and split columns the WRDS frame does not carry.
+The login is one for the whole server, so the three `POST` calls above are refused (403) from any other machine unless the server has an `API_KEY`. A request that came through a proxy (`TRUST_PROXY` on, or an `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header) never counts as the server's own machine, so behind a proxy or tunnel these calls need the `API_KEY`. They are rate-limited (`WRDS_RATE_PER_MINUTE`, default 10). `WRDS_USERNAME` and `WRDS_PASSWORD` set in the server's environment count as a login too. The value analyst always reads Yahoo prices, because it needs the dividend and split columns the WRDS frame does not carry.
 
 ## Not included yet
 

@@ -206,3 +206,24 @@ def test_api_refuses_wrds_changes_from_another_machine_without_an_api_key(tmp_pa
 
 def test_api_refresh_without_a_login_is_a_400(client):
     assert client.post("/wrds/refresh", json={}).status_code == 400
+
+
+@pytest.mark.parametrize("header", ["X-Forwarded-For", "Forwarded", "X-Real-IP"])
+def test_api_refuses_wrds_changes_that_came_through_a_proxy_without_an_api_key(client, monkeypatch, header):
+    monkeypatch.delenv("API_KEY", raising=False)
+    value = "for=203.0.113.9" if header == "Forwarded" else "203.0.113.9"
+    assert client.post("/wrds/connect", json={"username": "me", "password": SECRET},
+                       headers={header: value}).status_code == 403
+    assert client.post("/settings/price-source", json={"source": "wrds"}, headers={header: value}).status_code == 403
+
+
+def test_api_refuses_wrds_changes_when_trust_proxy_is_on_without_an_api_key(client, monkeypatch):
+    monkeypatch.delenv("API_KEY", raising=False)
+    monkeypatch.setenv("TRUST_PROXY", "1")
+    assert client.post("/wrds/disconnect").status_code == 403
+
+
+def test_api_allows_proxied_wrds_changes_with_the_api_key(client, monkeypatch):
+    monkeypatch.setenv("API_KEY", "k")
+    r = client.post("/wrds/disconnect", headers={"X-Forwarded-For": "203.0.113.9", "X-API-Key": "k"})
+    assert r.status_code == 200

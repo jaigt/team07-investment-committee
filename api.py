@@ -454,6 +454,9 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     def _own_machine(request: Request) -> None:
         """The WRDS login is one for the whole server, so only its own machine (or a caller with the API key) may change it."""
         local = request.client is not None and request.client.host in ("127.0.0.1", "::1", "localhost", "testclient")
+        # Behind a proxy on this host every caller's socket address is loopback, so it proves nothing.
+        if _is_on(os.getenv("TRUST_PROXY")) or any(h in request.headers for h in ("x-forwarded-for", "forwarded", "x-real-ip")):
+            local = False
         if not local and not os.getenv("API_KEY", ""):
             raise HTTPException(403, "WRDS settings can only be changed from the machine that runs the server, "
                                      "or when the server has an API key.")
