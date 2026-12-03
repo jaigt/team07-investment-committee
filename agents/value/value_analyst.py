@@ -58,6 +58,10 @@ MAX_PEERS = 4
 # extended filing and still catches a company whose filings stopped or were not read.
 STALE_DAYS = 548
 MAX_TICKERS = 3    # a question comparing companies gets at most this many snapshots; the rest are named as left out
+MAX_HOLDINGS = 20  # "which of my stocks are cheap?" values at most this many holdings, largest by shares first
+# A question about the user's own holdings with no ticker named: value the saved portfolio's holdings.
+_MINE = re.compile(r"\b(my|our)\s+(stocks?|holdings?|positions?|portfolio|shares|names|companies)\b|\bi (own|hold)\b",
+                   re.IGNORECASE)
 
 # Figures the data layer does not have. A question about one of them gets this sentence and no figure.
 NOT_PROVIDED = {
@@ -268,7 +272,7 @@ def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
     return (float(closes.iloc[-1]) / eps, basis) if eps and eps > 0 else None
 
 
-def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> dict:
+def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True, peer_cache: dict | None = None) -> dict:
     """Compute and log one ticker's valuation. Raises DataUnavailable (already logged by the data layer)."""
     sqlite_log.use_run(run_id)   # the data layer logs under the current run, not an explicit run_id
     fin = get_fundamentals(ticker, years=5, log=log)
@@ -288,7 +292,13 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True) -> di
     out["peer_pe_basis"] = {}
     if with_peers and not out["foreign_filer"] and not out["stale_financials"]:
         out["peers"] = peers_of(ticker)
-        pes = {p: _peer_pe(p, log) for p in out["peers"]}
+        if peer_cache is None:
+            pes = {p: _peer_pe(p, log) for p in out["peers"]}
+        else:      # a portfolio sweep: one peer P/E per ticker, however many holdings share the peer
+            for p in out["peers"]:
+                if p not in peer_cache:
+                    peer_cache[p] = _peer_pe(p, log)
+            pes = {p: peer_cache[p] for p in out["peers"]}
         out["peer_pes"] = {p: v[0] for p, v in pes.items() if v is not None}
         out["peer_pe_basis"] = {p: v[1] for p, v in pes.items() if v is not None}
         if len(out["peer_pes"]) >= 2:
@@ -498,11 +508,13 @@ def value_analyst(req: Request, log) -> Finding:
     declines, only_those = not_provided(req.question)
     if only_those:
         return Finding("value", "neutral", 0.0, " ".join(declines))
+    if not req.tickers and req.portfolio and _MINE.search(req.question):
+        return portfolio_sweep(req, log, declines)
     tickers, left_out = req.tickers[:MAX_TICKERS], req.tickers[MAX_TICKERS:]
     if left_out:
         declines.insert(0, f"I compare at most three companies at a time, so I left out {_and(left_out)}.")
     if not tickers:
-        return Finding("value", "neutral", 0.0, "I need a ticker to value.")
+        return Finding("value", "neutral", 0.0, "I need a ticker to value, or a saved portfolio to look through.")
     snaps, missing = [], []
     for t in tickers:
         try:
@@ -530,6 +542,63 @@ def value_analyst(req: Request, log) -> Finding:
     return Finding(agent="value", stance=stance, confidence=conf, summary=" ".join(parts),
                    evidence=_evidence(log, req.run_id, snaps),
                    would_change="The P/E moving back toward its own history and its peers.")
+
+
+def portfolio_sweep(req: Request, log, declines: list[str]) -> Finding:
+    """Value each stock in the user's saved portfolio and sort them by the live `view`: cheap (bullish), in line,
+    expensive (bearish). Every figure comes from a logged value_snapshot. No overall buy or sell view: the stance is
+    neutral, because a list of holdings is not one call."""
+    from datalayer.holdings import get_holdings
+    holdings = sorted(get_holdings(req.portfolio, log), key=lambda h: -float(h.get("shares") or 0))
+    tickers = list(dict.fromkeys(h["ticker"] for h in holdings))
+    if not tickers:
+        return Finding("value", "neutral", 0.0, "Your saved portfolio has no holdings to value.")
+    left_out = tickers[MAX_HOLDINGS:]
+    tickers = tickers[:MAX_HOLDINGS]
+    snaps, skipped, peer_cache = [], [], {}
+    for t in tickers:
+        try:
+            snaps.append(value_snapshot(t, log, req.run_id, peer_cache=peer_cache))
+        except NotACompany:
+            skipped.append(f"{t} (a fund)")
+        except DataUnavailable:
+            skipped.append(f"{t} (no SEC financials)")
+    groups = {"bullish": [], "neutral": [], "bearish": []}
+    no_pe = []
+    for s in snaps:
+        if not s.get("pe"):
+            no_pe.append(s["ticker"])
+            continue
+        groups[view(s)[0]].append(s)
+
+    def line(s):
+        bits = [f"{s['ticker']} at {_r(s['pe'], 1)}x"]
+        if s["pe_vs_history"] is not None:
+            bits.append(f"{_pct(s['pe_vs_history'], 0)} {_moved(s['pe_vs_history'], 'above', 'below')} its own median "
+                        f"of {_r(s['pe_history_median'], 1)}x")
+        if s["pe_vs_peers"] is not None:
+            bits.append(f"{_pct(s['pe_vs_peers'], 0)} {_moved(s['pe_vs_peers'], 'above', 'below')} its peers' "
+                        f"{_r(s['peer_median_pe'], 1)}x")
+        return ", ".join(bits)
+
+    order = lambda xs: sorted(xs, key=lambda s: (s["pe_vs_history"] if s["pe_vs_history"] is not None else 0))
+    parts = ["I valued the stocks in your portfolio on P/E against their own history and their peers; cheap means "
+             "clearly below a benchmark, expensive clearly above it."]
+    for stance, head in (("bullish", "Cheap"), ("neutral", "In line or mixed"), ("bearish", "Expensive")):
+        if groups[stance]:
+            parts.append(f"{head}: " + "; ".join(line(s) for s in order(groups[stance])) + ".")
+    if not groups["bullish"]:
+        parts.append("None of them looks cheap on these two measures.")
+    if no_pe:
+        parts.append(f"No P/E for {_and(no_pe)} (a loss, or financials too old to price).")
+    if skipped:
+        parts.append(f"Not valued: {_and(skipped)}.")
+    if left_out:
+        parts.append(f"I value at most twenty holdings at a time, so I left out {_and(left_out)}.")
+    parts += declines
+    return Finding(agent="value", stance="neutral", confidence=0.5 if snaps else 0.0, summary=" ".join(parts),
+                   evidence=_evidence(log, req.run_id, snaps),
+                   would_change="A holding's P/E moving back toward its own history and its peers.")
 
 
 def _and(items: list[str]) -> str:

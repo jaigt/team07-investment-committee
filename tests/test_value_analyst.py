@@ -613,3 +613,40 @@ def test_no_ttm_when_the_latest_filing_is_the_10k_or_a_comparative_is_missing():
     prev = {"start": "2024-09-29", "end": "2025-03-29", "val": 4.05, "form": "10-Q", "filed": "2026-05-01"}
     parts = ttm_parts([fy53, cur, prev], "2025-09-27")
     assert [p["value"] for p in parts] == [4.85, 4.05, 7.46]
+
+
+# --- "which of my stocks are cheap?": the saved portfolio's holdings are valued when no ticker is named
+
+def _snap(t, pe, vs_hist, vs_peers=None, med=20.0, peer_med=None):
+    return {"ticker": t, "pe": pe, "pe_vs_history": vs_hist, "pe_history_median": med, "pe_vs_peers": vs_peers,
+            "peer_median_pe": peer_med, "peers": [], "row_id": 1}
+
+
+def test_a_question_about_my_stocks_values_the_saved_portfolio(monkeypatch):
+    import datalayer.holdings as dh
+    monkeypatch.setattr(dh, "get_holdings", lambda name, log: [
+        {"ticker": "AAA", "shares": 10}, {"ticker": "BBB", "shares": 50}, {"ticker": "FUND", "shares": 5},
+        {"ticker": "LOSS", "shares": 1}])
+    snaps = {"AAA": _snap("AAA", 12.0, -0.4), "BBB": _snap("BBB", 40.0, 0.5, 0.3, peer_med=30.8),
+             "LOSS": _snap("LOSS", None, None)}
+
+    def fake(t, log, run_id, with_peers=True, peer_cache=None):
+        if t == "FUND":
+            raise va.NotACompany(t)
+        return snaps[t]
+    monkeypatch.setattr(va, "value_snapshot", fake)
+    monkeypatch.setattr(va, "_evidence", lambda *a: [])
+    f = va.value_analyst(Request("Which of my stocks are cheap right now?", "r1", portfolio="p-abc"), None)
+    assert f.stance == "neutral" and f.confidence == 0.5
+    assert "Cheap: AAA at 12.0x, 40% below its own median of 20.0x." in f.summary
+    assert "Expensive: BBB at 40.0x, 50% above its own median of 20.0x, 30% above its peers' 30.8x." in f.summary
+    assert "No P/E for LOSS" in f.summary and "FUND (a fund)" in f.summary
+    assert "p-abc" not in f.summary
+
+
+def test_without_my_holdings_in_the_question_a_missing_ticker_is_still_asked_for():
+    f = va.value_analyst(Request("Which stocks are cheap right now?", "r1", portfolio="p-abc"), None)
+    assert f.confidence == 0.0 and "I need a ticker" in f.summary
+    f = va.value_analyst(Request("Which of my stocks are cheap?", "r1"), None)        # no portfolio saved
+    assert "I need a ticker" in f.summary
+
