@@ -89,8 +89,9 @@ def _open(creds: tuple[str, str]) -> WrdsDb:
     return WrdsDb(*creds)
 
 
-def connect(username: str, password: str) -> dict:
-    """Check the login against WRDS and keep it in memory. Raises WrdsError with a message for the user."""
+def connect(username: str, password: str, data_dir: str | None = None) -> dict:
+    """Check the login against WRDS and keep it in memory, then bring the saved extract's prices up to today
+    (refresh_if_stale). Raises WrdsError with a message for the user."""
     global _login
     username, password = username.strip(), password
     if not username or not password:
@@ -104,7 +105,8 @@ def connect(username: str, password: str) -> dict:
         db.close()
     with _lock:
         _login = (username, password)
-    return status()
+    refresh_if_stale(data_dir)
+    return status(data_dir or DATA_DIR)
 
 
 def disconnect() -> dict:
@@ -174,6 +176,30 @@ def _run(full: bool, data_dir: str, opener) -> None:
             db.close()
     with _lock:
         _refresh.update(running=False, finished=datetime.now().isoformat(timespec="seconds"), ok=ok, message=message)
+
+
+def is_stale(data_dir: str | None = None) -> bool:
+    """True when a saved extract's prices were not refreshed today. Compustat adds daily prices every trading day,
+    so a login or a switch to WRDS prices pulls them. No extract yet: False, because a full extract takes minutes
+    and is the user's call (the Full re-extract button)."""
+    m = _manifest(data_dir or DATA_DIR)
+    if not m:
+        return False
+    secd = m.get("secd") or {}
+    return (secd.get("refreshed") or m.get("extract_date")) != date.today().isoformat()
+
+
+def refresh_if_stale(data_dir: str | None = None, background: bool = True) -> bool:
+    """Start a quick Compustat refresh in the background when there is a login, a stale extract and none running.
+    Returns whether one was started. Never raises: a failed refresh shows in status()["refresh"]."""
+    data_dir = data_dir or DATA_DIR
+    if _credentials() is None or not is_stale(data_dir):
+        return False
+    try:
+        start_refresh(False, data_dir, opener=_open, background=background)
+    except WrdsError:          # already running
+        return False
+    return True
 
 
 def start_refresh(full: bool = False, data_dir: str = DATA_DIR, opener=_open, background: bool = True) -> dict:

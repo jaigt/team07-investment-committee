@@ -94,7 +94,8 @@ function DataSourcesDialog({ onClose }) {
                   <button type="button" className="chip-btn" disabled={!st.connected || busy || running} onClick={() => act(() => wrdsRefresh(true))}>
                     Full re-extract</button>
                 </div>
-                <small>Refresh prices adds the newest Compustat daily prices and takes seconds. A full re-extract pulls everything again and takes minutes.
+                <small>Logging in, and switching answers to WRDS prices, adds the newest Compustat daily prices
+                  automatically when they were not refreshed today. Refresh prices does the same by hand and takes seconds. A full re-extract pulls everything again and takes minutes.
                   {!st.connected && " Log in first."}</small>
                 {r && r.message && !running && <p className={"form-msg " + (r.ok ? "good" : "bad")} role="status">{r.message}</p>}
               </section>

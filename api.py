@@ -476,11 +476,15 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
         return WrdsStatus(**wrds_session.status())
 
     @app.post("/wrds/connect", summary="Log in to WRDS with your own account",
-              responses={400: {"model": Error}, 403: {"model": Error}})
+              responses={400: {"model": Error}, 403: {"model": Error},
+                         503: {"model": Error, "description": "The WRDS packages are not installed on the server."}})
     def wrds_connect(body: WrdsLogin, request: Request) -> WrdsStatus:
         _own_machine(request)
         try:
             return WrdsStatus(**wrds_session.connect(body.username, body.password.get_secret_value()))
+        except ImportError:        # the server was set up without the WRDS packages: say so, not a 500
+            raise HTTPException(503, "WRDS support is not installed on this server. Run "
+                                     "`pip install -r requirements-wrds.txt` and restart it.")
         except wrds_session.WrdsError as e:
             audit.record(db_path, "wrds", "login_failed", "wrds_connect")
             raise HTTPException(400, f"WRDS did not accept that login: {e}")
@@ -503,6 +507,8 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
     def set_price_source(body: PriceSourceChoice, request: Request) -> WrdsStatus:
         _own_machine(request)
         data_source.set_price_source(body.source)
+        if body.source == "wrds":
+            wrds_session.refresh_if_stale()      # answers then get Compustat's latest day, not the last saved one
         return WrdsStatus(**wrds_session.status())
 
     def _name(name: str, *, allow_demo: bool = False) -> str:
