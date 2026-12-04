@@ -249,3 +249,25 @@ def test_confidence_models_carry_the_row_ids_and_levels():
     assert c.llm.confidence == "medium" and [s.row for s in c.statistical] == [3, 4]
     with pytest.raises(Exception):
         api.LlmConfidence.model_validate({"stance": "bullish", "confidence": 0.9, "reason": None})
+
+
+def _save_portfolio(client, name="mine1", csv="ticker,shares,cost_basis\nAMD,60,105\nKO,10,59\n"):
+    r = client.post("/portfolio", json={"name": name, "csv": csv})
+    assert r.status_code == 200, r.text
+    return name
+
+
+@pytest.mark.parametrize("question, asks", [
+    ("Should I sell AMD?", False),                # held: answered from the position
+    ("Should I keep holding AMD?", False),
+    ("Should I buy more AMD?", True),             # buying more: the horizon still weighs the views
+    ("Should I sell NVDA?", True),                # not held
+])
+def test_selling_or_keeping_a_held_stock_does_not_ask_for_a_time_frame(client, question, asks):
+    name = _save_portfolio(client)
+    body = client.post("/clarify", json={"question": question, "portfolio": name}).json()
+    assert body["needs_horizon"] is asks
+
+
+def test_without_a_portfolio_a_sell_question_still_asks(client):
+    assert client.post("/clarify", json={"question": "Should I sell AMD?"}).json()["needs_horizon"] is True

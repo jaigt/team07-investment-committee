@@ -41,7 +41,10 @@ class FakeDb:
 
 
 @pytest.fixture(autouse=True)
-def clean_state(monkeypatch):
+def clean_state(monkeypatch, tmp_path):
+    # Logging in now refreshes a stale extract; point the default folder at an empty one so no test can touch the
+    # real data/wrds on a team member's machine.
+    monkeypatch.setattr(ws, "DATA_DIR", str(tmp_path / "no-extract"))
     monkeypatch.setattr(ws, "_login", None)
     monkeypatch.setattr(ws, "_refresh", {"running": False, "started": None, "finished": None, "ok": None, "message": None, "full": None})
     monkeypatch.delenv("WRDS_USERNAME", raising=False)
@@ -227,3 +230,53 @@ def test_api_allows_proxied_wrds_changes_with_the_api_key(client, monkeypatch):
     monkeypatch.setenv("API_KEY", "k")
     r = client.post("/wrds/disconnect", headers={"X-Forwarded-For": "203.0.113.9", "X-API-Key": "k"})
     assert r.status_code == 200
+
+
+
+# ---- latest Compustat prices on login ----
+
+def test_logging_in_pulls_the_latest_compustat_days_when_the_extract_is_stale(monkeypatch, extract_dir):
+    db = FakeDb()
+    monkeypatch.setattr(ws, "_open", opener_for(db))
+    monkeypatch.setattr(ws, "start_refresh", lambda full, data_dir, opener, background: calls.append((full, data_dir)))
+    calls = []
+    ws.connect("me", SECRET, data_dir=extract_dir)
+    assert calls == [(False, extract_dir)]          # a quick refresh, never a full re-extract
+
+
+def test_no_refresh_when_already_refreshed_today_or_there_is_no_extract(monkeypatch, extract_dir, tmp_path):
+    from datetime import date
+    m = json.loads(open(f"{extract_dir}/manifest.json").read())
+    m["secd"] = {"refreshed": date.today().isoformat(), "last_date": "2026-01-08"}
+    open(f"{extract_dir}/manifest.json", "w").write(json.dumps(m))
+    assert ws.is_stale(extract_dir) is False
+    assert ws.is_stale(str(tmp_path / "none")) is False
+    monkeypatch.setattr(ws, "_login", ("me", SECRET))
+    assert ws.refresh_if_stale(extract_dir) is False
+
+
+def test_the_automatic_refresh_adds_the_secd_days(monkeypatch, extract_dir):
+    monkeypatch.setattr(ws, "_open", opener_for(FakeDb()))
+    monkeypatch.setattr(ws, "_login", ("me", SECRET))
+    assert ws.refresh_if_stale(extract_dir, background=False) is True
+    out = ws.status(extract_dir)
+    assert out["refresh"]["ok"] is True and out["extract"]["secd_last"] == "2026-01-08"
+    assert ws.is_stale(extract_dir) is False
+
+
+def test_switching_answers_to_wrds_prices_refreshes_a_stale_extract(client, monkeypatch):
+    started = []
+    monkeypatch.setattr(ws, "refresh_if_stale", lambda *a, **k: started.append(True) or True)
+    monkeypatch.setattr(ws, "_login", ("me", SECRET))
+    assert client.post("/settings/price-source", json={"source": "wrds"}).status_code == 200
+    assert started == [True]
+    client.post("/settings/price-source", json={"source": "yahoo"})
+    assert started == [True]                        # back to Yahoo: nothing to pull
+
+
+def test_a_server_without_the_wrds_packages_says_so(client, monkeypatch):
+    def missing(creds):
+        raise ModuleNotFoundError("No module named 'sqlalchemy'")
+    monkeypatch.setattr(ws, "_open", missing)
+    r = client.post("/wrds/connect", json={"username": "me", "password": SECRET})
+    assert r.status_code == 503 and "requirements-wrds.txt" in r.json()["detail"] and SECRET not in r.text

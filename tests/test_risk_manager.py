@@ -617,3 +617,30 @@ def test_a_private_portfolio_id_never_appears_in_the_answer():
     assert rm._owner("demo") == "The demo portfolio"
     src = inspect.getsource(rm)
     assert "{portfolio} portfolio" not in src and "{out['portfolio']} portfolio" not in src
+
+
+def _save_with_cost(log, tmp_path, text, portfolio="mine1"):
+    path = tmp_path / f"{portfolio}.csv"
+    path.write_text(text)
+    import_holdings(str(path), portfolio, log)
+
+
+def test_the_answer_quotes_the_users_own_position_in_the_stock_asked_about(log, tmp_path, fake_prices):
+    _save_with_cost(log, tmp_path, "ticker,shares,cost_basis\nAMD,60,105\nKO,110,59\n")
+    fake_prices({"AMD": 484.17, "KO": 94.93})
+    f = risk_manager(Request("Should I sell AMD?", "r1", tickers=["AMD"], portfolio="mine1"), log)
+    assert f.summary.startswith("Your portfolio of 2 holdings is worth")
+    assert ("You hold 60 AMD shares worth $29,050.20 at $484.17" in f.summary
+            and "you paid $105.00 a share ($6,300.00 in all), so the position shows a gain of $22,750.20" in f.summary)
+    row = log.for_run("r1")[-1]["output"]
+    pos = row["your_positions"][0]
+    assert pos["gain_usd"] == 22750.2 and pos["cost_basis"] == 105.0 and row["n_holdings"] == 2
+    import factcheck
+    assert not factcheck.check(f.summary, log.for_run("r1"), "r1").dropped     # every quoted figure is in the log
+
+
+def test_a_stock_not_held_and_a_holding_without_a_price_paid_are_said_plainly(log, tmp_path, fake_prices):
+    _save_with_cost(log, tmp_path, "ticker,shares\nAMD,60\n")
+    fake_prices({"AMD": 100.0, "NVDA": 100.0})
+    f = risk_manager(Request("Should I sell AMD or NVDA?", "r1", tickers=["AMD", "NVDA"], portfolio="mine1"), log)
+    assert "no purchase price is saved for it" in f.summary and "You hold no NVDA in this portfolio." in f.summary

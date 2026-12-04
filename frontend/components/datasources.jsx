@@ -47,9 +47,14 @@ function DataSourcesDialog({ onClose }) {
                             disabled={busy || (id === "wrds" && !x)} onClick={() => act(() => setPriceSource(id))}>{name}</button>
                   ))}
                 </div>
-                <small>Yahoo is live and is what the saved benchmark used. The WRDS extract has the same daily prices from CRSP and
+                <small>Yahoo is live and is what the saved benchmark used. The WRDS extract has daily prices from CRSP and
                   Compustat{x && x.prices_through ? <>, through <b>{x.prices_through}</b></> : null}. A stock the extract does not have
                   falls back to Yahoo. Company financials always come from SEC EDGAR.</small>
+                <div className="note" role="note">
+                  <b>WRDS dates:</b> the extract ends{x && x.prices_through ? <> <b>{x.prices_through}</b>,</> : null} usually a day
+                  behind Yahoo. Valuations still use Yahoo prices (they need dividend and split data), cut to the same day so each
+                  answer uses one date. Stocks outside the extract use Yahoo up to today.
+                </div>
                 {!x && <small>No WRDS extract has been saved yet. Log in below and refresh to make one.</small>}
               </section>
 
@@ -94,7 +99,8 @@ function DataSourcesDialog({ onClose }) {
                   <button type="button" className="chip-btn" disabled={!st.connected || busy || running} onClick={() => act(() => wrdsRefresh(true))}>
                     Full re-extract</button>
                 </div>
-                <small>Refresh prices adds the newest Compustat daily prices and takes seconds. A full re-extract pulls everything again and takes minutes.
+                <small>Logging in, and switching answers to WRDS prices, adds the newest Compustat daily prices
+                  automatically when they were not refreshed today. Refresh prices does the same by hand and takes seconds. A full re-extract pulls everything again and takes minutes.
                   {!st.connected && " Log in first."}</small>
                 {r && r.message && !running && <p className={"form-msg " + (r.ok ? "good" : "bad")} role="status">{r.message}</p>}
               </section>

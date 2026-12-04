@@ -185,6 +185,18 @@ def extract_tickers(question: str) -> list[str]:
     return seen
 
 
+def owns_what_it_asks_about(req: Request, log=None) -> bool:
+    """A buy, sell, trim or hold decision about a stock the selected portfolio holds. The question need not say
+    "my": choosing the portfolio says whose money it is. The risk specialist then reads the position."""
+    from datalayer.holdings import SELL_OR_HOLD, held
+    if not (req.portfolio and req.tickers):
+        return False
+    q = req.question.lower()
+    if not (re.search(_DECISION, q) or SELL_OR_HOLD.search(q)):
+        return False
+    return bool(held(req.portfolio, req.tickers, log))
+
+
 def keyword_router(req: Request) -> list[str]:
     q = req.question.lower()
     if re.search(_CHANGES, q):

@@ -84,6 +84,33 @@ def _period_start(period: str, last: pd.Timestamp) -> pd.Timestamp | None:
     return None
 
 
+def wrds_last_day(ticker: str) -> pd.Timestamp | None:
+    """With answers on WRDS prices, the extract's last day for a ticker it holds; None otherwise (Yahoo mode, no
+    extract, or a ticker the extract lacks, which every agent reads from Yahoo anyway)."""
+    if price_source() != "wrds":
+        return None
+    from datalayer import wrds_extract, wrds_session
+    cov = wrds_session.coverage(wrds_extract.DATA_DIR)
+    if not cov or not cov.get("prices_through"):
+        return None
+    try:
+        wrds_extract._mapping_row(wrds_extract.DATA_DIR, ticker)
+    except Exception:
+        return None
+    return pd.Timestamp(cov["prices_through"])
+
+
+def as_of_wrds_day(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """Yahoo prices cut at the WRDS extract's last day when answers use WRDS prices, so an agent that must read
+    Yahoo (the value analyst needs its dividend and split columns) prices the same day as the others. Unchanged in
+    Yahoo mode or for a ticker the extract lacks."""
+    last = wrds_last_day(ticker)
+    if last is None:
+        return df
+    cut = df[df.index <= last]
+    return cut if len(cut) else df
+
+
 def _wrds_frame(ticker: str, period: str, log) -> pd.DataFrame | None:
     """The WRDS extract's prices in Yahoo's shape (Open, High, Low, Close, Volume), or None to use Yahoo instead.
 

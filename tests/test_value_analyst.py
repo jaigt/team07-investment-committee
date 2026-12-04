@@ -671,3 +671,23 @@ def test_without_my_holdings_in_the_question_a_missing_ticker_is_still_asked_for
     f = va.value_analyst(Request("Which of my stocks are cheap?", "r1"), None)        # no portfolio saved
     assert "I need a ticker" in f.summary
 
+
+
+# --- WRDS mode: the value analyst's Yahoo prices stop at the extract's last day
+
+def test_in_wrds_mode_yahoo_prices_are_cut_at_the_extracts_last_day(monkeypatch):
+    import pandas as pd
+    from datalayer import prices as dp, wrds_extract, wrds_session
+    df = pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03"]))
+    monkeypatch.setattr(dp, "price_source", lambda: "wrds")
+    monkeypatch.setattr(wrds_session, "coverage", lambda *a, **k: {"prices_through": "2026-12-02"})
+    monkeypatch.setattr(wrds_extract, "_mapping_row", lambda d, t: {"ticker": t})
+    assert list(dp.as_of_wrds_day(df, "AAPL").index.strftime("%Y-%m-%d")) == ["2026-12-01", "2026-12-02"]
+
+    def not_in_extract(d, t):
+        raise dp.DataUnavailable(t)
+    monkeypatch.setattr(wrds_extract, "_mapping_row", not_in_extract)
+    assert len(dp.as_of_wrds_day(df, "PLTR")) == 3          # every agent reads Yahoo for it, so no cut
+    monkeypatch.setattr(dp, "price_source", lambda: "yahoo")
+    monkeypatch.setattr(wrds_extract, "_mapping_row", lambda d, t: {"ticker": t})
+    assert len(dp.as_of_wrds_day(df, "AAPL")) == 3          # Yahoo mode: unchanged

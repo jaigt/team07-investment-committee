@@ -45,7 +45,7 @@ from resolver import resolve as resolve_conflicts
 import re
 
 import routing
-from routing import extract_tickers, keyword_router
+from routing import extract_tickers, keyword_router, owns_what_it_asks_about
 from specialists import SPECIALISTS
 
 # known symbols that are also ordinary words: only count them when written in capitals
@@ -97,9 +97,11 @@ class State(TypedDict, total=False):
 def build_graph(specialists: dict[str, Callable] = SPECIALISTS,
                 router: Callable[[Request], list[str]] = keyword_router,
                 resolver: Callable[[list[Finding], str | None], dict] = resolve_conflicts):
-    def route(state: State) -> dict:
+    def route(state: State, config: RunnableConfig) -> dict:
         planned = state.get("planned")
-        agents = planned if planned is not None else router(state["request"])
+        agents = list(planned if planned is not None else router(state["request"]))
+        if "risk" not in agents and owns_what_it_asks_about(state["request"], config["configurable"]["log"]):
+            agents.append("risk")     # "Should I sell AMD?" with AMD in the selected portfolio is about the position
         return {"plan": [a for a in agents if a in specialists]}
 
     def fan_out(state: State) -> list[str]:

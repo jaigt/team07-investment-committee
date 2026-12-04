@@ -112,7 +112,7 @@ function App() {
     setText("");
     if (p && keys.current[p]) await refresh(p);    // answer from the account as it is now
     if (!h) {
-      const c = await clarifyQuestion(question);
+      const c = await clarifyQuestion(question, p);
       if (c && c.needs_horizon) return patch(id, { status: "asking", prompt: c.prompt, options: c.options });
     }
     run(id, question, h, p);
