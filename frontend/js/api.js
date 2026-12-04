@@ -22,9 +22,9 @@ async function askCommittee(body) {
 }
 
 // Null when the check itself fails; the caller then just answers the question.
-async function clarifyQuestion(question) {
+async function clarifyQuestion(question, portfolio) {
   try {
-    const res = await postJson("/clarify", { question });
+    const res = await postJson("/clarify", portfolio ? { question, portfolio } : { question });
     return res.ok ? await res.json() : null;
   } catch {
     return null;

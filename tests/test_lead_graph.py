@@ -525,3 +525,17 @@ def test_risk_on_the_demo_fallback_says_so_in_the_answer(tmp_path, monkeypatch):
     assert none["answer"].startswith(lg.DEMO_NOTICE)
     mine = lg.run("How risky is my portfolio?", portfolio="p-abc", graph=graph, log=log, use_llm=False)
     assert not mine["answer"].startswith(lg.DEMO_NOTICE)
+
+
+def test_a_decision_about_a_held_stock_brings_in_risk_without_saying_my(tmp_path, monkeypatch):
+    """Live test, Dec 3: 'Should I sell AMD?' with AMD in the selected portfolio ran value and technical only, so the
+    answer ignored the position and the price paid."""
+    import routing
+    import datalayer.holdings as dh
+    from common.contract import Request
+    monkeypatch.setattr(dh, "get_holdings", lambda name, log=None: [{"ticker": "AMD", "shares": 60}])
+    yes = Request("Should I sell AMD?", "r1", tickers=["AMD"], portfolio="mine1")
+    assert routing.owns_what_it_asks_about(yes)
+    assert not routing.owns_what_it_asks_about(Request("Should I sell AMD?", "r1", tickers=["AMD"]))     # no portfolio
+    assert not routing.owns_what_it_asks_about(Request("Should I sell NVDA?", "r1", tickers=["NVDA"], portfolio="mine1"))
+    assert not routing.owns_what_it_asks_about(Request("How has AMD done?", "r1", tickers=["AMD"], portfolio="mine1"))

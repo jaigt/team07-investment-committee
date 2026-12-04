@@ -332,13 +332,59 @@ def _owner(portfolio: str | None) -> str:
     return "The demo portfolio" if portfolio == "demo" else "Your portfolio"
 
 
+def your_positions(holdings: list[dict], out: dict, asked) -> list[dict]:
+    """The user's own position in each stock the question is about, from the saved holdings: shares, weight, what
+    was paid and the gain since. Logged with the portfolio row so the answer can quote it. A stock the portfolio
+    does not hold gets {"ticker", "held": False}."""
+    by_ticker = {p["ticker"]: p for p in out["positions"]}
+    paid = {h["ticker"]: h.get("cost_basis") for h in holdings}
+    rows = []
+    for t in asked:
+        p = by_ticker.get(t)
+        if p is None:
+            rows.append({"ticker": t, "held": False})
+            continue
+        row = {"ticker": t, "held": True, "shares": p["shares"], "weight": p["weight"], "last_close": p["last_close"],
+               "value": p["value"]}
+        basis = paid.get(t)
+        if basis is not None and float(basis) > 0:
+            cost = round(float(basis) * p["shares"], 2)
+            row.update({"cost_basis": round(float(basis), 2), "cost_value": cost,
+                        "gain_usd": round(p["value"] - cost, 2), "gain_pct": round(p["value"] / cost - 1, 6)})
+        rows.append(row)
+    return rows
+
+
+def position_lines(rows: list[dict]) -> str:
+    """One sentence per asked stock, quoting the user's own holding so they can see it was read."""
+    out = []
+    for r in rows:
+        if not r["held"]:
+            out.append(f"You hold no {r['ticker']} in this portfolio.")
+            continue
+        n = f"{r['shares']:,.4f}".rstrip("0").rstrip(".")
+        s = (f"You hold {n} {r['ticker']} shares worth ${r['value']:,.2f} at ${r['last_close']:,.2f}, "
+             f"{_pct(r['weight'])}% of the portfolio")
+        if "cost_basis" in r:
+            verb = "gain" if r["gain_usd"] >= 0 else "loss"
+            s += (f"; you paid ${r['cost_basis']:,.2f} a share (${r['cost_value']:,.2f} in all), so the position "
+                  f"shows a {verb} of ${abs(r['gain_usd']):,.2f} ({_pct(abs(r['gain_pct']))}%) before tax")
+        else:
+            s += "; no purchase price is saved for it, so I cannot say what it has gained"
+        out.append(s + ".")
+    return " ".join(out)
+
+
 def _summary(portfolio: str, out: dict) -> str:
     pos, limit = out["positions"], _pct(out["weight_limit"]).rstrip("0").rstrip(".")
     # "latest price", not "close": during market hours the last bar is still moving
     # The saved name is the browser's private id (frontend/js/store.js, "p-" + 32 hex digits). Anyone who knows it can
     # read or replace the portfolio, so it never goes into answer text; the name the user typed stays in the browser.
-    s = [f"{_owner(portfolio)} is worth ${out['portfolio_value']:,.2f} at the latest prices "
-         f"({out['as_of']})."]
+    n = len(out["positions"])
+    s = [f"{_owner(portfolio)} of {n} holding{'s' if n != 1 else ''} is worth ${out['portfolio_value']:,.2f} at the "
+         f"latest prices ({out['as_of']})."]
+    if out.get("your_positions"):
+        s.append(position_lines(out["your_positions"]))
     shares = [f"{p['ticker']} is {_pct(p['weight'])}%" for p in pos]
     s.append(("The holdings by weight: " + ", ".join(shares) + ".") if len(shares) > 1
              else f"{pos[0]['ticker']} is the only priced holding.")
@@ -543,6 +589,11 @@ def risk_manager(req: Request, log, period: str = PERIOD,
     trade_summary = ""
     breaches = out["breaches"]
     trade = parse_sale(req.question, req.tickers) or parse_trade(req.question, req.tickers)
+    asked = set(req.tickers) | ({trade.get("ticker"), trade.get("buy")} if trade else set())
+    asked.discard(None)
+    out["n_holdings"] = len(out["positions"])
+    if asked:
+        out["your_positions"] = your_positions(holdings, out, sorted(asked))
     if trade:
         trade_summary, after = what_if(trade, holdings, histories, closes, out, log, period, weight_limit)
         if after is not None:
@@ -562,8 +613,6 @@ def risk_manager(req: Request, log, period: str = PERIOD,
     # Rule 1 is "if a move breaks the user's limits" (plan, 16 Oct). A question about one stock, or a trade in it, is
     # judged on that stock: an existing breach in another holding is reported but does not object to this question.
     # A question that names no stock is about the whole portfolio, so every breach counts.
-    asked = set(req.tickers) | ({trade.get("ticker"), trade.get("buy")} if trade else set())
-    asked.discard(None)
     relevant = [t for t in breaches if t in asked] if asked else list(breaches)
     breach = bool(relevant)
     limit = _pct(weight_limit).rstrip("0").rstrip(".")

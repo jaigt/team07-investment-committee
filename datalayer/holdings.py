@@ -23,6 +23,19 @@ OWN_HOLDINGS = re.compile(r"\b(my|our)\s+(stocks?|holdings?|positions?|portfolio
 MAX_SWEEP = 20     # most holdings one sweep reads, largest by shares first
 
 
+def held(portfolio: str | None, tickers, log=None) -> list[str]:
+    """The tickers among `tickers` that the saved portfolio holds, in the order given. [] without a portfolio."""
+    if not portfolio or not tickers:
+        return []
+    owned = {h["ticker"] for h in get_holdings(portfolio, log)}
+    return [t for t in dict.fromkeys(tickers) if t in owned]
+
+
+# "Should I sell / trim / keep AMD?" about a stock the user holds: a question about their position, not a new purchase.
+SELL_OR_HOLD = re.compile(r"\b(sell|selling|trim|trimming|hold|holding on|keep|exit|cash out|take profits?)\b", re.I)
+BUY_MORE = re.compile(r"\b(buy|buying|add|adding|invest|get into|put (?:more|another))\b", re.I)
+
+
 def about_own_holdings(question: str) -> bool:
     return bool(OWN_HOLDINGS.search(question or ""))
 

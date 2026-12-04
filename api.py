@@ -340,6 +340,9 @@ class ChartData(BaseModel):
 
 class ClarifyRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+    portfolio: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{3,40}$",
+                                  description="The selected portfolio, so selling or keeping a stock it holds is "
+                                              "answered from the position without asking for a time frame.")
 
 
 class HorizonOption(BaseModel):
@@ -362,11 +365,18 @@ HORIZON_OPTIONS = [HorizonOption(value="short", label="Short: days to weeks"),
                    HorizonOption(value="long", label="Long: a year or more")]
 
 
-def needs_horizon(question: str) -> bool:
+def needs_horizon(question: str, portfolio: str | None = None, log=None) -> bool:
     """A buy, sell or hold question about a named stock that gives no time frame. Other questions
-    (risk, valuation, what happened) do not depend on one, so they are never held up."""
-    return (bool(_DECISION.search(question)) and bool(lead_graph.extract_tickers(question))
-            and lead_graph.infer_horizon(question) is None)
+    (risk, valuation, what happened) do not depend on one, so they are never held up. Selling or keeping a stock
+    the selected portfolio holds is a question about the user's position, answered from it without a time frame;
+    buying more still asks, because the horizon decides how the analysts' views are weighed."""
+    tickers = lead_graph.extract_tickers(question)
+    if not (_DECISION.search(question) and tickers and lead_graph.infer_horizon(question) is None):
+        return False
+    if (portfolio and holdings.SELL_OR_HOLD.search(question) and not holdings.BUY_MORE.search(question)
+            and holdings.held(portfolio, tickers, log)):
+        return False
+    return True
 
 
 class _NoLog:
@@ -562,7 +572,7 @@ def create_app(*, mock: bool | None = None, log: SqliteToolLog | None = None) ->
 
     @app.post("/clarify", summary="Should the user be asked for a time frame first?")
     def clarify(body: ClarifyRequest) -> Clarify:
-        if needs_horizon(body.question):
+        if needs_horizon(body.question, body.portfolio, log):
             return Clarify(needs_horizon=True, prompt=HORIZON_PROMPT, options=HORIZON_OPTIONS)
         return Clarify(needs_horizon=False, prompt="", options=[])
 
