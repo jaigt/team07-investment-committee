@@ -57,9 +57,63 @@ function AnswerCard({ r, label }) {
 // The lead analyst's trace names risk flags by their code names.
 const plainTrace = (t) => String(t).replace(/\b[a-z]+(_[a-z]+)+\b/g, (k) => (FLAG_NAMES[k] ? FLAG_NAMES[k].toLowerCase().replace(" breached", "") : k));
 
+// A weight without trailing zeros: 3, 1.5, 0.5.
+const plainNum = (v) => String(Math.round(v * 100) / 100);
+
+// The weighted vote line by line, so every figure in the verdict can be re-added by hand: strength x weight = points.
+function VoteTable({ res, horizon }) {
+  const rows = res.ballots;
+  const v = res.votes;
+  const total = v.bullish + v.bearish;
+  const ahead = v.bullish >= v.bearish ? "bullish" : "bearish";
+  const share = total > 0 ? Math.round((v[ahead] / total) * 100) : 0;
+  const need = res.win_share != null ? Math.round(res.win_share * 100) : null;
+  const cut = rows.filter((b) => b.note);
+  const outcome = need == null
+    ? "No time frame was given, so every analyst counts the same and no side is declared the winner."
+    : res.rule === 3
+      ? `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so the verdict is ${ahead}.`
+      : `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so this is too close to call.`;
+  return (
+    <div className="ballots">
+      <div className="plain-sub">How the vote was counted</div>
+      <div className="table-wrap flush">
+        <table className="data">
+          <thead><tr><th>Analyst</th><th>Says</th><th className="n">Strength</th><th className="n">Weight</th><th className="n">Points</th></tr></thead>
+          <tbody>
+            {rows.map((b) => (
+              <tr key={b.agent}>
+                <td>{agent(b.agent).name.replace(/ (analyst|manager)$/, "")}</td>
+                <td className={b.stance}>{b.stance}</td>
+                <td className="n">{Math.round(b.confidence * 100)}%</td>
+                <td className="n">× {plainNum(b.weight)}{b.note && <sup>*</sup>}</td>
+                <td className="n"><b>{b.points.toFixed(2)}</b></td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            {[["bullish", "Bullish total"], ["bearish", "Bearish total"]].map(([k, label]) => (
+              <tr key={k}><td colSpan="4">{label}</td><td className={"n " + k}><b>{v[k].toFixed(2)}</b></td></tr>
+            ))}
+          </tfoot>
+        </table>
+      </div>
+      <p className="outcome">{outcome}</p>
+      <ul className="votenote">
+        <li><b>Strength</b> is how strongly an analyst's own numbers lean one way, from 0 to 100%. It is a score, not the chance the call is right.</li>
+        <li><b>Weight</b> is how much that analyst counts{horizon ? ` for a ${horizon} time frame` : " when no time frame is given"}. <b>Points</b> are strength × weight.</li>
+        {cut.map((b) => (
+          <li key={b.agent}>* The {agent(b.agent).name.toLowerCase()}'s weight was cut from {plainNum(b.base_weight)} to {plainNum(b.weight)}. {b.note}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Verdict({ r }) {
   const res = r.resolution;
   const v = res.votes;
+  const counted = v && res.ballots && res.ballots.length > 0;      // answers saved before the vote table have no ballots
   const max = v ? Math.max(v.bullish, v.bearish) : 0;
   const tone = res.stance === "bullish" || res.stance === "bearish" ? res.stance : "";
   return (
@@ -68,15 +122,16 @@ function Verdict({ r }) {
       <div className={"stance-tile " + tone}>
         <span className="dot" />{res.stance}
       </div>
-      <p className="vtrace">{plainTrace(res.trace)}</p>
+      {!counted && <p className="vtrace">{plainTrace(res.trace)}</p>}
       <div className="rule">
         {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
         {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
       </div>
-      {(res.rule === 3 || res.rule === 4) && (
+      {counted && <VoteTable res={res} horizon={r.horizon} />}
+      {!counted && (res.rule === 3 || res.rule === 4) && (
         <small className="votenote">The scores are each analyst's signal strength, weighted by time frame. They are scores, not probabilities.</small>
       )}
-      {v && max > 0 && (
+      {!counted && v && max > 0 && (
         <div className="votes" role="img" aria-label={`Weighted vote, from signal strength: bullish ${v.bullish}, bearish ${v.bearish}`}>
           {[["bullish", "Bullish"], ["bearish", "Bearish"]].map(([k, label]) => (
             <div key={k} className={"vote " + k}>

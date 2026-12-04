@@ -93,6 +93,15 @@
 .stance-tile .dot { width: 9px; height: 9px; }
 .vtrace { margin: 12px 0 4px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .rule { color: var(--muted); font-size: 13px; }
+.ballots { margin-top: 14px; }
+.ballots table.data { margin-top: 6px; font-size: 13px; }
+.ballots table.data th, .ballots table.data td { padding: 7px 6px; }
+.ballots td.bullish { color: var(--bull); font-weight: 600; }
+.ballots td.bearish { color: var(--bear); font-weight: 600; }
+.ballots tfoot td { color: var(--muted); }
+.ballots .outcome { margin: 10px 0 0; font-weight: 500; }
+ul.votenote { padding-left: 16px; margin-bottom: 0; }
+ul.votenote li + li { margin-top: 4px; }
 .votes { display: grid; gap: 6px; margin-top: 12px; }
 .vote {
   position: relative; display: flex; justify-content: space-between; padding: 6px 12px; border-radius: 10px; overflow: hidden;

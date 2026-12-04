@@ -63,8 +63,8 @@ function TechNumbers({ snap }) {
   if (has("vol_1y")) tiles.push({ k: "Volatility", v: fmt.pct(snap.vol_1y), note: "a year, annualised", tone: snap.vol_1y >= 0.45 ? "warn" : "" });
   if (has("max_drawdown_1y")) tiles.push({ k: "Deepest fall", v: fmt.pct(snap.max_drawdown_1y), note: "peak to trough, 1 year", tone: snap.max_drawdown_1y <= -0.3 ? "bear" : "" });
   if (has("from_52w_high")) tiles.push({ k: "From 52-week high", v: fmt.signed(snap.from_52w_high), note: "distance below the peak" });
-  if (has("above_sma_200")) tiles.push({ k: "Vs 200-day", v: fmt.signed(snap.above_sma_200), note: "price against its average", tone: snap.above_sma_200 >= 0 ? "bull" : "bear" });
-  if (has("ret_126d")) tiles.push({ k: "6-month return", v: fmt.signed(snap.ret_126d), tone: snap.ret_126d >= 0 ? "bull" : "bear" });
+  if (has("above_sma_200")) tiles.push({ k: "Vs 200-day", v: fmt.signed(snap.above_sma_200), note: "price against its 200-day average", tone: snap.above_sma_200 >= 0 ? "bull" : "bear" });
+  if (has("ret_126d")) tiles.push({ k: "6-month return", v: fmt.signed(snap.ret_126d), note: "price change, last 126 trading days", tone: snap.ret_126d >= 0 ? "bull" : "bear" });
   const rsi = has("rsi_14") ? snap.rsi_14 : null;
   if (tiles.length === 0 && rsi == null) return null;
   return (
@@ -77,7 +77,8 @@ function TechNumbers({ snap }) {
             <span className="zone lo" /><span className="zone hi" />
             <i style={{ left: `${Math.max(0, Math.min(100, rsi))}%` }} />
           </div>
-          <div className="rsi-scale"><span>oversold</span><span>overbought</span></div>
+          <div className="rsi-scale"><span>under 30: oversold</span><span>over 70: overbought</span></div>
+          <small className="votenote">RSI runs from 0 to 100 and measures how one-sided the last 14 days of price moves were.</small>
         </div>
       )}
     </div>

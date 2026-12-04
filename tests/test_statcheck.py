@@ -155,3 +155,18 @@ def test_with_both_agents_halved_a_value_technical_clash_keeps_its_verdict():
     off = resolve(split, "medium", stat_check=False)
     on = resolve(split, "medium")
     assert (on["rule"], on["stance"]) == (off["rule"], off["stance"])
+
+
+def test_the_vote_is_returned_line_by_line_with_a_plain_reason_for_a_cut_weight():
+    r = resolve([F("technical", "bullish", 0.7), F("value", "bearish", 0.6)], "long")      # the committed evidence
+    tech, value = r["ballots"]
+    assert (tech["base_weight"], tech["weight"], tech["points"]) == (1.0, 0.5, 0.35)
+    assert "19.3 percentage points less over the next year" in tech["note"] and "counts half" in tech["note"]
+    assert (value["weight"], value["points"], value["note"]) == (3.0, 1.8, "")
+    assert r["votes"] == {"bullish": 0.35, "bearish": 1.8} and r["win_share"] == 0.6
+    assert sum(b["points"] for b in r["ballots"] if b["stance"] == "bearish") == r["votes"]["bearish"]
+
+
+def test_without_a_horizon_every_ballot_weighs_one_and_no_side_can_win():
+    r = resolve([F("technical", "bullish", 0.7), F("value", "bearish", 0.6)], None)
+    assert [(b["weight"], b["note"]) for b in r["ballots"]] == [(1.0, ""), (1.0, "")] and r["win_share"] is None

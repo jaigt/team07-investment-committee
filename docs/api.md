@@ -86,9 +86,15 @@ Mock mode needs no import. There, the example above returns (one of the two `tra
     "stance": "bearish",
     "rule": 3,
     "show_both_sides": false,
-    "trace": "long horizon: bullish 0.70 vs bearish 1.80",
+    "trace": "long horizon: bullish 0.35 vs bearish 1.80; stat check: technical weight x0.5 (...)",
     "lean": null,
-    "votes": null
+    "votes": {"bullish": 0.35, "bearish": 1.8},
+    "ballots": [
+      {"agent": "technical", "stance": "bullish", "confidence": 0.7, "base_weight": 1.0, "weight": 0.5, "points": 0.35,
+       "note": "Tested on 2016 to 2026 prices, stocks it called an uptrend returned ..."},
+      {"agent": "value", "stance": "bearish", "confidence": 0.6, "base_weight": 3.0, "weight": 3.0, "points": 1.8, "note": ""}
+    ],
+    "win_share": 0.6
   },
   "ownership": {
     "numbers": "model",
