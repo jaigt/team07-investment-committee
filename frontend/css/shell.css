@@ -175,3 +175,9 @@ header.top h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .chip-btn:disabled { opacity: .5; }
 .modal.slim .modal-main { min-height: 0; flex: 1 1 auto; }
 .add table.kv td:first-child { color: var(--muted); }
+
+/* A short caveat inside a dialog section (Data sources: dates in WRDS mode). */
+.note { margin: 6px 0 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45;
+        border-left: 3px solid var(--muted); background: var(--surface-2); color: var(--neutral);
+        border-radius: 4px; }
+.note b { font-weight: 600; }

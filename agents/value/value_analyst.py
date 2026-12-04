@@ -45,7 +45,7 @@ import pandas as pd
 from common import sqlite_log
 from common.contract import Finding, Request
 from datalayer.fundamentals import NotACompany, get_fundamentals, ttm_value
-from datalayer.prices import DataUnavailable, get_prices, splits_in, unadjusted_closes
+from datalayer.prices import DataUnavailable, as_of_wrds_day, get_prices, splits_in, unadjusted_closes
 import mosaic_engine as engine
 from datalayer.holdings import about_own_holdings
 from datalayer.taxonomy import PER_SHARE_KEYS, SHARE_COUNT_KEYS
@@ -252,7 +252,7 @@ def _peer_pe(ticker: str, log) -> tuple[float, str] | None:
         fin = get_fundamentals(ticker, years=1, log=log)
         if fin.get("foreign_filer"):
             return None     # EPS in another currency and per ordinary share, against a US price
-        prices = get_prices(ticker, period="5y", log=log, source="yahoo")
+        prices = as_of_wrds_day(get_prices(ticker, period="5y", log=log, source="yahoo"), ticker)
     except DataUnavailable:
         return None
     latest = (fin["metrics"].get("eps_diluted") or [{}])[0]
@@ -279,7 +279,9 @@ def value_snapshot(ticker: str, log, run_id: str, with_peers: bool = True, peer_
         out = {"ticker": ticker, **compute_metrics(fin, None), "split_adjusted_years": [],
                "history_closes_dividend_adjusted": None}
     else:
-        prices = get_prices(ticker, period="5y", log=log, source="yahoo")
+        # Yahoo for the dividend and split columns; in WRDS mode cut at the extract's last day, so the P/E is
+        # priced on the same day as the technical and risk figures in the answer.
+        prices = as_of_wrds_day(get_prices(ticker, period="5y", log=log, source="yahoo"), ticker)
         adjusted = split_adjust(fin, splits_in(prices))
         raw = unadjusted_closes(prices)
         out = {"ticker": ticker, **compute_metrics(fin, prices["Close"] if raw is None else raw),
