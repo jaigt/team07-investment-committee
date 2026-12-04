@@ -76,11 +76,28 @@ def value_passes(horizon: str, evidence: dict) -> tuple[bool | None, str]:
     return True, why + ", inconclusive, weight kept"
 
 
+PERIOD = {"short": "month", "medium": "quarter", "long": "year"}     # the technical test's forward window in words
+CALLS = {"technical": ("an uptrend", "a downtrend"), "value": ("cheap", "expensive")}
+
+
+def _plain(agent: str, horizon: str, evidence: dict) -> str:
+    """Why a weight was cut, for a reader who has not seen the evaluation. Only called on a failed check."""
+    key, want, period = (("horizon", horizon, PERIOD[horizon]) if agent == "technical"
+                         else ("window", VALUE_WINDOW[horizon], "year"))
+    bull = next(r for r in evidence["rows"] if r.get(key) == want and r.get("stance") == "bullish")
+    spread, (up, down) = bull["bull_minus_bear"], CALLS[agent]
+    years = f"{str(evidence.get('start', ''))[:4]} to {str(evidence.get('end', ''))[:4]}".strip()
+    when = f"on {years} prices" if len(years) == 12 else "on past prices"
+    return (f"Tested {when}, stocks it called {up} returned {abs(spread) * 100:.1f} percentage points "
+            f"{'less' if spread <= 0 else 'more'} over the next {period} than stocks it called {down}, "
+            f"so its calls have not beaten the average and its vote counts half.")
+
+
 def adjust(weights: dict, horizon: str, flag: bool | None = None, evidence: dict | None = None,
            value_evidence: dict | None = None) -> tuple[dict, dict]:
     """(weights to vote with, note). The note is {} when the check is off or there is no horizon.
 
-    note = {"checks": [{"agent", "factor", "why"} for each agent that has a test here], "unchecked": [agents with
+    note = {"checks": [{"agent", "factor", "why", "plain"} for each agent that has a test here], "unchecked": [agents with
     none], "missing": [evidence files that could not be read]} for the trace and the API. Factor 1.0 = weight kept.
     """
     if not enabled(flag) or horizon is None:
@@ -98,7 +115,8 @@ def adjust(weights: dict, horizon: str, flag: bool | None = None, evidence: dict
         f = 1.0 if ok else FACTOR
         out[agent] = weights[agent] * f
         checks.append({"agent": agent, "factor": f,
-                       "why": why + (" (passes)" if ok and agent == "technical" else "")})
+                       "why": why + (" (passes)" if ok and agent == "technical" else ""),
+                       "plain": "" if ok else _plain(agent, horizon, d)})
     tested = {c["agent"] for c in checks}
     note = {"checks": checks, "unchecked": sorted(a for a in weights if a not in tested)}
     if missing:

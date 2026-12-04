@@ -121,6 +121,17 @@ class Votes(BaseModel):
     bearish: float
 
 
+class Ballot(BaseModel):
+    """One analyst's line in the weighted vote: `confidence` x `weight` = `points`."""
+    agent: Agent
+    stance: Literal["bullish", "bearish"]
+    confidence: float
+    base_weight: float = Field(description="The horizon's weight for this analyst; 1 when no horizon was given.")
+    weight: float = Field(description="The weight used. Half of `base_weight` when the analyst's calls failed their test.")
+    points: float
+    note: str = Field(description="Why the weight was cut, in plain words. Empty when it was not.")
+
+
 class Resolution(BaseModel):
     """What the conflict rules decided."""
     stance: Stance = Field(description="The committee's stance. `neutral` when a split is left open.")
@@ -130,7 +141,10 @@ class Resolution(BaseModel):
     trace: str = Field(description="One line on why this rule applied.")
     lean: Literal["bullish", "bearish"] | None = Field(None, description="Rule 4 only: which way the weighted vote "
                                                                          "leans. Not a verdict.")
-    votes: Votes | None = Field(None, description="Rule 4 only: the weighted vote behind `lean`.")
+    votes: Votes | None = Field(None, description="Rules 3 and 4: each side's points in the weighted vote.")
+    ballots: list[Ballot] | None = Field(None, description="Rules 3 and 4: the vote line by line; `votes` is their sum by side.")
+    win_share: float | None = Field(None, description="The share of the points a side needs to win under rule 3. "
+                                                      "`null` when no horizon was given, so no side can win.")
 
 
 class Ownership(BaseModel):

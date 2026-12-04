@@ -9,8 +9,8 @@ const agent = (a) => AGENTS[a] || { name: a, role: "" };
 
 const RULES = {
   1: "Rule 1: a risk limit was breached, so risk wins.",
-  3: "Rule 3: the horizon sets the weights.",
-  4: "Rule 4: the views are still split, so both sides are shown.",
+  3: "Rule 3: the analysts disagree, so their views are weighed by your time frame and the heavier side wins.",
+  4: "Rule 4: the analysts disagree and neither side is clearly ahead, so both views are shown.",
 };
 const FLAG_NAMES = { single_stock_limit: "Single-stock limit breached" };
 // How the answer was routed and written, in plain words. A failed LLM call keeps its note, e.g. "(llm failed: RateLimitError)".

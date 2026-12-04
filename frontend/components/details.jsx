@@ -4,11 +4,11 @@
 function ValueCard({ o }) {
   const latest = o.latest || {};
   const items = [
-    ["EV / EBITDA", fmt.x(o.ev_ebitda)],
-    ["Price / free cash flow", fmt.x(o.p_fcf)],
-    ["Free cash flow yield", fmt.pct(o.fcf_yield)],
-    ["Return on equity", fmt.pct(latest.roe)],
-    ["Market cap", o.foreign_filer ? null : fmt.big(o.market_cap)],
+    ["EV / EBITDA", fmt.x(o.ev_ebitda), "company value, debt included, per $1 of yearly operating profit"],
+    ["Price / free cash flow", fmt.x(o.p_fcf), "price paid per $1 of yearly spare cash"],
+    ["Free cash flow yield", fmt.pct(o.fcf_yield), "yearly spare cash as a share of the price"],
+    ["Return on equity", fmt.pct(latest.roe), "yearly profit per $1 of shareholders' money"],
+    ["Market cap", o.foreign_filer ? null : fmt.big(o.market_cap), "what all the shares are worth"],
   ];
   const peers = Object.entries(o.peer_pes || {});
   if (peers.length === 0 && items.every(([, v]) => v == null)) return null;
@@ -17,7 +17,7 @@ function ValueCard({ o }) {
       <h2><TickerLogo t={o.ticker} />More valuation figures · {o.ticker}</h2>
       <Stats items={items} />
       {peers.length > 0 && (
-        <div className="chips"><span className="k">Peer P/E</span>{peers.map(([t, pe]) => <span key={t} className="chip"><b>{t}</b>{fmt.x(pe)}</span>)}</div>
+        <div className="chips"><span className="k">P/E of similar companies</span>{peers.map(([t, pe]) => <span key={t} className="chip"><b>{t}</b>{fmt.x(pe)}</span>)}</div>
       )}
     </div>
   );
