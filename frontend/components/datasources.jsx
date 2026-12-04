@@ -51,12 +51,9 @@ function DataSourcesDialog({ onClose }) {
                   Compustat{x && x.prices_through ? <>, through <b>{x.prices_through}</b></> : null}. A stock the extract does not have
                   falls back to Yahoo. Company financials always come from SEC EDGAR.</small>
                 <div className="note" role="note">
-                  <b>About the dates in WRDS mode.</b> Compustat loads each trading day overnight, so the extract usually ends one
-                  trading day before Yahoo{x && x.prices_through ? <> (now <b>{x.prices_through}</b>)</> : null}. The value analyst
-                  still reads its prices from Yahoo: the extract keeps total-return prices, with dividends folded in and no dividend
-                  or split columns, and a P/E needs the price as it traded. So that every figure in one answer is from the same day,
-                  its Yahoo prices are cut at the extract's last day. A stock the extract does not have, and any holding outside it,
-                  is priced from Yahoo up to today; the risk report lists each holding's price date.
+                  <b>WRDS dates:</b> the extract ends{x && x.prices_through ? <> <b>{x.prices_through}</b>,</> : null} usually a day
+                  behind Yahoo. Valuations still use Yahoo prices (they need dividend and split data), cut to the same day so each
+                  answer uses one date. Stocks outside the extract use Yahoo up to today.
                 </div>
                 {!x && <small>No WRDS extract has been saved yet. Log in below and refresh to make one.</small>}
               </section>
