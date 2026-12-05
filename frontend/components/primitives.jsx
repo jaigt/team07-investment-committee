@@ -98,3 +98,5 @@ function Stats({ items }) {
 
 // The logged output of one tool in this answer's trace, or of every call to it.
 const traceOutputs = (r, ...tools) => r.trace.filter((t) => tools.includes(t.tool) && t.status === "ok" && t.output).map((t) => t.output);
+// With no portfolio selected, the risk manager reads the demo portfolio and logs it under that name.
+const usedDemo = (r) => !r.portfolio && r.trace.some((t) => t.args && t.args.portfolio === "demo");

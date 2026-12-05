@@ -96,7 +96,7 @@ function DetailCards({ r, label }) {
   return (
     <>
       {traceOutputs(r, "value_snapshot").slice(0, 3).map((o) => <ValueCard key={o.ticker} o={o} />)}
-      {traceOutputs(r, "portfolio_weights").slice(0, 1).map((o, i) => <HoldingsCard key={i} o={o} label={label} />)}
+      {traceOutputs(r, "portfolio_weights").slice(0, 1).map((o, i) => <HoldingsCard key={i} o={o} label={label || (usedDemo(r) ? "demo portfolio" : "")} />)}
       <ConfidenceCard r={r} />
     </>
   );

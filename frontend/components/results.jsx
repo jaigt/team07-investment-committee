@@ -22,14 +22,20 @@ function GuardNotice({ g }) {
   );
 }
 
+// The answer text opens with a sentence saying the demo portfolio was used; the card shows that as a notice at the
+// top instead, above the plain-English boxes.
+const DEMO_LEAD = /^No portfolio is selected[^.]*\.[^.]*\.\s*/;
+
 // `label` is the user's name for the portfolio; the answer itself only knows the portfolio's private id.
 function AnswerCard({ r, label }) {
   const plain = plainFor(r);
-  const answer = friendly(label && r.portfolio ? r.answer.split(r.portfolio).join(label) : r.answer);
+  const demo = usedDemo(r);
+  const text = demo ? r.answer.replace(DEMO_LEAD, "") : r.answer;
+  const answer = friendly(label && r.portfolio ? text.split(r.portfolio).join(label) : text);
   const facts = [
     ["Ticker", r.tickers.length ? <span className="tickers">{r.tickers.map((t) => <TickerChip key={t} t={t} />)}</span> : "–"],
     ["Horizon", r.horizon || "not set"],
-    ["Portfolio", label || r.portfolio || "none"],
+    ["Portfolio", label || r.portfolio || (demo ? "demo (none selected)" : "none")],
     ["Routed by", sourceName(r.plan_source)],
     ["Written by", sourceName(r.draft_source)],
   ];
@@ -42,6 +48,11 @@ function AnswerCard({ r, label }) {
           {r.plan.map((a) => <span key={a} className="who"><Avatar a={a} size="sm" />{agent(a).name}</span>)}
         </div>
       </div>
+      {demo && (
+        <div className="guard-notice demo-note" role="note">
+          <p><span className="pill warn">demo portfolio</span> You have not selected a portfolio, so the holdings and risk figures below are for our sample portfolio, not yours. Choose yours next to the question box.</p>
+        </div>
+      )}
       {plain}
       {plain.length > 0 && <div className="plain-sub">Full written answer</div>}
       <div className={"answer" + (plain.length > 0 ? " sub" : "")}>{answer}</div>
@@ -61,8 +72,16 @@ const plainTrace = (t) => String(t).replace(/\b[a-z]+(_[a-z]+)+\b/g, (k) => (FLA
 const plainNum = (v) => String(Math.round(v * 100) / 100);
 
 // The weighted vote line by line, so every figure in the verdict can be re-added by hand: strength x weight = points.
-function VoteTable({ res, horizon }) {
+// Why an analyst that was consulted has no row in the vote table.
+function sitOut(f) {
+  if (f.agent === "briefer") return "reports what happened and does not vote";
+  if (f.agent === "risk" && f.evidence.length > 0 && f.risk_flags.length === 0) return "checked the portfolio, no limit breached, so no objection and no vote";
+  return "no lean either way, so no vote";
+}
+
+function VoteTable({ res, horizon, findings }) {
   const rows = res.ballots;
+  const out = findings.filter((f) => !rows.some((b) => b.agent === f.agent));
   const v = res.votes;
   const total = v.bullish + v.bearish;
   const ahead = v.bullish >= v.bearish ? "bullish" : "bearish";
@@ -98,6 +117,7 @@ function VoteTable({ res, horizon }) {
           </tfoot>
         </table>
       </div>
+      {out.map((f) => <p className="sat-out" key={f.agent}><b>{agent(f.agent).name}:</b> {sitOut(f)}.</p>)}
       <p className="outcome">{outcome}</p>
       <ul className="votenote">
         <li><b>Strength</b> is how strongly an analyst's own numbers lean one way, from 0 to 100%. It is a score, not the chance the call is right.</li>
@@ -127,7 +147,7 @@ function Verdict({ r }) {
         {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
         {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
       </div>
-      {counted && <VoteTable res={res} horizon={r.horizon} />}
+      {counted && <VoteTable res={res} horizon={r.horizon} findings={r.findings} />}
       {!counted && (res.rule === 3 || res.rule === 4) && (
         <small className="votenote">The scores are each analyst's signal strength, weighted by time frame. They are scores, not probabilities.</small>
       )}
