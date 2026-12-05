@@ -61,8 +61,11 @@ const plainTrace = (t) => String(t).replace(/\b[a-z]+(_[a-z]+)+\b/g, (k) => (FLA
 const plainNum = (v) => String(Math.round(v * 100) / 100);
 
 // The weighted vote line by line, so every figure in the verdict can be re-added by hand: strength x weight = points.
-function VoteTable({ res, horizon }) {
+function VoteTable({ res, horizon, findings }) {
   const rows = res.ballots;
+  // A neutral analyst has no side to vote for, so it has no row; say so rather than leave the reader to wonder.
+  const voted = new Set(rows.map((b) => b.agent));
+  const abstained = (findings || []).filter((f) => !voted.has(f.agent) && f.stance === "neutral");
   const v = res.votes;
   const total = v.bullish + v.bearish;
   const ahead = v.bullish >= v.bearish ? "bullish" : "bearish";
@@ -71,6 +74,7 @@ function VoteTable({ res, horizon }) {
   const cut = rows.filter((b) => b.note);
   const outcome = need == null
     ? "No time frame was given, so every analyst counts the same and no side is declared the winner."
+      + (res.lean ? "" : ` The sides are too close even to lean (${ahead} has ${share}% of the points).`)
     : res.rule === 3
       ? `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so the verdict is ${ahead}.`
       : `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so this is too close to call.`;
@@ -102,6 +106,11 @@ function VoteTable({ res, horizon }) {
       <ul className="votenote">
         <li><b>Strength</b> is how strongly an analyst's own numbers lean one way, from 0 to 100%. It is a score, not the chance the call is right.</li>
         <li><b>Weight</b> is how much that analyst counts{horizon ? ` for a ${horizon} time frame` : " when no time frame is given"}. <b>Points</b> are strength × weight.</li>
+        {abstained.map((f) => (
+          <li key={f.agent}>
+            The {agent(f.agent).name.toLowerCase()} {f.agent === "risk" && !(f.risk_flags || []).length ? "raised no objection" : "was neutral"}, so it has no row in the vote.
+          </li>
+        ))}
         {cut.map((b) => (
           <li key={b.agent}>* The {agent(b.agent).name.toLowerCase()}'s weight was cut from {plainNum(b.base_weight)} to {plainNum(b.weight)}. {b.note}</li>
         ))}
@@ -127,7 +136,7 @@ function Verdict({ r }) {
         {res.rule ? RULES[res.rule] : "The specialists did not disagree."}
         {res.show_both_sides && res.lean && ` The weighted vote leans ${res.lean}, but this is not a verdict.`}
       </div>
-      {counted && <VoteTable res={res} horizon={r.horizon} />}
+      {counted && <VoteTable res={res} horizon={r.horizon} findings={r.findings} />}
       {!counted && (res.rule === 3 || res.rule === 4) && (
         <small className="votenote">The scores are each analyst's signal strength, weighted by time frame. They are scores, not probabilities.</small>
       )}
