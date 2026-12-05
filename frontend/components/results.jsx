@@ -90,6 +90,7 @@ function VoteTable({ res, horizon, findings }) {
   const cut = rows.filter((b) => b.note);
   const outcome = need == null
     ? "No time frame was given, so every analyst counts the same and no side is declared the winner."
+      + (res.lean ? "" : ` The sides are too close even to lean (${ahead} has ${share}% of the points).`)
     : res.rule === 3
       ? `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so the verdict is ${ahead}.`
       : `The ${ahead} side has ${share}% of the points. A side needs ${need}% to win, so this is too close to call.`;
