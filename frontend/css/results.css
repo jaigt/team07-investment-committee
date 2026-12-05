@@ -99,6 +99,8 @@
 .ballots td.bullish { color: var(--bull); font-weight: 600; }
 .ballots td.bearish { color: var(--bear); font-weight: 600; }
 .ballots tfoot td { color: var(--muted); }
+.guard-notice.demo-note { margin: 0 0 12px; }
+.ballots .sat-out { margin: 8px 0 0; padding: 0 6px; color: var(--muted); font-size: 13px; }
 .ballots .outcome { margin: 10px 0 0; font-weight: 500; }
 ul.votenote { padding-left: 16px; margin-bottom: 0; }
 ul.votenote li + li { margin-top: 4px; }

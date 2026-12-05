@@ -32,15 +32,16 @@ function PlainBox({ title, lead, tiles = [], note, children }) {
   );
 }
 
-function RiskPlain({ o }) {
+function RiskPlain({ o, demo }) {
   const limit = share(o.weight_limit);
+  const whose = demo ? "the demo portfolio" : "your portfolio";
   const n = o.positions.length;
   const over = o.breaches.length;
   const lead = n === 1
-    ? `All of your money is in one holding, ${o.positions[0].ticker}.`
+    ? `${demo ? "The demo portfolio is all" : "All of your money is"} in one holding, ${o.positions[0].ticker}.`
     : over === 0
-      ? `No single holding is more than ${limit} of your portfolio, which is the guideline we check.`
-      : `Your money is concentrated: ${o.max_ticker} is ${share(o.max_weight)} of the portfolio, and ${over === n ? "every holding is" : `${over} of ${n} holdings are`} above the ${limit} guideline for one stock.`;
+      ? `No single holding is more than ${limit} of ${whose}, which is the guideline we check.`
+      : `${demo ? "The demo portfolio" : "Your money"} is concentrated: ${o.max_ticker} is ${share(o.max_weight)} of the portfolio, and ${over === n ? "every holding is" : `${over} of ${n} holdings are`} above the ${limit} guideline for one stock.`;
   const tiles = [
     { k: "Portfolio value", v: fmt.usd(o.portfolio_value), note: `${n} ${n === 1 ? "holding" : "holdings"}` },
     { k: "Biggest holding", v: `${o.max_ticker} ${share(o.max_weight)}`, note: `guideline: ${limit} each`, tone: over ? "warn" : "" },
@@ -51,7 +52,7 @@ function RiskPlain({ o }) {
     tiles.push({ k: "Worst fall", v: share(o.max_drawdown), note: "peak to low, past year", tone: o.max_drawdown >= 0.3 ? "bear" : "", tip: "Maximum drawdown: the biggest drop from a high point to a low point." });
     tiles.push({ k: "A bad day", v: fmt.usd(o.var_95_usd), note: `about ${share(o.var_95)} of the value, 1 day in 20`, tip: "Value at Risk (95%, one day): on about 1 day in 20 the portfolio lost at least this much in the past. Real losses can be bigger." });
   }
-  return <PlainBox title="risk" lead={lead} tiles={tiles}
+  return <PlainBox title={demo ? "risk · demo portfolio" : "risk"} lead={lead} tiles={tiles}
     note={hasVol ? "\"A bad day\" is what the portfolio lost on its worst 1 day in 20 over the past year. Losses can be larger, so treat it as a guide, not a limit." : null} />;
 }
 
@@ -124,13 +125,14 @@ function BrieferPlain({ r }) {
   const parts = [];
   if (spy) parts.push(`The S&P 500 (SPY) is ${move(spy.day_return)} ${when}${isNum(spy.week_return) ? ` and ${move(spy.week_return)} over the week` : ""}.`);
   const mover = pf && pf.positions.find((p) => p.ticker === pf.biggest_mover);
-  if (pf) parts.push(`Your portfolio is worth ${fmt.usd(pf.portfolio_value)}${mover ? `, and ${mover.ticker} moved the most (${move(mover.day_return)})` : ""}.`);
+  const demo = usedDemo(r);
+  if (pf) parts.push(`${demo ? "The demo portfolio" : "Your portfolio"} is worth ${fmt.usd(pf.portfolio_value)}${mover ? `, and ${mover.ticker} moved the most (${move(mover.day_return)})` : ""}.`);
   const tiles = [];
   if (spy) {
     tiles.push({ k: "Market today", v: plusMinus(spy.day_return, 2), note: "S&P 500 (SPY)", tone: toneOf(spy.day_return) });
     if (isNum(spy.week_return)) tiles.push({ k: "Market, week", v: plusMinus(spy.week_return, 2), note: "S&P 500 (SPY)", tone: toneOf(spy.week_return) });
   }
-  if (pf) tiles.push({ k: "Your portfolio", v: fmt.usd(pf.portfolio_value), note: `${pf.positions.length} holdings` });
+  if (pf) tiles.push({ k: demo ? "Demo portfolio" : "Your portfolio", v: fmt.usd(pf.portfolio_value), note: `${pf.positions.length} holdings` });
   if (m && isNum(m.ten_year_yield)) tiles.push({ k: "10-year yield", v: `${(m.ten_year_yield * 100).toFixed(2)}%`, note: isNum(m.ten_year_change_bp) ? `${m.ten_year_change_bp >= 0 ? "+" : "−"}${Math.abs(m.ten_year_change_bp)} basis points` : "US government borrowing rate", tip: "The 10-year Treasury yield: what the US government pays to borrow for ten years. It moves with interest-rate expectations." });
   return (
     <PlainBox title="what happened" lead={parts.join(" ")} tiles={tiles}
@@ -163,7 +165,7 @@ function plainFor(r) {
   if (r.plan.includes("value") && first("value_snapshot")) out.push(ValuePlain({ o: first("value_snapshot") }));
   if (r.plan.includes("technical") && first("technical_snapshot")) out.push(<TechPlain o={first("technical_snapshot")} />);
   const risk = traceOutputs(r, "portfolio_weights").find((o) => o.positions);
-  if (r.plan.includes("risk") && risk) out.push(<RiskPlain o={risk} />);
+  if (r.plan.includes("risk") && risk) out.push(<RiskPlain o={risk} demo={usedDemo(r)} />);
   if (r.plan.includes("briefer")) out.push(BrieferPlain({ r }));
   return out.filter(Boolean).map((el, i) => React.cloneElement(el, { key: i }));
 }
