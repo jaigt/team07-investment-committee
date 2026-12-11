@@ -199,4 +199,3 @@ def get_holdings(portfolio: str = "default",
             "SELECT ticker, shares, cost_basis FROM holdings "
             "WHERE portfolio = ? ORDER BY ticker", (portfolio,)).fetchall()
     return [dict(r) for r in rows]
-

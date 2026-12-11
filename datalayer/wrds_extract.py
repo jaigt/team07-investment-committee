@@ -1,6 +1,7 @@
 """Loaders for the saved WRDS extract (data/wrds/). Agents never query WRDS directly.
 
-WRDS is a validation and backtest source, not a live one: live answers use Yahoo and EDGAR.
+WRDS is the validation and backtest source, and an optional price source for answers (datalayer/source.py);
+Yahoo is the default, and company financials always come from EDGAR.
 get_wrds_prices continues CRSP with the comp.secd days saved after it (see _chain_secd).
 Build the extract with scripts/fetch_wrds_extract.py. Every loader reads the dates it needs
 from manifest.json, never from today's date. Fundamentals carry an available_date (the report

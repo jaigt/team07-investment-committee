@@ -1,6 +1,6 @@
 """Fact checker: drop any numeric claim that does not match a logged tool output.
 
-Interface (stable, so the real SQLite log can replace the mock):
+The shape of a log row:
     log row = {"id", "run_id", "tool", "args", "output", "ts", "source",
                "as_of_date", "status", "derived"}   (output is any JSON value)
 

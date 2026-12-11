@@ -14,7 +14,7 @@
 }
 .card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
 
-/* Wide: two columns. Narrow: one column in the order answer, verdict, chart, findings, removed, trace. */
+/* Wide: two columns. Narrow: one column in the order answer, verdict, chart, findings, detail tables, removed, trace. */
 .results { display: flex; flex-direction: column; }
 .results .col { display: contents; }
 .answer-card { order: 1; } .verdict { order: 2; } .chart-card { order: 3; }

@@ -1,6 +1,6 @@
 """Lead analyst: LangGraph supervisor graph.
 
-    route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership
+    route -> [chosen specialists, in parallel] -> check_findings -> resolve -> draft + assess -> fact_check -> ownership -> final_guard
 
 With OPENAI_API_KEY set, an LLM plans the question (which specialists, which
 tickers) and words the final answer (llm_steps.py). Without a key, or if a call
@@ -17,7 +17,8 @@ None and move on if anything fails, so they cannot change or empty an answer.
 Conflict rules: rule 2 (untraceable claims dropped) is the fact checker, run on
 each finding before `resolve` and again on the final answer. Rules 1, 3 and 4
 are `agents/conflict-rules/resolver.py`, called as `resolver(findings, horizon)`
-and returning {"stance", "rule", "show_both_sides", "trace"}.
+and returning {"stance", "rule", "show_both_sides", "trace"} plus, depending on the rule, the risk flags or the
+weighted vote.
 
     result = run("Is AAPL cheap?")
     result["answer"], result["plan"], result["checked"], result["resolution"], result["log"]   # log = this run's tool_log rows
@@ -42,7 +43,6 @@ from common.guards.limits import ToolBudgetExceeded, env_int
 from common.sqlite_log import SqliteToolLog, new_run, use_run
 from horizon import infer_horizon
 from resolver import resolve as resolve_conflicts
-import re
 
 import routing
 from routing import extract_tickers, keyword_router, owns_what_it_asks_about

@@ -5,7 +5,7 @@ function App() {
   const [turns, setTurns] = useState([]);
   const [text, setText] = useState("");
   const [horizon, setHorizon] = useState("");
-  // The selected portfolio survives a reload; without it the next question silently used the demo portfolio.
+  // The selected portfolio survives a reload, so the next question does not silently fall back to the demo portfolio.
   const [portfolio, setPortfolioState] = useState(() => {
     try {
       const id = localStorage.getItem(PICK_KEY) || "";

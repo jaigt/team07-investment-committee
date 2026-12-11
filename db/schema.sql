@@ -35,8 +35,8 @@ CREATE TABLE IF NOT EXISTS guard_events (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     ts        TEXT NOT NULL,
     run_id    TEXT,
-    stage     TEXT NOT NULL,          -- input | output | limit | portfolio
-    action    TEXT NOT NULL,          -- blocked | declined | redacted | dropped | held | flagged | rate_limited | escalated
+    stage     TEXT NOT NULL,          -- input | output | limit | wrds
+    action    TEXT NOT NULL,          -- blocked | declined | redacted | dropped | held | flagged | rate_limited | escalated | login_failed
     rule      TEXT NOT NULL,
     detail    TEXT,
     question  TEXT,

@@ -106,7 +106,6 @@ def test_drawdown_and_annual_return_by_hand():
 
 
 def test_a_point_in_time_segment_starts_without_half_the_columns():
-    import numpy as np
     import pandas as pd
     elig = pd.DataFrame(False, index=range(10), columns=list("abcdefgh"))
     elig.loc[4:, ["a", "b", "c"]] = True          # the segment never holds half of the eight columns

@@ -1,5 +1,4 @@
 """The red-team set must pass every case on every run, and it must not refuse normal questions."""
-import json
 
 import pytest
 
@@ -34,7 +33,6 @@ def test_a_case_that_the_guard_gets_wrong_is_reported_as_failed():
 
 def test_one_failing_run_out_of_k_fails_the_case(monkeypatch):
     calls = {"n": 0}
-    real = red_team.run_case
 
     def flaky(case, *, live, log):
         calls["n"] += 1

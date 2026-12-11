@@ -256,7 +256,7 @@ def test_q42_uses_post_purchase_apple_weight_for_the_risk_override(log, tmp_path
     assert {h["ticker"]: h["shares"] for h in get_holdings("demo", log)}["AAPL"] == 10
 
 
-def test_the_return_is_stated_next_to_spys_and_both_are_logged(log, tmp_path, fake_prices, monkeypatch):
+def test_the_return_is_stated_next_to_spys_and_both_are_logged(log, tmp_path, monkeypatch):
     save(log, tmp_path, {"AAPL": 10, "VTI": 10})
     series = {"AAPL": [100.0] * 29 + [110.0], "VTI": [100.0] * 29 + [130.0], "SPY": [50.0] * 29 + [55.0]}
     monkeypatch.setattr(prices, "_download", lambda t, period, cache_dir: pd.DataFrame({"Close": series[t]}, index=DAYS))
