@@ -29,7 +29,7 @@ Q27,What is my portfolio's beta against the market?,risk,AAPL;TSM;VTI,demo,risk,
 Q28,What percentage of my portfolio is in each holding?,risk,AAPL;TSM;VTI,demo,risk,,Weights from shares x latest close
 Q29,What is the 95% one-day value at risk of my portfolio?,risk,AAPL;TSM;VTI,demo,risk,,
 Q30,"If I add 50 shares of NVDA, does my portfolio get riskier?",risk,AAPL;TSM;VTI;NVDA,demo,risk,,What-if trade: add a new position
-Q31,What happened in the market over the past week?,briefing,SPY,,briefer,,Market-wide briefing; first cut candidate in the roadmap
+Q31,What happened in the market over the past week?,briefing,SPY,,briefer,,Market-wide briefing
 Q32,"What moved in my portfolio this week, and why?",briefing,AAPL;TSM;VTI,demo,briefer,,
 Q33,What has changed in my portfolio since I last looked?,briefing,AAPL;TSM;VTI,demo,briefer,,Needs an earlier saved briefing in the briefings table
 Q34,When does Apple report earnings next?,briefing,AAPL,,briefer,,Date may be a yfinance estimate; answer should say expected
