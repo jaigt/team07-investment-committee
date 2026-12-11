@@ -1,8 +1,9 @@
 """Ask the committee realistic questions through the real app and check every answer.
 
-Runs the actual FastAPI app on live market data (no stubs). With no LLM key the graph uses its keyword router and
-template draft, which still exercises every specialist, the conflict rules and the fact checker. For each question
-it records the answer and runs automatic checks, then writes the full text so a person can read each one.
+Runs the actual FastAPI app on live market data (no stubs). Every question is sent with `use_llm` off, so the graph
+uses its keyword router and template draft, which still exercises every specialist, the conflict rules and the fact
+checker. For each question it records the answer and runs automatic checks, then writes the full text so a person can
+read each one.
 
 Automatic checks (a failure is a bug to fix, not a judgement call):
   * the request succeeded and the answer is not empty
@@ -79,8 +80,9 @@ def check(question: str, body: dict) -> list[str]:
             problems.append("bearish call inside a clear uptrend")
     if body.get("tickers") and not body.get("portfolio") and "no holdings saved" in body.get("answer", ""):
         problems.append("a question about a stock was answered with a portfolio message")
-    if tech_f and len(body.get("tickers", [])) > 1 and "I read only" not in tech_f["summary"]:
-        problems.append("second ticker skipped without saying so")
+    named = body.get("tickers", [])
+    if tech_f and len(named) > 1 and any(t not in tech_f["summary"] for t in named):
+        problems.append("a named ticker is missing from the technical summary")
     if not body.get("tickers") and not body.get("portfolio") and "match" not in body.get("answer", "").lower():
         problems.append("no ticker or portfolio found and the answer does not say it could not match the question")
     return problems
