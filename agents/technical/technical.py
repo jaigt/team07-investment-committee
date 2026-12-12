@@ -7,7 +7,7 @@ logged as fractions (0.052 = 5.2%), following the log's units rule.
     technical(Request, log) -> Finding          # the specialist the lead analyst calls
     technical_snapshot(prices, ticker) -> dict  # pure computation, no I/O
 
-Two sub-analysts, each with its own sub-signals (definitions in strategy/signals.py, shared with the horizon fit):
+Two sub-analysts, each with its own sub-signals (definitions in strategy/signals.py, shared with the backtest):
   momentum analyst : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
   reversion analyst: contrarian read of the 3-day, 5-day and 1-month returns
   risk             : realised volatility, deepest drop from a peak in the past year, volume against its norm
@@ -171,7 +171,7 @@ def signal_scores(snap: dict) -> tuple[float, float]:
 
 
 def decide(snap: dict, horizon: str | None, pattern: float = 0.0) -> dict:
-    """The two sub-analysts blended with the horizon's weights; a chart pattern would take PATTERN_WEIGHT, which is 0."""
+    """The two sub-analysts blended with the horizon's weights; a chart pattern would take PATTERN_WEIGHT (now 0)."""
     h = horizon if horizon in HORIZON_WEIGHTS else DEFAULT_HORIZON
     w_mom, w_rev = HORIZON_WEIGHTS[h]
     mom, rev = signal_scores(snap)
@@ -614,7 +614,7 @@ def technical(req: Request, log, prices: pd.DataFrame | None = None, period: str
         else:
             parts.append(f"The near-term trend on the daily chart is {trend['daily']} but the big-picture trend on the weekly chart is "
                          f"{trend['weekly']}, so the time frames disagree and the signal is less clean.")
-    parts.append(f"Chart patterns, which are described here but do not move the stance, were read on the {frame_label}.")
+    parts.append(f"Chart patterns, a minor input here, were read on the {frame_label}.")
     parts += [sentence.replace("$", currency) for sentence in _pattern_sentences(found)]
     stance, confidence = (("neutral", min(verdict["confidence"], 0.3)) if timing or volatility_only
                           else (verdict["stance"], verdict["confidence"]))

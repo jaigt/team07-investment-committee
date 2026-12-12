@@ -1,6 +1,6 @@
 """The statistical check inside the conflict vote. It is part of the resolver and always runs: there is no setting for it.
 
-    resolve(findings, horizon, stat_check=False)   # only for tests: the vote without the check
+    resolve(findings, horizon, stat_check=False)   # only for tests and for measuring the vote without it
 
 Rishit's suggestion: before voting, test whether each agent's signal has beaten chance, and give less weight to one
 that has not. Two agents have such a test; the risk agent does not, because it is a limit check and not a forecast
@@ -17,9 +17,9 @@ its weight at that horizon is multiplied by FACTOR (0.5). Its test has thousands
 Value: the same pass rule cannot pass on about 90 overlapping month-ends unless cheap stocks beat the average by
 several points a year, so a fail there mostly means "could not tell". Value's weight is cut only on evidence against
 the call: a bullish-minus-bearish 95% interval entirely below zero. Inconclusive keeps the weight, and the trace says
-so. The committed result is of that kind (interval -8.4% to +6.9%), so value keeps its weight. Without a horizon there
-is no evidence to pick, so nothing is changed. A missing evidence file is named in the note, so a bad deploy does not
-read like "no test at this horizon". Pure: reads two JSON files, no data pull, no LLM.
+so. (Decided after review of the first run, which was inconclusive: interval -8.4% to +6.9%.) Without a horizon there is no evidence to
+pick, so nothing is changed. A missing evidence file is named in the
+note, so a bad deploy does not read like "no test at this horizon". Pure: reads two JSON files, no data pull, no LLM.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ FACTOR = 0.5
 
 
 def enabled(flag: bool | None = None) -> bool:
-    """Always on. The argument exists so the rule tests can leave it out."""
+    """Always on. The argument exists so the rule tests and the before-and-after measurement can leave it out."""
     return True if flag is None else bool(flag)
 
 

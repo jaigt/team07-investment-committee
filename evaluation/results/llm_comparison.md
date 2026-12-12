@@ -50,7 +50,7 @@ The scorer cannot score 8 of the chatbot's 10 conflict questions because it has 
 
 ## Data
 
-The run used a snapshot captured on 2026-12-03 and a key built from it with `evaluation/answer_key.py` (108 numeric labels across 50 questions, 10 conflict labels), committed as `evaluation/queries/expected_2026-12-03.json`. The earlier key, `expected_2026-11-21.json`, could not be used because its snapshot is not in the repository.
+The run used a snapshot captured on 2026-12-03 and a key built from it with `evaluation/answer_key.py` (108 numeric labels across 50 questions, 10 conflict labels). The committed key, `expected_2026-11-21.json`, could not be used because its snapshot is not in the repository. Results here are not comparable number for number with the 21 November dry run in `evaluation/report_text.md`.
 
 The snapshot's 10-year Treasury series was loaded from FRED's public CSV download for DGS10 and checked against the FRED API: all 16,213 observations match, the latest being 5.06% on 2026-12-01.
 

@@ -1,5 +1,8 @@
 """WRDS login, refresh and price-source switch. A fake database stands in for WRDS; no network, no real login."""
+import importlib.util
 import json
+import pathlib
+import time
 
 import pandas as pd
 import pytest

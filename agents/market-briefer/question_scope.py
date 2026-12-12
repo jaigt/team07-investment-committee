@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 DEFAULT_RETURN_DAYS = 7
 DEFAULT_FILING_DAYS = 14

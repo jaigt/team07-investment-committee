@@ -28,12 +28,11 @@ function WeightBar({ weight, max }) {
 }
 
 // `o` is the risk manager's logged output: each position's weight against the single-stock limit, and, when the
-// question proposed a trade, the weights after it. A sale that changes nothing (a stock not held, nothing to trim)
-// or that leaves only cash has a `post_trade` with no positions.
+// question proposed a trade, the weights after it.
 function HoldingsCard({ o, label }) {
   const positions = o.positions || [];
   if (positions.length === 0) return null;
-  const after = o.post_trade && o.post_trade.positions && Object.fromEntries(o.post_trade.positions.map((p) => [p.ticker, p.weight]));
+  const after = o.post_trade && Object.fromEntries(o.post_trade.positions.map((p) => [p.ticker, p.weight]));
   const max = Math.max(...positions.map((p) => p.weight), o.weight_limit || 0);
   const over = new Set(o.breaches || []);
   return (

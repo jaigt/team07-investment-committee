@@ -3,29 +3,23 @@
     uvicorn --factory api:create_app --reload                    # live data; uses the LLM when OPENAI_API_KEY is set in .env
     COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists and mock market data, no network or keys
 
-    POST /clarify  {"question": "..."}    should the UI ask for a time frame first?
     POST /ask      {"question": "...", "portfolio": "demo", "horizon": "long", "use_llm": false}
-    POST /portfolio, POST /portfolio/sync, GET /portfolio/{name}, GET /portfolio/{name}/briefings,
-    POST /portfolio/{name}/restore
+    POST /portfolio, POST /portfolio/sync, GET /portfolio/{name}, GET /portfolio/{name}/briefings
     GET  /chart/{ticker}?frame=weekly
-    GET  /wrds/status, POST /wrds/connect, POST /wrds/disconnect, POST /wrds/refresh, POST /settings/price-source
     GET  /health
     GET  /docs     Swagger UI; the schema itself is at /openapi.json
 
 Every request and response body is a Pydantic model below, so the Swagger page
-is the field reference. docs/api.md covers what it cannot: run modes and the
-known limitations.
+is the field reference. docs/api.md covers what it cannot: run modes and what
+is not built yet.
 
 CORS_ORIGINS is a comma-separated list of allowed browser origins; it defaults
-to http://localhost:5173 (where frontend/README.md serves the page) and
-http://localhost:3000.
+to the usual Vite and Create React App dev servers.
 
 Safety settings (all optional; see docs/safety.md):
     API_KEY                    if set, every route except /health needs the header `X-API-Key: <value>`
     ASK_RATE_PER_MINUTE        /ask requests per client per minute (default 30; 0 turns the limit off)
     PORTFOLIO_RATE_PER_MINUTE  portfolio requests per client per minute (default 60); /portfolio/sync gets a sixth of it
-    CHART_RATE_PER_MINUTE      /chart requests per client per minute (default 120)
-    WRDS_RATE_PER_MINUTE       /wrds and /settings requests per client per minute (default 10)
     LLM_DAILY_CAP              model-backed answers per day; past it, answers use the keyword router and plain draft
     TRUST_PROXY=1              take the client address from X-Forwarded-For (set only behind a proxy you control)
     GUARD_RETENTION_DAYS       delete guard events older than this at start-up (default 90; 0 keeps them)

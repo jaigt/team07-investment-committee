@@ -1,4 +1,5 @@
 """The statistical check on the conflict vote: always on, technical (signal_check) and value (value_check)."""
+import json
 import pytest
 import statcheck
 from common.contract import Finding

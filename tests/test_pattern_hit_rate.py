@@ -75,7 +75,7 @@ def test_cli_writes_the_table_and_events(tmp_path):
     assert (tmp_path / "out" / "pattern_events.csv").exists()
 
 
-def test_weekly_mode_reads_weekly_bars_with_a_wider_swing(monkeypatch):
+def test_weekly_mode_reads_weekly_bars_with_a_wider_swing(tmp_path, monkeypatch):
     calls = []
     real = hr.pt.detect_patterns
 

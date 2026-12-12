@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> pd.DataFrame:
 
     data = {t: d.dropna(subset=["Close", "High", "Low"]) for t, d in hr.load(args.tickers, args.period, args.csv).items()}
     table = summarize(evaluate(data, args.per_class, args.seed, tuple(args.noise)))
-    meta = {"tickers": list(data), "per_class": args.per_class,
+    meta = {"tickers": list(data), "per_class": args.per_class, 
             "start": min(d.index[0] for d in data.values()).strftime("%Y-%m-%d"),
             "end": max(d.index[-1] for d in data.values()).strftime("%Y-%m-%d"), "fetched": date.today().isoformat()}
     out = pathlib.Path(args.out)

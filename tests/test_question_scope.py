@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from question_scope import scope_for
+from question_scope import Scope, scope_for
 
 TODAY = date(2026, 11, 21)
 

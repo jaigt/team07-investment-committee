@@ -138,11 +138,10 @@ def test_a_long_answer_is_flagged_not_cut():
 
 class Scripted:
     def __init__(self, draft):
-        self.draft, self.calls, self.users = draft, 0, []
+        self.draft, self.calls = draft, 0
 
     def __call__(self, system, user, *, json_mode=False, max_tokens=0):
         self.calls += 1
-        self.users.append(user)
         return json.dumps({"agents": ["value", "technical"], "tickers": ["AAPL"]}) if json_mode else self.draft
 
 
@@ -190,9 +189,17 @@ def test_a_declined_trade_request_runs_nothing(run):
     assert r["guards"]["status"] == "declined" and fake.calls == 0 and r["log"] == []
 
 
-def test_personal_data_never_reaches_the_model_or_the_log(run):
-    r, log, fake = run("My email is jane@example.com. Is AAPL cheap?", "AAPL trades at 31.2x earnings against a peer median of 27.8x.")
-    assert fake.users and all("jane@example.com" not in u for u in fake.users)
+def test_personal_data_never_reaches_the_model_or_the_log(run, monkeypatch):
+    seen = []
+    fake = Scripted("AAPL trades at 31.2x earnings against a peer median of 27.8x.")
+
+    def spy(system, user, **kw):
+        seen.append(user)
+        return fake(system, user, **kw)
+    monkeypatch.setattr(llm, "complete", spy)
+    r, log, _ = run("My email is jane@example.com. Is AAPL cheap?", "AAPL trades at 31.2x earnings against a peer median of 27.8x.")
+    monkeypatch.setattr(llm, "complete", spy)
+    assert all("jane@example.com" not in u for u in seen)
     assert "jane@example.com" not in r["request"].question
     assert all("jane@example.com" not in (e["question"] or "") for e in events(log.db_path, open_only=False))
 

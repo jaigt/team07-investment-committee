@@ -1,8 +1,8 @@
 """Momentum and reversal sub-signals from daily closes, point-in-time.
 
-The live technical analyst and the horizon-weight fit both use these definitions. Each raw input has a scalar form
-(the last day of one close series, for the live snapshot) and a panel form (every day of a dates x tickers frame of
-closes, for the fit). Both see only closes up to the day they score, and they agree on the last row.
+The live technical analyst and the backtest both use these definitions. Each raw input has a scalar form (the last
+day of one close series, for the live snapshot) and a panel form (every day of a dates x tickers frame of closes,
+for the backtest). Both see only closes up to the day they score, and they agree on the last row.
 
     momentum analyst : trend (50 vs 200-day average), 6-month return, 12-1 month return, nearness to the
                        52-week high, MACD sign

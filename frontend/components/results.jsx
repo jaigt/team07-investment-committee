@@ -71,6 +71,7 @@ const plainTrace = (t) => String(t).replace(/\b[a-z]+(_[a-z]+)+\b/g, (k) => (FLA
 // A weight without trailing zeros: 3, 1.5, 0.5.
 const plainNum = (v) => String(Math.round(v * 100) / 100);
 
+// The weighted vote line by line, so every figure in the verdict can be re-added by hand: strength x weight = points.
 // Why an analyst that was consulted has no row in the vote table.
 function sitOut(f) {
   if (f.agent === "briefer") return "reports what happened and does not vote";
@@ -78,7 +79,6 @@ function sitOut(f) {
   return "no lean either way, so no vote";
 }
 
-// The weighted vote line by line, so every figure in the verdict can be re-added by hand: strength x weight = points.
 function VoteTable({ res, horizon, findings }) {
   const rows = res.ballots;
   const out = findings.filter((f) => !rows.some((b) => b.agent === f.agent));

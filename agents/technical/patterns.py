@@ -10,7 +10,7 @@ Does in code what an analyst does by eye:
 Every price level is rounded to cents so it can be logged and quoted exactly.
 Pure functions, no I/O. Pattern dicts are JSON-safe so they go straight in the tool log.
 
-It also detects head and shoulders (and the inverse) and ascending, descending and
+Round two adds head and shoulders (and the inverse) and ascending, descending and
 symmetrical triangles, whose necklines and trend lines may slope.
 """
 from __future__ import annotations

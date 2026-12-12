@@ -32,10 +32,11 @@ def test_bad_rows_rejected_and_logged(tmp_path):
     assert "row 2" in row["error"]
     assert holdings.get_holdings("p1", log) == []
 
+import pytest as _pt
 from datalayer.holdings import about_own_holdings
 
 
-@pytest.mark.parametrize("q, mine", [
+@_pt.mark.parametrize("q, mine", [
     ("Which of my stocks are cheap right now?", True), ("Are my holdings overbought?", True),
     ("What do I own that is in a downtrend?", True), ("I hold some banks, are they cheap?", True),
     ("Which stocks are cheap right now?", False), ("Is Apple cheap?", False), ("My question: is AAPL cheap?", False),

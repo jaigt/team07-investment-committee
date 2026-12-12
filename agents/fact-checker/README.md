@@ -47,8 +47,7 @@ change of two numbers in the SAME row, and `result.verified[i].match` says which
 `check()` returns `verified`, `dropped`, `dropped_sentences`, `clean_text`.
 `result.report()` prints what was verified (and against which log row) and what was dropped.
 
-## Limits
-The fact checker does not verify direction (up vs down), only magnitude. The output guard checks direction words such as
-"cheap" or "downtrend" against the logged rows (see `docs/safety.md`). Ranges ("$3 to $4") are not parsed.
+## Not done yet
+Direction (up vs down) is not verified, only magnitude. Ranges ("$3 to $4") are not parsed.
 
-Run its tests from the repository root: `python -m pytest tests/test_factcheck.py`
+Run tests: `python3 -m pytest tests`

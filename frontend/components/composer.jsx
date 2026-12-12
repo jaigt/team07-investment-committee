@@ -1,5 +1,4 @@
-// `portfolios` is [{ id, label, n }], where n (the number of positions) is optional.
-// `note` is an optional status line under the controls (the Alpaca sync state).
+// `portfolios` is [{ id, label }]. `note` is an optional status line under the controls (the Alpaca sync state).
 function Composer({ text, setText, horizon, setHorizon, portfolio, setPortfolio, portfolios, onAdd, note, busy, onSend, hero }) {
   return (
     <form className={"composer" + (hero ? " hero-composer" : "")} onSubmit={(e) => { e.preventDefault(); onSend(); }}>

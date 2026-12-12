@@ -610,7 +610,7 @@ def risk_manager(req: Request, log, period: str = PERIOD,
                                            "weight_limit": weight_limit},
                      out, run_id=req.run_id, source="agent", as_of_date=out["as_of"], derived=True)
 
-    # Rule 1 is "if a move breaks the user's limits". A question about one stock, or a trade in it, is
+    # Rule 1 is "if a move breaks the user's limits" (plan, 16 Oct). A question about one stock, or a trade in it, is
     # judged on that stock: an existing breach in another holding is reported but does not object to this question.
     # A question that names no stock is about the whole portfolio, so every breach counts.
     relevant = [t for t in breaches if t in asked] if asked else list(breaches)

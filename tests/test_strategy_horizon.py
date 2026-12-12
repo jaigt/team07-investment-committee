@@ -1,4 +1,4 @@
-"""Horizon weights: walk-forward with an embargo, the adoption rule, and the evaluation entry point, offline."""
+"""Horizon weights: walk-forward with an embargo, the adoption rule, and the two evaluation entry points, offline."""
 import json
 
 import numpy as np
@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import technical as tech
-from evaluation import horizon_weights as hw
+from evaluation import horizon_weights as hw, strategy_backtest as sb
 from strategy import horizon as hz
 from strategy.data import Panel
 
@@ -95,7 +95,8 @@ def _universe(tmp_path, c):
 
 
 def _panel(c):
-    return Panel(close=c, source="synthetic")
+    c = c.assign(SPY=c.mean(axis=1))
+    return Panel(close=c, dollar_volume=pd.DataFrame(1e8, index=c.index, columns=c.columns), cap=None, source="synthetic")
 
 
 def test_horizon_weights_cli_writes_the_report_and_a_file_the_analyst_reads(tmp_path, monkeypatch):
@@ -111,3 +112,13 @@ def test_horizon_weights_cli_writes_the_report_and_a_file_the_analyst_reads(tmp_
     for h, e in w["horizons"].items():
         want = (e["weights"]["momentum"], e["weights"]["reversion"]) if e["adopted"] else tech.DEFAULT_WEIGHTS[h]
         assert live[h] == pytest.approx(want)
+
+
+def test_strategy_backtest_cli_compares_frequencies_costs_and_segments(tmp_path, monkeypatch):
+    c = closes(12, 900, drift_spread=0.0005, seed=6)
+    monkeypatch.setattr(sb, "load_panel", lambda tickers, source, period: _panel(c))
+    sb.main(["--universe", str(_universe(tmp_path, c)), "--out", str(tmp_path)])
+    md = (tmp_path / "strategy_backtest.md").read_text()
+    for phrase in ("weekly", "monthly", "quarterly", "2x costs", "Net minus SPY", "| small | momentum |",
+                   "Survivorship", "## By liquidity tier", "## Walk-forward"):
+        assert phrase in md, phrase

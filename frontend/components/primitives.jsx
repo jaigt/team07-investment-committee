@@ -9,9 +9,11 @@ const ICON_PATHS = {
   plus: <path d="M12 5v14M5 12h14" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  chat: <path d="M5 5h14v10H10l-5 4V5z" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />,
   database: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3" /></>,
+  upload: <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M5 19l1.500-1.500M17.500 6.500L19 5" /></>,
   moon: <path d="M20 14.500A8 8 0 0 1 9.500 4 8 8 0 1 0 20 14.500z" />,
 };
@@ -26,7 +28,7 @@ function Icon({ name, size = 16 }) {
 }
 
 function Avatar({ a, size }) {
-  const px = { sm: 11 }[size] || 15;
+  const px = { sm: 11, lg: 20 }[size] || 15;
   return (
     <span className={"avatar" + (size ? ` ${size}` : "")}>
       {ICON_PATHS[a] ? <Icon name={a} size={px} /> : (a || "?")[0].toUpperCase()}

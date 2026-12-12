@@ -1,15 +1,16 @@
 """Guardrails at the HTTP edge: API key, rate limits, what a refusal looks like, input validation, undo of a replace."""
+import pytest
 from fastapi.testclient import TestClient
 
 import api
 from common.sqlite_log import SqliteToolLog
+from datalayer import holdings
 
 ORIGIN = {"Origin": "http://localhost:5173"}
 
 
 def make(tmp_path, monkeypatch, **env):
-    for k in ("API_KEY", "ASK_RATE_PER_MINUTE", "PORTFOLIO_RATE_PER_MINUTE", "CHART_RATE_PER_MINUTE", "TRUST_PROXY",
-              "ALPACA_KEY_ID", "ALPACA_SECRET_KEY"):
+    for k in ("API_KEY", "ASK_RATE_PER_MINUTE", "PORTFOLIO_RATE_PER_MINUTE", "CHART_RATE_PER_MINUTE", "TRUST_PROXY"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)

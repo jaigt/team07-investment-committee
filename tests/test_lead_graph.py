@@ -508,7 +508,7 @@ def test_efficient_frontier_and_optimise_questions_go_to_the_risk_specialist():
         assert "risk" in routing.keyword_router(Request(question=q, run_id="r"))
 
 
-def test_risk_on_the_demo_fallback_says_so_in_the_answer(tmp_path):
+def test_risk_on_the_demo_fallback_says_so_in_the_answer(tmp_path, monkeypatch):
     """Live test, Dec 3: after a page reload no portfolio was selected, 'What if I sell all my TSM?' ran on the demo
     portfolio, and the drafted answer said 'your TSM'. The answer now opens by saying whose figures they are."""
     import lead_graph as lg
@@ -527,7 +527,7 @@ def test_risk_on_the_demo_fallback_says_so_in_the_answer(tmp_path):
     assert not mine["answer"].startswith(lg.DEMO_NOTICE)
 
 
-def test_a_decision_about_a_held_stock_brings_in_risk_without_saying_my(monkeypatch):
+def test_a_decision_about_a_held_stock_brings_in_risk_without_saying_my(tmp_path, monkeypatch):
     """Live test, Dec 3: 'Should I sell AMD?' with AMD in the selected portfolio ran value and technical only, so the
     answer ignored the position and the price paid."""
     import routing

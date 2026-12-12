@@ -11,7 +11,7 @@ COMMITTEE_MOCK=1 uvicorn --factory api:create_app --reload   # stub specialists 
 
 The server listens on `http://localhost:8000`.
 
-Mock or live is fixed when the server starts. A request cannot switch it, because the briefer reads its data source from the environment. In mock mode every answer uses the same fixed numbers.
+Mock or live is fixed when the server starts. A request cannot switch it, because the briefer reads its data source from the environment. In mock mode every answer uses the same fixed numbers, which is enough to build the UI against.
 
 | Variable | Effect |
 |---|---|
@@ -23,14 +23,18 @@ Mock or live is fixed when the server starts. A request cannot switch it, becaus
 
 | Endpoint | What it does |
 |---|---|
-| `POST /clarify` | `{"question": "..."}`. Says whether to ask the user for a time frame first: true only for a buy, sell or hold question about a named stock that gives none. Returns the prompt and the short, medium and long options to offer. Only the chat UI uses it. |
+| `POST /clarify` | `{"question": "..."}`. Says whether to ask the user for a time frame first: true only for a buy, sell or hold question about a named stock that gives none. Returns the prompt and the short, medium and long options to offer. Only the chat UI uses it; `/ask` is unchanged. |
 | `POST /ask` | Runs one question through the graph. Returns the checked answer, the specialists' findings, the conflict resolution, the sentences the fact checker dropped, the run's tool-log rows, a `guardrails` report (`passed`, `modified`, `held`, `blocked` or `declined`, plus any reasons a person should check it) and a `disclaimer` to show beside the answer. A blocked or declined question returns 200 with a refusal and an empty trace. See `docs/safety.md`. |
 | `GET /health` | Says the server is up, whether it is in mock mode, and whether it has an LLM key. |
 | `GET /chart/{ticker}` | About a year of daily closes with the 50- and 200-day averages, for the UI's price chart. `?frame=weekly` returns five years of weekly closes with the 10- and 40-week averages, the chart the technical analyst reads for a long horizon. Display only: not written to the tool log and not evidence for any answer. Returns 409 in mock mode, which has no price history. |
 | `GET /docs` | Swagger UI. Every field of every request and response is described there, and requests can be sent from the page. |
 | `GET /openapi.json` | The same schema as JSON. |
 
-The field reference lives in Swagger, generated from the Pydantic models in `api.py`, so it cannot fall behind the code.
+The field reference lives in Swagger, generated from the Pydantic models in `api.py`, so it cannot fall behind the code. TypeScript types for the UI can be generated from the schema while the server is running:
+
+```
+npx openapi-typescript http://localhost:8000/openapi.json -o src/api.d.ts
+```
 
 ## Example
 
@@ -116,9 +120,7 @@ Mock mode needs no import. There, the example above returns (one of the two `tra
       "status": "ok",
       "error": null
     }
-  ],
-  "guardrails": {"status": "passed", "input_flags": [], "events": [], "escalate": false, "reasons": [], "consistency": null},
-  "disclaimer": "For research only. This is not financial advice or an offer to buy or sell anything. Check the figures against the trace, and decide for yourself."
+  ]
 }
 ```
 
@@ -129,8 +131,6 @@ Mock mode needs no import. There, the example above returns (one of the two `tra
 `confidence` reports two kinds, apart from each finding's signal strength. `llm` is the LLM's judgement, one extra call: `{"stance", "confidence": "low" | "medium" | "high", "reason"}`, how well the findings answer the question and how much they agree. It is `null` when the LLM is off or the call fails, and `reason` is `null` if it contained a digit. `statistical` lists figures the specialists already logged in this run, each with the `trace` row id (`row`) it was read from: `typical_month_move` (one standard deviation of a one-month move, a fraction, with `ticker`) and `var_95` (historical one-day value at risk, a fraction, with `usd` and `portfolio`). It is empty when no specialist logged one. Nothing in `confidence` is a probability that the answer is right.
 
 On a what-if purchase of one named stock ("add 100 shares of Apple", "invest $5,000 in MSFT", "put another 10% of my portfolio into Nvidia") the risk manager's `portfolio_weights` row also carries `post_trade.trade_value`, `trade_cost_usd` and `trade_cost_fraction`, plus `ticker`, `added_shares` and, for a percent request, `reallocated_weight` (the weight if the money came from selling other holdings) (an assumed one-way cost from `common/costs.py`), and its summary states them. Its summary also gives the portfolio's return over the price history next to SPY's, when SPY prices could be fetched.
-
-Asked about the efficient frontier or optimising, the same row carries a `frontier` block: `current`, `min_variance` and `max_sharpe` (each `return`, `volatility`, `sharpe`, `weights`), the `frontier` curve, and `return_at_current_risk`. It is long-only over the stocks held, from the same price history, and is not a forecast.
 
 `plan` is in the order the router chose the specialists. `plan_source` is `keyword`, `llm`, or `llm (no specialist matched)` when the LLM planned the question and named no specialist; a failed LLM call appends `(llm failed: ErrorType)`. `findings` is sorted by agent name.
 
@@ -164,11 +164,15 @@ The chat UI's **Data sources** panel logs in to WRDS with the user's own account
 | `POST /wrds/refresh` `{"full"?: false}` | Runs in the background, one at a time. `full` false re-pulls only the Compustat daily prices after CRSP's last day (seconds); true re-runs the whole extract (minutes). Poll `GET /wrds/status`. 400 if not connected or already running. |
 | `POST /settings/price-source` `{"source": "yahoo" \| "wrds"}` | Chooses where answers get prices for this server. Also set at start by `PRICE_SOURCE`. |
 
-The login is one for the whole server, so the four `POST` calls above are refused (403) from any other machine unless the server has an `API_KEY`. A request that came through a proxy (`TRUST_PROXY` on, or an `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header) never counts as the server's own machine, so behind a proxy or tunnel these calls need the `API_KEY`. They are rate-limited (`WRDS_RATE_PER_MINUTE`, default 10). `WRDS_USERNAME` and `WRDS_PASSWORD` set in the server's environment count as a login too. The value analyst always reads Yahoo prices, because it needs the dividend and split columns the WRDS frame does not carry.
+The login is one for the whole server, so the three `POST` calls above are refused (403) from any other machine unless the server has an `API_KEY`. A request that came through a proxy (`TRUST_PROXY` on, or an `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header) never counts as the server's own machine, so behind a proxy or tunnel these calls need the `API_KEY`. They are rate-limited (`WRDS_RATE_PER_MINUTE`, default 10). `WRDS_USERNAME` and `WRDS_PASSWORD` set in the server's environment count as a login too. The value analyst always reads Yahoo prices, because it needs the dividend and split columns the WRDS frame does not carry.
 
-## Limitations
+## Not included yet
 
-- **Listing portfolios.** There is no list endpoint, because there are no accounts and a list would show everyone's portfolios. The browser remembers its own ids.
-- **User accounts.** There are no per-user accounts: `API_KEY` is one optional shared key, and the rate limits are per client. Do not put this on a public URL without at least `API_KEY` and `ASK_RATE_PER_MINUTE` set: every request spends the server's OpenAI key. `docs/safety.md` lists the settings.
+These were left out of the first version on purpose. Each one waits on a decision.
+
+- **Listing portfolios.** There is no list endpoint on purpose: there are no accounts, so a list would show everyone's portfolios. The browser remembers its own ids.
+- **User accounts.** `API_KEY` (one shared key, optional) and per-client rate limits now exist, but there are no per-user accounts. Do not put this on a public URL without at least `API_KEY` and `ASK_RATE_PER_MINUTE` set, and restrict access at the Cloud Run level too: every request spends the class OpenAI key. `docs/safety.md` lists the settings.
 - **Streaming.** `/ask` returns once the whole graph has finished. There are no partial results while specialists run.
 - **Conversation history.** Each request is one independent question with its own `run_id`.
+
+Asked about the efficient frontier or optimising, the same row carries a `frontier` block: `current`, `min_variance` and `max_sharpe` (each `return`, `volatility`, `sharpe`, `weights`), the `frontier` curve, and `return_at_current_risk`. It is long-only over the stocks held, from the same price history, and is not a forecast.

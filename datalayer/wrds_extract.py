@@ -1,7 +1,6 @@
 """Loaders for the saved WRDS extract (data/wrds/). Agents never query WRDS directly.
 
-WRDS is the validation source, a second source for the horizon-weight fit, and an optional price source for
-answers (datalayer/source.py); Yahoo is the default, and company financials always come from EDGAR.
+WRDS is a validation and backtest source, not a live one: live answers use Yahoo and EDGAR.
 get_wrds_prices continues CRSP with the comp.secd days saved after it (see _chain_secd).
 Build the extract with scripts/fetch_wrds_extract.py. Every loader reads the dates it needs
 from manifest.json, never from today's date. Fundamentals carry an available_date (the report
@@ -104,7 +103,7 @@ def get_wrds_returns(ticker: str, log: SqliteToolLog | None = None,
 
 def get_wrds_prices(ticker: str, start: str | None = None, end: str | None = None,
                     log: SqliteToolLog | None = None, data_dir: str = DATA_DIR) -> pd.DataFrame:
-    """Daily frame shaped like datalayer.prices.get_prices.
+    """Daily frame shaped like datalayer.prices.get_prices for backtests.
 
     Index: ascending DatetimeIndex named Date. Close: total-return adjusted price, built from
     the CRSP daily return and scaled so the last close in the whole extract equals the last
@@ -175,7 +174,8 @@ def _chain_secd(out: pd.DataFrame, ticker: str, data_dir: str) -> tuple[pd.DataF
     file, starting with CRSP's last day. That shared day links the two: the secd series is multiplied by
     (CRSP close / secd close) on it, so there is no jump at the join. Without the file, the ticker's rows, or the
     shared day, nothing is appended (the series simply ends where CRSP does). The extract has no market cap after
-    CRSP's last day, so the last cap CRSP reported is carried over the added days (empty if CRSP never had one).
+    CRSP's last day, so the last cap CRSP reported is carried over the added days (empty if CRSP never had one);
+    cap-based segments in the backtest would otherwise hold no stocks on those days.
     """
     path = os.path.join(data_dir, "prices_comp_secd.csv")
     if not os.path.exists(path):
@@ -305,7 +305,7 @@ def get_wrds_fundamentals_q(ticker: str, quarters: int = 8, as_of: str | None = 
                             data_dir: str = DATA_DIR) -> pd.DataFrame:
     """Quarterly Compustat figures in real dollars, oldest first, indexed by quarter end.
 
-    Only rows with available_date <= as_of are returned, so the caller sees only what had been reported by then.
+    Only rows with available_date <= as_of are returned, so a backtest sees what the market had.
     available_basis says whether the date is the report date (rdq) or the quarter end plus a
     filing lag. operating_cash_flow and capex are single-quarter values, undone from the
     year-to-date figures Compustat stores. shares_outstanding is in shares."""

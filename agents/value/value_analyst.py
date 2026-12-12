@@ -488,7 +488,7 @@ def _roe_line(s: dict) -> list[str]:
 
 
 def _financial_lines(s: dict) -> list[str]:
-    t, out = s["ticker"], []
+    t, last, out = s["ticker"], s["latest"], []
     if s["price_to_book"] is not None:
         out.append(f"{t} is a financial company, so it is valued on book value: it trades at "
                    f"{_r(s['price_to_book'], 1)}x book value.")

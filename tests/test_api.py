@@ -121,6 +121,7 @@ def test_llm_failure_reasons_keep_only_the_error_type(raw, clean):
 
 
 def test_a_failed_tool_call_and_llm_call_reach_the_browser_redacted(tmp_path, monkeypatch):
+    from common.contract import Finding
     from specialists import STUBS
     monkeypatch.setenv("BRIEFER_DATA", "mock")
     secret = "https://api.example.test/prices?apikey=SECRETVALUE"

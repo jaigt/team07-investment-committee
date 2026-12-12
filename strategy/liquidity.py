@@ -1,10 +1,12 @@
-"""Liquidity: a stock's average daily dollar volume, as a percentile within the universe.
+"""Liquidity: average daily dollar volume over a trailing window, as a percentile within the universe.
 
     dollar_volume(prices) -> Series                    # price as traded x shares traded, per day
-    percentile_of(value, others) -> float               # 0 = least traded in the universe, 1 = most
+    average_dollar_volume(dv, 63) -> frame              # trailing mean, NaN until the window is full
+    percentile(adv) -> frame                            # 0 = least traded in the universe that day, 1 = most
+    percentile_of(value, others) -> float               # one stock against a list, same definition
 
-The average is over the last WINDOW trading days. The percentile is the share of the other stocks in the universe
-that traded less, which is what `common.costs.liquidity_tier` expects.
+Point-in-time: day t uses the dollar volume of days t-62..t only. The percentile is the share of the other stocks
+in the universe that traded less, which is what `common.costs.liquidity_tier` expects.
 """
 from __future__ import annotations
 
@@ -27,6 +29,18 @@ def dollar_volume(prices: pd.DataFrame) -> pd.Series:
         if raw is not None:
             close = raw.reindex(prices.index)
     return (close * prices["Volume"]).astype(float)
+
+
+def average_dollar_volume(dv: pd.DataFrame | pd.Series, window: int = WINDOW):
+    return dv.rolling(window, min_periods=window).mean()
+
+
+def percentile(adv: pd.DataFrame) -> pd.DataFrame:
+    """Each stock's share of the other stocks that traded less that day (0 to 1). NaN where its own average is
+    missing."""
+    n = adv.notna().sum(axis=1)
+    below = adv.rank(axis=1, method="min") - 1
+    return below.div((n - 1).clip(lower=1), axis=0)
 
 
 def percentile_of(value: float, others) -> float | None:

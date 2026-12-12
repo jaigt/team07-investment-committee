@@ -10,7 +10,7 @@ import re
 import llm_steps
 
 ROOT = pathlib.Path(__file__).parents[1]
-SOURCE_DIRS = ("agents", "datalayer", "common")
+SOURCE_DIRS = ("agents", "datalayer", "common", "mosaic")
 ACTING = re.compile(r"order|trade|transfer|withdraw|deposit|send|email|delete|drop|execute|submit|wire", re.IGNORECASE)
 
 
