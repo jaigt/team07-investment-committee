@@ -1,7 +1,6 @@
 """Universe file, cap segments, liquidity percentiles and the panel loader, offline."""
 import numpy as np
 import pandas as pd
-import pytest
 
 from common import costs
 from strategy import data, liquidity, universe
@@ -9,16 +8,6 @@ from strategy import data, liquidity, universe
 
 def days(n):
     return pd.bdate_range("2016-01-04", periods=n)
-
-
-def test_dollar_volume_average_is_trailing_and_full_window_only():
-    idx = days(100)
-    prices = pd.DataFrame({"Close": 10.0, "Volume": np.arange(100.0)}, index=idx)
-    dv = liquidity.dollar_volume(prices)
-    adv = liquidity.average_dollar_volume(dv, 63)
-    assert adv.iloc[:62].isna().all()
-    assert adv.iloc[62] == pytest.approx(10 * np.arange(63).mean())
-    assert adv.iloc[99] == pytest.approx(10 * np.arange(37, 100).mean())   # days 37..99 only, nothing later
 
 
 def test_dollar_volume_uses_the_close_as_traded_when_dividends_are_known():
@@ -31,12 +20,9 @@ def test_dollar_volume_uses_the_close_as_traded_when_dividends_are_known():
 
 
 def test_percentile_is_the_share_of_other_stocks_that_traded_less():
-    adv = pd.DataFrame({"A": [1.0, 5.0], "B": [2.0, np.nan], "C": [3.0, 1.0]})
-    pct = liquidity.percentile(adv)
-    assert pct.iloc[0].tolist() == [0.0, 0.5, 1.0]
-    assert pct.iloc[1, 0] == 1.0 and np.isnan(pct.iloc[1, 1]) and pct.iloc[1, 2] == 0.0
-    assert [costs.liquidity_tier(p) for p in pct.iloc[0]] == ["low", "mid", "high"]
     assert liquidity.percentile_of(5.0, [1, 2, 9, 10]) == 0.5
+    assert [liquidity.percentile_of(v, [1.0, 2.0, 3.0]) for v in (1.0, 2.5, 4.0)] == [0.0, 2 / 3, 1.0]
+    assert [costs.liquidity_tier(p) for p in (0.0, 0.5, 1.0)] == ["low", "mid", "high"]
     assert liquidity.percentile_of(float("nan"), [1, 2]) is None
 
 
@@ -74,7 +60,7 @@ def test_the_committed_universe_file_is_well_formed():
             assert u["dollar_volume_63d"][t] > 0
 
 
-def test_wrds_source_is_loaded_lazily_and_carries_caps(monkeypatch):
+def test_wrds_source_is_loaded_lazily(monkeypatch):
     from datalayer import wrds_extract
     calls = []
 
@@ -84,12 +70,11 @@ def test_wrds_source_is_loaded_lazily_and_carries_caps(monkeypatch):
     monkeypatch.setattr(wrds_extract, "get_wrds_prices", fake, raising=False)
     p = data.load_panel(["AAA", "BBB"], source="wrds")
     assert calls == [("AAA", None, None), ("BBB", None, None)]
-    assert p.cap is not None and p.cap.loc[days(2)[1], "AAA"] == 1.1e9
-    assert p.dollar_volume.loc[days(2)[1], "BBB"] == 2200.0 and "WRDS" in p.source
+    assert p.close.loc[days(2)[1], "BBB"] == 11.0 and "WRDS" in p.source
 
 
 def test_panel_keeps_gaps_as_missing_not_filled():
     a = pd.DataFrame({"Close": [1.0, 2.0, 3.0], "Volume": 1.0}, index=days(3))
     b = pd.DataFrame({"Close": [5.0, 6.0], "Volume": 1.0}, index=days(3)[[0, 2]])
     p = data.from_frames({"A": a, "B": b})
-    assert np.isnan(p.close.loc[days(3)[1], "B"]) and p.cap is None
+    assert np.isnan(p.close.loc[days(3)[1], "B"])

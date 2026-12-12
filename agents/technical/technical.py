@@ -7,7 +7,7 @@ logged as fractions (0.052 = 5.2%), following the log's units rule.
     technical(Request, log) -> Finding          # the specialist the lead analyst calls
     technical_snapshot(prices, ticker) -> dict  # pure computation, no I/O
 
-Two sub-analysts, each with its own sub-signals (definitions in strategy/signals.py, shared with the backtest):
+Two sub-analysts, each with its own sub-signals (definitions in strategy/signals.py, shared with the horizon fit):
   momentum analyst : 50/200-day trend, 6-month and 12-1 month returns, nearness to the 52-week high, MACD sign
   reversion analyst: contrarian read of the 3-day, 5-day and 1-month returns
   risk             : realised volatility, deepest drop from a peak in the past year, volume against its norm

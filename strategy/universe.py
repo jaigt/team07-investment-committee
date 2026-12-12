@@ -1,4 +1,4 @@
-"""The stock universe for the backtest and the live analyst's context: large, mid and small caps, plus SPY.
+"""The stock universe for the horizon-weight fit and the live analyst's context: large, mid and small caps, plus SPY.
 
 Market-cap cut-offs are the conventional ones: large is $10 billion or more, mid $2 to $10 billion, small $300
 million to $2 billion. Each candidate's cap is fetched (Yahoo `fast_info`), not taken from memory, and its 10 years

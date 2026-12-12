@@ -1,4 +1,4 @@
-"""Momentum and reversal sub-signals: the scalar (live) and panel (backtest) forms agree, and only the past is used."""
+"""Momentum and reversal sub-signals: the scalar (live) and panel (horizon fit) forms agree, and only the past is used."""
 import math
 
 import numpy as np

@@ -254,8 +254,8 @@ def to_markdown(table: pd.DataFrame, meta: dict) -> str:
               f"interval entirely below zero. 12-month window for the vote: **{meta['verdict_12m']}**.", "",
               "Edge is the average forward return after the call minus the average over all stocks on the same date. "
               f"Intervals are block bootstraps over the test dates, block length in months: {blocks} (the window, "
-              "capped at a quarter of the test dates), because neighbouring windows share most of their months. The stocks are those in the extract (a 48-name "
-              "backtest universe plus the megacaps), not a random draw, and the ten years held a long stretch in "
+              "capped at a quarter of the test dates), because neighbouring windows share most of their months. The stocks are those in the extract (the 48 names "
+              "in data/universe.json plus the megacaps), not a random draw, and the ten years held a long stretch in "
               "which expensive growth stocks beat cheap ones. Read a fail as 'did not work in this sample', not as "
               "'value does not work'."]
     return "\n".join(lines) + "\n"

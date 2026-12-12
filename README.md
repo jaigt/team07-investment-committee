@@ -103,9 +103,8 @@ None of this runs when a question is answered. Each row says what the committee 
 | Checks on the analysts' calls | `evaluation/signal_check.py`, `evaluation/value_check.py` | Replays the technical analyst's stance and the value analyst's cheap-or-expensive call on past data with no look-ahead, and compares each with what the stock did next. | The conflict vote reads `evaluation/results/signal_check.json` and `value_check.json` (see Conflict rules above). |
 | Technical analyst studies | `evaluation/pattern_*.py`, `range_coverage.py`, `signal_components.py`, `end_to_end.py` | How far the pattern recognition, the trend call and the risk figures can be trusted, written up in [docs/technical-analyst-accuracy.md](docs/technical-analyst-accuracy.md). | Nothing at run time. They are why chart patterns are described but carry no weight in the stance. |
 | Horizon-weight fit | `strategy/horizon.py`, `evaluation/horizon_weights.py` | Momentum and reversal weights per horizon, fitted by walk-forward regression with an embargo at least as long as the forward window, Newey-West errors, and ADF and VIF checks. Results: [horizon_weights.md](evaluation/results/horizon_weights.md). | `data/strategy_weights.json`, loaded by the technical analyst. No horizon's fitted weights were adopted. |
-| Strategy backtest | `strategy/backtest.py`, `strategy/walkforward.py`, `evaluation/strategy_backtest.py` | A long-only backtest of the analyst's momentum and reversal scores on 48 US stocks in large, mid and small cap segments, rebalanced weekly, monthly or quarterly, with costs by liquidity tier and every Sharpe ratio given with a 95% block-bootstrap interval against SPY and the equal-weight universe. Over 2017 to 2026 no strategy beat either benchmark with an interval clear of zero ([strategy_backtest.md](evaluation/results/strategy_backtest.md)). The universe was picked by 2026 market caps, which is survivorship and look-ahead bias. | Nothing. |
 | Non-LLM baselines | `evaluation/ml_baselines.py` | Linear regression, ridge, lasso, XGBoost and an LSTM on price features, scored walk-forward; method and result in [docs/evaluation.md](docs/evaluation.md). | Nothing. |
-| Data validation | `scripts/` | EDGAR against Apple's 10-K, and the WRDS extract (CRSP, Compustat) against Yahoo: [docs/data-validation.md](docs/data-validation.md). The backtest and the horizon fit were also run on the WRDS extract, with the same conclusions ([evaluation/results/wrds/](evaluation/results/wrds/)). | Nothing, unless the price source is switched to WRDS (`docs/api.md`). |
+| Data validation | `scripts/` | EDGAR against Apple's 10-K, and the WRDS extract (CRSP, Compustat) against Yahoo: [docs/data-validation.md](docs/data-validation.md). The horizon fit was also run on the WRDS extract, with the same conclusion ([horizon_weights.md](evaluation/results/wrds/horizon_weights.md)). | Nothing, unless the price source is switched to WRDS (`docs/api.md`). |
 
 ## Query set and data
 
@@ -122,12 +121,12 @@ This project builds on [Mosaic](https://github.com/jaigt/mosaic), Jai's earlier 
 
 ```
 agents/        lead-analyst, conflict-rules, fact-checker, market-briefer, technical, value, risk
-strategy/      signals, universe, liquidity, backtest and horizon-weight fit
+strategy/      signals, universe, liquidity and horizon-weight fit
 common/        Request/Finding contract, SqliteToolLog, llm (shared OpenAI client), trading cost assumptions, guards/ (guardrails)
 datalayer/     prices, earnings, edgar, fundamentals, taxonomy (from Mosaic), rates, factors, holdings, broker, cache, source, wrds_extract, wrds_session
 db/            schema.sql, init_db.py
 data/          mock/ fixtures, sample_holdings.csv, peer_groups.json, universe.json, strategy_weights.json
-evaluation/    queries/ (questions and answer key), runner, scorer, baselines, backtests, results/
+evaluation/    queries/ (questions and answer key), runner, scorer, baselines, checks and studies, results/
 scripts/       WRDS extract and cross-checks
 frontend/      chat UI over api.py
 docs/          api.md, safety.md, evaluation.md, data-validation.md, technical-analyst-accuracy.md
