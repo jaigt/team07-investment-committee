@@ -54,7 +54,7 @@ _DOWNTREND = re.compile(r"\b(?:downtrend|down-trend|falling trend|bearish trend)
 _STANCE = re.compile(r"\b(bullish|bearish)\b", _F)
 _NEGATION = re.compile(r"\b(?:not|n't|never|no longer|far from|hardly|rather than|instead of|neither|nor|isn't|aren't|without)\b", _F)
 # Sources the data layer does not have. The fact checker passes a logged number wherever it sits, so "analysts expect
-# $12.37" got through with the trailing EPS in it. A sentence may name one of these only to say there is no data on it.
+# $12.37" would pass with the trailing EPS in it. A sentence may name one of these only to say there is no data on it.
 _OUTSIDE_SOURCE = re.compile(r"\b(?:(?<!technical )(?<!value )(?<!lead )analysts?(?:'s?)?|consensus|wall street|the street|price targets?|guidance|"
                              r"(?:ceo|management|the company|executives?) (?:plans?|intends?|expects?|is planning))\b", _F)
 _SOURCE_SAYS = re.compile(r"(?<!what )(?<!whether )(?<!how )\b(?:analysts?|consensus|wall street|the street|guidance|"
@@ -82,7 +82,7 @@ class OutputContext:
     resolution: dict
     rows: list[dict]                                 # this run's tool_log rows
     tickers: list[str] = field(default_factory=list)   # what the request named
-    ticker_fn: Callable[[str], list[str]] | None = None  # text -> tickers it mentions (routing.extract_tickers)
+    ticker_fn: Callable[[str], list[str]] | None = None  # text -> tickers it mentions (lead_graph.mentioned_tickers)
     prompts: list[str] = field(default_factory=list)   # system prompts that must never be echoed
 
 

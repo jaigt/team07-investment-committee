@@ -1,11 +1,10 @@
-"""Trading cost assumptions shared by the backtest and the what-if trade answers.
+"""Trading cost assumptions for the what-if trade answers.
 
     one_way_bps(0.9)            -> 5.0     # a very liquid stock
     trade_cost(10_000, 0.1)     -> 40.0    # dollars to trade $10,000 of an illiquid one
 
 One-way cost in basis points of the trade's value: half the bid-ask spread plus slippage. Commission is taken as
-zero, as at US retail brokers. The figures are assumptions, not measured from fills; the backtest reports results
-at several cost levels so the conclusion does not rest on them.
+zero, as at US retail brokers. The figures are assumptions, not measured from fills.
 
 `liquidity_pct` is the stock's dollar-volume percentile within the universe (0 = least traded, 1 = most).
 """

@@ -6,9 +6,6 @@ import pathlib
 import pandas as pd
 import pytest
 
-from common.sqlite_log import SqliteToolLog, new_run
-from datalayer import wrds_extract as wx
-
 
 def load_script(name):
     p = pathlib.Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
@@ -25,10 +22,9 @@ overlap = load_script("check_wrds_overlap")
 class FakeDb:
     """Answers by table name in the SQL text and records every query."""
 
-    def __init__(self, secd=True, fundq_cols=None, crspq_names=True):
+    def __init__(self, fundq_cols=None, crspq_names=True):
         self.sql = []
         self.crspq_names = crspq_names
-        self.secd = secd
         self.fundq_cols = fundq_cols
 
     def describe_table(self, library, table):

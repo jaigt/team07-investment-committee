@@ -49,7 +49,8 @@ stays the mock data so tests need no network.
 - A ticker whose prices cannot be fetched is left out and named in the answer. Rates, earnings dates
   and filings that cannot be fetched are left out. Nothing is guessed.
 - EDGAR gives an 8-K's form and date but no headline, so the answer says "filed an 8-K on <date>".
-  Only 8-Ks from the last 14 days before the data date are listed.
+  By default only 8-Ks from the last 14 days before the data date are listed; a question that names other forms
+  (10-K, 10-Q, Form 4, proxy statements) or another period gets those instead.
 - The fetch rows the data layer logs are added to the answer's `row_ids`, next to the briefer's own
   rows, and the briefer's rows carry `source="datalayer"`.
 - The 10-year yield needs `FRED_API_KEY`; without it the market briefing just leaves the yield out.

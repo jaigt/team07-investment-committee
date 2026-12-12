@@ -33,7 +33,6 @@ sys.path.insert(0, str(ROOT / "agents" / "technical"))
 sys.path.insert(0, str(ROOT))
 
 import patterns as pt  # noqa: E402
-from evaluation import pattern_hit_rate as hr  # noqa: E402
 
 # dataset class -> the detector's pattern name (None: the detector has no such pattern)
 CLASSES = {

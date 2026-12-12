@@ -1,4 +1,4 @@
-"""Print column names of the WRDS tables we plan to use."""
+"""Print, for each WRDS table of interest, which of the wanted columns it has."""
 import os
 import wrds
 from dotenv import load_dotenv

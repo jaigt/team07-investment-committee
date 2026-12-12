@@ -195,7 +195,7 @@ def test_samples_stay_a_full_horizon_apart_even_across_test_windows():
     assert len(kept) > 20 and min(np.diff(kept)) >= horizon
 
 
-def test_walk_forward_scores_the_same_samples_the_seam_check_keeps(monkeypatch):
+def test_walk_forward_scores_the_same_samples_the_seam_check_keeps():
     close = prices(n=900, seed=5)
     rows = mb.walk_forward(close, horizon=5, buffer=63, models=["linear"], train_min=300, test_len=63)
     table = mb.build_table(close, 5)

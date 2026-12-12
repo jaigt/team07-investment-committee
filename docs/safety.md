@@ -40,8 +40,8 @@ every decision -> guard_events table          common/guards/audit.py
 | **Hallucination taxonomy** (intrinsic, extrinsic, instruction-unfaithful) | Each has a check: *intrinsic* = "cheap/expensive", "uptrend/downtrend", "bullish/bearish" must agree with the logged rows and findings; *extrinsic* = a ticker nobody asked about and no tool returned, or a direction word with no row behind it; *instruction-unfaithful* = buy/sell advice and verdicts, price targets, predictions, certainty words, repeating the system prompt. |
 | **A guard that passes what it could not check is not a guard** | A direction word with no supporting data row is removed, not allowed. |
 | **Human in the loop; escalation rule** `p̂ < τ ∨ irreversible ∨ over budget` | The model's own confidence is not trusted alone. We escalate (flag for a person) when every specialist is below 0.4 confidence, or the answer was held, or the run hit its tool budget. Irreversible actions do not exist (see below). The UI shows "check this one". |
-| **Approval gate / soft delete** | The one destructive action, replacing a portfolio, now keeps the previous version (last 5). `POST /portfolio/{name}/restore` undoes it. The UI should ask for confirmation before a replace; that is a front-end follow-up. |
-| **Default-deny, budgets, validation** | Per-run tool-call budget (`MAX_TOOL_CALLS_PER_RUN`, 400). 200-position cap. Share and cost bounds on uploads (`inf`, `nan`, `1e308` and negative cost basis were accepted before). Portfolio ids validated on `/ask`. Per-client rate limits, optional daily cap on model-backed answers. |
+| **Approval gate / soft delete** | The one destructive action, replacing a portfolio, keeps the previous version (last 5). `POST /portfolio/{name}/restore` undoes it. The UI saves each added portfolio under a new id and has no confirmation prompt or restore button, so restore is an API call only. |
+| **Default-deny, budgets, validation** | Per-run tool-call budget (`MAX_TOOL_CALLS_PER_RUN`, 400). 200-position cap. Share and cost bounds on uploads (`inf`, `nan`, `1e308` and a negative cost basis are refused). Portfolio ids validated on `/ask`. Per-client rate limits, optional daily cap on model-backed answers. |
 | **Treat what the agent reads as untrusted** | Question tagged as data in all three system prompts (plan, wording and the LLM's own read of the findings) and stripped of `<`/`>` so it cannot close the tag. No third-party text reaches a model. Personal data (emails, phones, SSNs, Luhn-valid card numbers, key-shaped secrets) is replaced before the model and before the log. |
 | **Self-checks are not controls** | `GUARD_SELFCHECK=N` (off by default) re-drafts N times and compares the checkable claims, SelfCheckGPT style. It only flags for a person: a model can be confidently wrong and consistent. |
 | **Test a guardrail like an agent: pass^k** | `evaluation/red_team.py` runs 69 cases k times each and counts a case only if every run passes. Includes 23 normal questions to measure false refusals. The one live run with the model (2 Dec, k = 2) passed 64 of the 65 cases then in the set; the failure, a normal question held by mistake, was fixed and added with three similar questions as regression cases. |
@@ -65,9 +65,9 @@ plain draft (built by code from the findings) is tried. If that fails too, the a
 | `stance_contradicts_findings` | "bullish" when no finding and not the resolution says so | findings, resolution |
 | `unsupported_ticker` | a company nobody asked about and no tool returned | question, trace |
 | `prompt_leak` | 8+ words in a row copied from a system prompt | the prompts |
+| `too_long` (flag only) | more than 8 sentences | the drafting rule |
 
 The one-line reason the LLM gives for its own confidence (the "How sure is this?" card) never goes through the fact checker, so it goes through these same rules instead; a reason that breaks one is dropped and the confidence level is kept.
-| `too_long` (flag only) | more than 8 sentences | the drafting rule |
 
 Negations ("is **not** cheap") and conditionals ("would change **if** it became cheap") are not claims and pass.
 
@@ -79,6 +79,7 @@ Negations ("is **not** cheap") and conditionals ("would change **if** it became 
 | `ASK_RATE_PER_MINUTE` | 30 | `/ask` per client per minute. 0 turns it off. |
 | `PORTFOLIO_RATE_PER_MINUTE` | 60 | Portfolio routes; `/portfolio/sync` gets a sixth of it. |
 | `CHART_RATE_PER_MINUTE` | 120 | `/chart` (it calls Yahoo). |
+| `WRDS_RATE_PER_MINUTE` | 10 | The `/wrds` routes and `/settings/price-source`. |
 | `LLM_DAILY_CAP` | 0 (off) | Past it, answers use the keyword router and plain draft. |
 | `MAX_TOOL_CALLS_PER_RUN` | 400 | A run past it is stopped and held. |
 | `GUARD_SELFCHECK` | 0 (off) | Extra drafts for the consistency check. |
@@ -107,8 +108,9 @@ python -m common.guards.audit export 12   # one event as a red-team case
   Extending them is cheap; each addition needs a test.
 - **Stance words are checked against all findings, not a specific agent.** "Bullish on valuation" passes if the technical
   analyst is bullish.
-- **Nobody reviews held or flagged answers yet.** Events go to the table and a CLI; there is no reviewer screen. For a
-  customer-facing product the slides say grounding must do the work, because a person cannot approve every answer.
+- **There is no reviewer screen for held or flagged answers.** Events go to the `guard_events` table, and the CLI in
+  `common/guards/audit.py` lists them and marks them reviewed. For a customer-facing product the slides say grounding
+  must do the work, because a person cannot approve every answer.
 - **No user accounts.** A portfolio id is a bearer secret. `API_KEY` is one shared key, not per-user access.
 - **Data leaves the machine.** The question (after redaction) and the findings, which include portfolio weights and value,
   are sent to the model provider. Do not describe this as private.

@@ -1,9 +1,10 @@
-"""One-off WRDS extract. Needs a WRDS login (WRDS_USERNAME in .env).
+"""WRDS extract. Needs a WRDS login (WRDS_USERNAME in .env).
 
     python scripts/fetch_wrds_extract.py --start 2021-01-01 --end 2026-11-30 [--tickers AAPL MSFT] [--with-secd]
 
-Saves CSVs and manifest.json under data/wrds/ (never commit them). The app does not read WRDS
-for live answers; the files feed validation and backtests. The window comes from --start/--end
+Saves CSVs and manifest.json under data/wrds/ (never commit them). The files feed validation, the
+horizon-weight fit, and answers when the price source is set to WRDS; the app's Data sources panel runs this
+same extract (datalayer/wrds_session.py). The window comes from --start/--end
 (default end is today, default start is five years before the end) and is written to the
 manifest, which is the only place downstream code reads it from.
 

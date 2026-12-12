@@ -1,9 +1,8 @@
 """Market briefer tools: market_brief, portfolio_brief and ticker_brief.
 
-Python computes every number and logs the result; an LLM (added later) only
-explains. render_text() is a deterministic stand-in for that explanation step.
-Data comes from a dict shaped like data/mock/market.json, so the real
-data layer only has to return the same shape.
+Python computes every number and logs the result; the render_* functions turn
+those numbers into sentences, with no LLM. Data comes from a dict shaped like
+data/mock/market.json, so the real data layer only has to return the same shape.
 """
 from __future__ import annotations
 import json
